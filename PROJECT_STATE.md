@@ -1,0 +1,237 @@
+# Studli — Master Project State & System Architecture
+
+**Last Updated:** 2026-10-13  
+**Status:** Google Classroom sync implemented; real-account OAuth verification pending owner setup  
+**Target Platform:** Flutter (Android 14+ / iOS / Desktop)  
+**Package ID:** `app.studylibrary.study_library`  
+**Location:** `D:\APP`
+
+---
+
+## 1. Executive Summary & Design Vision
+
+Studli is an uncompromising, offline-first personal study library built for PDFs, high-resolution study imagery, and notes. 
+
+### Benchmark Standards
+We reject sterile, corporate Google Material 3 dogma. All interactions, motion curves, and visual surfaces adhere to the highest echelon of mobile software craft:
+- **Apple Fluid Interfaces (Chan Karunamuni, Marcos Alonso, Nathan de Vries):** Real-time finger tracking, interruptible springs, momentum conservation, zero latency.
+- **Cultured Code (Things 3):** Delightful micro-spring bounces, tactile ink-fill squircle checklists, crisp typography, and quiet elegance.
+- **Linear Mobile (Karri Saarinen, Tuomas Artman):** High-density craft, instant response times, pristine dark/light surfaces, perfectly balanced contrast.
+- **Panic (Playdate / Analog Delight):** Tactile analog warmth, organic hand-drawn details, delightful physical feedback.
+
+---
+
+## 2. Codebase Architecture & File Map
+
+```
+lib/
+├── main.dart                      # Instant cold launch, database bootstrap, runtime error boundaries
+├── core/
+│   ├── models.dart                # Pure immutable domain entities (Subject, MaterialItem, NoteDraft)
+│   ├── library_store.dart         # SQLite persistence, transaction guarantees, full-text index
+│   └── search_indexer.dart        # Offline background indexing & diacritic/typo tolerance
+├── features/classroom_sync/        # Optional one-way Google Classroom download subsystem
+│   ├── classroom_controller.dart   # UI state, auth lifecycle, course linking and disconnect
+│   ├── google_classroom_clients.dart # Paginated Classroom/Drive API adapters
+│   ├── sync_engine.dart            # Pure diff, dedupe, retry and state-machine logic
+│   ├── sync_repository.dart        # SQLite remote-item memory and tombstones
+│   └── sync_service.dart           # Robust bounded-concurrency download/import engine
+└── ui/
+    ├── design.dart                # System color scheme, typography (Satoshi + Cabinet Grotesk), SketchIcons
+    ├── motion.dart                # Spring simulations, PressScale, LivingInkCheckbox, ContainerRoute
+    ├── ambient_motion.dart        # Ambient idle drift, quantized low-frequency motion controllers
+    ├── illustration_motion.dart   # Hand-drawn line-boil art engine and gentle entrance animations
+    ├── flutter_mobile_nav_pill.dart # Tactile frosted porcelain floating dock & sliding lens
+    ├── library_shell.dart         # Root shell, reorderable bookshelf, bottom-sheet lifecycle
+    ├── book_shelf.dart            # Custom sliver reorderable book spine collection
+    ├── subject_book.dart          # Organic hand-drawn book spine card with item count badge
+    ├── note_editor.dart           # Markdown note editor, Things 3 checklists, floating tool dock
+    ├── reader_page.dart           # Offline PDF reader with fit-to-width canvas & bookmarking
+    ├── image_viewer.dart          # Interruptible double-tap zoom & spring dismiss image viewer
+    ├── search_page.dart           # High-speed local search with filter chips and real-time query
+    ├── settings_page.dart         # System preferences, appearance modal, storage breakdown
+    ├── backup_pages.dart          # Local JSON backup export/import & validation
+    ├── onboarding.dart            # First-run tactile introduction & feature walkthrough
+    └── opening.dart               # Vector monogram stroke reveal (HeaderMonogram)
+```
+
+---
+
+## 3. Session Changelog & Audit History
+
+### Session 1: Comprehensive System Audit & Prototype Deconstruction
+- **Findings:**
+  - Artificial startup delay of 1,050ms in `_OpeningHost` penalized every launch.
+  - Sub-pixel animation math (0.18px line boil, 0.08 rad rotation) drained GPU without visual payoff.
+  - Leaky 143ms periodic `Timer` running continuously while idle (`ambient_motion.dart`).
+  - Fragile modal sheet layering where floating navigation pill collided with "Apply" and "Delete" buttons.
+
+### Session 2: Core Engineering & Motion System Overhaul
+- **Startup:** Eliminated the 1,050ms splash delay; boot sequence loads database immediately into UI.
+- **Physics Springs:** Switched all transitions to mass `1`, stiffness `380`, damping `.78` natural springs.
+- **Ambient Motion:** Replaced continuous timer with quantized frame controllers that sleep when offscreen.
+- **Container Morph Transitions:** Replaced generic sliding routes with smooth `ContainerRoute` zooms.
+- **Haptic Dispatch:** Implemented typed physical haptic feedback (`selection`, `light`, `medium`, `heavy`).
+
+### Session 3: Visual Polish & Precision Regressions Pass
+- **Navigation Pill (Dock & Lens):**
+  - Eliminated the 6×6 circular black dot hardcoded inside the active tab item.
+  - Replaced the murky yellowish tint (`0xfff6f3ed` / `0xfff3f2ed`) with clean frosted porcelain white (`alpha: .92`) matching the paper canvas (`#fffefc`).
+  - Fixed scroll collapse bug in `flutter_mobile_nav_pill.dart`: dock remains full, stable, and floating at all times without collapsing into an awkward solitary icon.
+- **Bookshelf Book Spines:**
+  - Fixed item count alignment (`right: 42`, vertically centered, title right padding to `78dp`) to eliminate collisions with the right spine decorative bracket.
+  - Fixed dirty rectangular color overflow: removed static `alpha: .08` resting box shadow from `PressScale(lift: true)` in `motion.dart`. Book spines now sit seamlessly on the paper canvas.
+- **Note Checklist (Screen 11b):**
+  - Upgraded `LivingInkCheckbox` with Things 3 / Apple Notes micro-spring scale bounce (1.0 → 0.84 → 1.15 → 1.0).
+  - Designed tactile squircle ring with smooth animated ink fill and crisp white checkmark unfurl.
+  - Refined "Aa Edit note text" affordance into a sleek rounded pill container.
+  - Elevated the note editor floating toolbar with subtle drop shadow and clean border.
+- **Quality Gates:** 
+  - `flutter analyze`: **0 issues**.
+  - `flutter test`: **23/23 tests passing**.
+  - Verified on Android Emulator (`emulator-5554`) with updated screenshots.
+
+### Session 4: Approved Illustration & Tea-Cup Integration
+- **Tea cup:** Replaced the old stroked painter with a direct `studli-teacup-v2.html` port: pressure-ribbon pen engine, cached 3-frame line boil, three steam wisps, heart, ripple, cheers burst, sip level, happy/wired faces, rapid-tap caffeine state, haptics, reduced-motion static frame, `TickerMode` pausing, and bottom-center reaction pivot.
+- **Shelf placement:** The cup is now a small Easter egg above the first subject book. Its contact shadow lands on the book's outer top border without covering the title/count or reserving the former oversized header row.
+- **Subject empty states:** Added approved All/PDFs/Notes/Images SVGs and the exact per-tab copy. Art is centered at 172 dp with centered title/body and the existing Add material action.
+- **Local backup:** Added the approved saved-state book/copy artwork at 150 dp, left aligned. The wax seal, filename, copy, and buttons remain untouched.
+- **Theme mapping:** Added a `flutter_svg` color mapper for source ink/card/neutral colors; coral remains `#e5472b` and SVG opacity attributes are preserved in dark mode.
+- **Root cause:** Previous screens reused generic story art and the old tea widget used stroked paths and a large standalone header slot; the approved sources now drive the dedicated surfaces directly.
+- **Verification:** `flutter analyze` returned 0 issues; `flutter test` passed all 23 tests. `flutter build bundle --debug` includes all five new SVGs. Tea geometry was compared against the source HTML in Chrome and checked on `emulator-5554` in light/dark modes. Android APK assembly was blocked by the host JDK/Gradle loopback error (`Unable to establish loopback connection`), so new asset-key rendering still requires a fresh APK install when that host issue is cleared.
+
+### Session 6: Optional Google Classroom One-Way Sync
+- **Isolation:** Added a fully optional feature folder. Never-connected users retain the original library behavior and no periodic task is scheduled until a course is enabled.
+- **Google APIs:** Integrated the current `google_sign_in` 7.2 authentication/authorization split, `googleapis` Classroom/Drive clients, full pagination, ACTIVE student courses, course work materials, classwork attachments, and announcements. Scopes live in one constant.
+- **Persistence:** Migrated SQLite schema to v4 with `classroom_courses` and `remote_items`, including remote identity, source metadata, status, local document link, new flag, and permanent user-delete tombstones.
+- **Sync engine:** Added pure-Dart diffing, local-content MD5 dedupe, v1 edit-ignore behavior, unsupported/unavailable reporting, exponential retry, a guarded state machine, cancellation, free-space checks, and three-worker bounded concurrency.
+- **Downloads:** Streams Drive binaries to `.part`, checks size/MD5, atomically renames, and then calls the existing import pipeline. PDFs/images are preserved; Docs/Slides export to PDF. One-file failure does not stop the batch.
+- **Scheduling:** WorkManager runs every six hours on unmetered network with battery/storage constraints. Silent-auth failure stores `needsReconnect` and avoids a retry loop.
+- **UX:** Added optional onboarding, Settings connect/manage screens, course-to-subject mapping, first-sync count/size confirmation, sync details/retry, per-subject sync controls, new badges, reset memory, and keep-files disconnect.
+- **Root-cause fixes:** Prevented computed `syncNew` fields from entering material SQL updates, made disconnect clear local links even when Google is unreachable, capped remote titles to the existing 80-character import contract, and added a release-only inert compatibility shim for Flutter's generated dev-plugin registration so normal future `pub get` runs cannot break release Java compilation.
+- **Nav/tab regression:** Did not edit `flutter_mobile_nav_pill.dart`. Verified all four destinations, selected semantics, light porcelain/dark rendering, content overlap, and settled tab switching on `emulator-5554` after Gemini's navigation work.
+- **Verification:** `flutter analyze --no-pub` returned 0 issues; all **29/29** unit/widget tests passed. Debug and release APKs built, installed, launched, and produced no fatal/ANR log entries. Release signing currently falls back to the Android debug certificate because `android/key.properties` is intentionally absent.
+- **External verification pending:** A real Google account, OAuth consent configuration, Android/Web client IDs, Classroom corpus, background silent sign-in, restricted-scope approval, and Drive export-limit behavior require the owner's Google Cloud setup and device account.
+
+---
+
+## 4. Verified Screen Inventory (`screenshots/`)
+
+All 38 key screens and states are captured in `D:\APP\screenshots\`:
+
+| Screen ID | Filename | Description |
+|:---|:---|:---|
+| `00` | `00_brand_opening_ribbon.png` | App cold launch monogram reveal |
+| `01` | `01_subject_notes_tab.png` | Subject detail: Notes filter tab |
+| `02` | `02_subject_pdfs_tab.png` | Subject detail: PDFs filter tab |
+| `03` | `03_subject_all_tab.png` | Subject detail: All materials view |
+| `04` | `04_subject_images_tab.png` | Subject detail: Images tab (*empty art redraw deferred*) |
+| `05` | `05_sort_and_filter_sheet.png` | Fluid bottom sheet for sort & filter options |
+| `05b` | `05b_subject_sort_filter_sheet_full.png` | Full-height sheet state |
+| `06` | `06_subject_overflow_sheet.png` | Subject action menu (Rename, Reorder, Delete) |
+| `07` | `07_add_material_sheet.png` | Add material modal sheet |
+| `08` | `08_material_row_actions.png` | Contextual material row actions |
+| `09` | `09_search_with_query_and_results.png` | Real-time search with active query & chips |
+| `10` | `10_search_clear_button_active.png` | Search clear button interaction |
+| `11a` | `11a_note_editor_clean.png` | Note editor clean draft view |
+| `11b` | `11b_note_editor_checked_strikethrough.png` | **Refined** Things 3 checklist with squircle ink check & strikethrough |
+| `11c` | `11c_note_editor_unsaved_dialog.png` | Unsaved note changes alert dialog |
+| `11` | `11_material_context_menu.png` | Long-press material context menu |
+| `12` | `12_pdf_reader_canvas.png` | PDF reader continuous canvas |
+| `13` | `13_pdf_reader_controls.png` | PDF reader overlay controls & page scrubber |
+| `14` | `14_library_home_bookshelf.png` | **Refined** Home bookshelf: clean paper, item count positioned, frosted white nav pill |
+| `15` | `visuals_library_teacup_final.png` | **Updated** compact animated tea cup seated on the first book edge; dark-mode verification |
+| `16` | `16_add_subject_form_sheet.png` | Create / edit subject modal sheet |
+| `17` | `17_favorites_tab_view.png` | **Refined** Favorites tab with clean frosted nav pill |
+| `18` | `18_settings_tab_overview.png` | **Refined** Settings tab overview with clean frosted nav pill |
+| `19` | `19_settings_storage_breakdown.png` | Storage breakdown & cache management |
+| `20` | `20_backup_create_page.png` | Backup export configuration |
+| `21` | `21_backup_wax_seal_verified.png` | Backup confirmation screen (*wax seal redraw deferred*) |
+| `22` | `22_settings_scrolled_appearance.png` | **Refined** Scrolled settings: nav pill remains stable and floating |
+| `23` | `23_appearance_theme_options.png` | Appearance theme picker dialog |
+| `24` | `24_dark_mode_settings.png` | Dark mode settings view |
+| `25` | `25_dark_mode_library_shelf.png` | Dark mode library bookshelf |
+| `26` | `26_dark_mode_subject.png` | Dark mode subject detail |
+| `27` | `27_dark_mode_note_editor.png` | Dark mode note editor with inverted ink checks |
+| `29` | `29_appearance_picker_modal.png` | Theme selection sheet |
+| `30` | `30_dark_mode_settings_page.png` | High-contrast dark mode settings |
+| `31` | `31_dark_mode_library_bookshelf.png` | Dark mode book spine artwork |
+| `32` | `32_dark_mode_subject_detail.png` | Dark mode material list |
+| `33` | `33_dark_mode_note_editor_screen.png` | Dark mode typography & tool dock |
+| `34` | `34_light_mode_restored.png` | Restored light mode paper verification |
+| `35` | `35_library_ready.png` | Clean library state |
+| `36` | `36_all_subjects_list_view.png` | Compact list view of all subjects |
+| `37` | `37_about_studli_modal.png` | About Studli credits dialog |
+| `38` | `38_search_active_results_biology.png` | Filtered search query results |
+| `39` | `classroom_settings.png` | Settings integration and optional Classroom entry |
+| `40` | `classroom_connect_sheet.png` | Privacy-first Google Classroom connect sheet |
+| `41` | `classroom_missing_config.png` | Designed missing OAuth configuration state |
+| `42` | `navpill_light_settings.png` | Light porcelain nav regression with Classroom entry |
+| `43` | `navpill_search_light.png` | Search destination and active nav lens regression |
+| `44` | `navpill_favorites_light.png` | Favorites destination and active nav lens regression |
+| `45` | `release_apk_verified.png` | Installed release-mode APK on emulator |
+
+---
+
+### Session 5: Apple iOS Liquid Glass Physics & Universal Dynamic Hardware Calibration
+- **Objectives & Architecture:**
+  - Integrated `liquid_glass_widgets: ^1.12.0` across the entire application navigation and tool surface hierarchy.
+  - Implemented dynamic runtime hardware calibration via `LiquidGlassWidgets.wrap(adaptiveQuality: true, ...)` in `lib/main.dart` to automatically calibrate shader samples and blur passes across 60Hz–120Hz Android devices (from Helio G99 / Mali-G57 to flagship chips).
+  - Upgraded Primary Nav Dock (`lib/ui/flutter_mobile_nav_pill.dart`) to an `AdaptiveGlass` superellipse dock with organic velocity-coupled concave waist pinching (`pinch = stretch * 3.8`), specular upper rim reflection, and translucent porcelain fills.
+  - Upgraded Note Editor Toolbar (`lib/ui/note_editor.dart`) to `GlassContainer` with `LiquidRoundedSuperellipse(borderRadius: 40)`.
+  - Upgraded PDF Reader Scrubber Dock (`lib/ui/reader_page.dart`) to `GlassContainer` with `LiquidRoundedSuperellipse(borderRadius: 32)`.
+  - Upgraded Subject Multi-Selection Bulk Action Pill (`lib/ui/library_shell.dart`) to `GlassContainer` with `LiquidRoundedSuperellipse(borderRadius: 32)`.
+- **Quality Gates & Test Results:**
+  - `flutter analyze`: 0 issues found.
+  - `flutter test`: 23/23 tests passed (100% green).
+  - Emulated Visual Verification (`emulator-5554`): Verified binary screenshots (`14_library_home_bookshelf.png`, `18_settings_tab_overview.png`, `01_subject_notes_tab.png`).
+- **Production Deliverable:**
+  - Release APK built successfully: `D:\APP\build\app\outputs\flutter-apk\app-release.apk` (108.1 MB).
+
+---
+
+## 5. Former Deferred Work
+
+Approved references were supplied and integrated in Session 4 for the subject empty states, tea cup, and Local backup saved-state illustration. The existing small wax seal next to the filename was intentionally left unchanged, per the integration brief.
+
+---
+
+## 6. Developer & AI Agent Runbook
+
+### Environment Variables (Windows)
+```powershell
+$env:JAVA_HOME = "D:\SDK\java\jdk-17.0.20.1+1"
+$env:Path = "D:\SDK\flutter\bin;D:\SDK\java\jdk-17.0.20.1+1\bin;D:\SDK\android\platform-tools;$env:Path"
+```
+
+### Verification Commands
+```powershell
+# 1. Static Analysis (Must always return 0 issues)
+flutter analyze
+
+# 2. Automated Test Suite (currently 29 tests)
+flutter test
+
+# 3. Build & Install on Running Emulator
+flutter build apk --debug
+adb -s emulator-5554 install -r build\app\outputs\flutter-apk\app-debug.apk
+adb -s emulator-5554 shell am start -S -n app.studylibrary.study_library/.MainActivity
+
+# 4. Binary Screenshot Capture via ADB (DO NOT pipe stdout in PowerShell)
+adb -s emulator-5554 shell screencap -p /sdcard/screen.png
+adb -s emulator-5554 pull /sdcard/screen.png "D:\APP\screenshots\<screen_name>.png"
+```
+
+---
+
+### Session 6: Google OAuth test configuration and configured APK
+
+- Wired the owner-provided Web OAuth client ID at build time through the existing `STUDLI_GOOGLE_SERVER_CLIENT_ID` Dart define. No OAuth secret was added to source, generated configuration, or the APK build command.
+- Verified the repository contains no `GOCSPX-` client-secret pattern.
+- `flutter analyze --no-pub`: **0 issues**.
+- `flutter test --no-pub`: **29/29 tests passed**.
+- Built the configured release-mode APK successfully. The build required a task-local temporary directory because the default Windows Java temp location failed to establish Gradle's loopback connection.
+- Installed the configured APK on `emulator-5554`, launched Settings, opened the Google Classroom connection sheet, and started the Google Play Services sign-in activity. This confirms the build-time client configuration is active.
+- Captured `screenshots/46_configured_release_home.png`, `screenshots/47_classroom_connect_configured.png`, and `screenshots/48_classroom_google_auth_launch.png` for visual verification. The Studli screens have no clipping, layout regressions, or fatal/ANR log entries.
+- Google sign-in could not complete on the QA emulator because its Google Play Services account flow reported no network connection. Real OAuth consent, course enumeration, Drive downloads/exports, and background authorization still require physical-device testing with the owner's listed university test account.
+- This APK remains **debug-certificate signed** because no permanent `android/key.properties` release key is configured. It is appropriate for OAuth testing with the registered debug SHA-1, but it is not a Google Play production-signing deliverable.

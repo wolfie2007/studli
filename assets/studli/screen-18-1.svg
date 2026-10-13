@@ -1,0 +1,42 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 330 230" role="img" aria-label="An open study notebook welcoming its first page" fill="none" stroke-linecap="round" stroke-linejoin="round">
+  <defs>
+    <pattern id="studli-page-edge" width="8" height="8" patternUnits="userSpaceOnUse" patternTransform="rotate(36)">
+      <path d="M0.35 0.45V8.2" stroke="#191817" stroke-width=".8" opacity=".4"/>
+    </pattern>
+  </defs>
+  <!-- Slightly irregular bound cover and paper block. -->
+  <path d="M31.7 110.45Q87 98.35 146.45 119.2Q179.7 99.45 255 105.35L269.45 190.2Q217.7 178.45 160 207.35Q92.45 184.2 29.7 196.45Z" fill="#FBECE5" stroke="none" transform="translate(5 5)"/>
+  <path d="M32 109.35Q90.45 98.2 147.7 116.45Q183 98.35 257.45 106.2L267.7 191.45Q215 182.35 160.45 206.2Q99.7 185.45 31 196.35Z" fill="#191817" stroke="#191817" stroke-width="3"/>
+  <path d="M35.45 104.2Q91.7 93.45 151 114.35Q198.45 90.2 255.7 102.45L260 186.35Q213.45 177.2 161.7 199.45Q107 181.35 34.45 188.2Z" fill="white" stroke="#191817" stroke-width="2.6"/>
+  <path d="M36.7 179.45Q106 175.35 161.45 194.2Q210.7 172.45 258 180.35M36.45 183.2Q105.7 180.45 161 198.35M176.45 192.2Q217.7 177.45 258 184.35" stroke="#191817" stroke-width="1"/>
+  <path d="M42.45 89.2Q94.7 76.45 147 98.35Q157.45 103.2 160.7 114.45L163 189.35Q103.45 168.2 40.7 179.45Z" fill="white" stroke="#191817" stroke-width="3"/>
+  <path d="M161 114.35Q178.45 89.2 246.7 89.45L252 177.35Q203.45 168.2 162.7 190.45Z" fill="white" stroke="#191817" stroke-width="3"/>
+  <path d="M47 91.35Q67.45 87.2 78.7 88.45M45 120.35Q43.45 143.2 45.7 167.45M153 111.35Q155.45 142.2 156.7 173.45M248 104.35Q249.45 141.2 248.7 164.45" stroke="#191817" stroke-width="1" opacity=".45"/>
+  <path d="M44 162.35Q104.45 154.2 155.7 178.45L158 185.35Q108.45 167.2 43.7 175.45Z" fill="url(#studli-page-edge)" stroke="none"/>
+  <path d="M58 113.35Q84.45 108.2 114.7 115.45M58 127.35Q93.45 121.2 130.7 132.45M58 141.35Q81.45 138.2 99.7 142.45" stroke="#191817" stroke-width="2"/>
+  <!-- Light second pen registrations and uneven hatching match the original
+       storyboard illustrations; no texture bitmap or gradient is introduced. -->
+  <path d="M44 90Q94 77 147 99Q159 105 162 116M41 177Q104 166 161 190M164 188Q202 169 250 177" stroke="#191817" stroke-width="1" opacity=".28"/>
+  <path d="M42 181l4 -4m3 7l5 -6m4 9l5 -6m4 9l5 -6m6 8l4 -5m7 8l4 -5M211 183l4 -5m4 4l4 -5m5 4l3 -4m6 4l3 -4" stroke="#191817" stroke-width=".85" opacity=".5"/>
+  <!-- First loose page, drawn with the same folded corner and pen contour as onboarding. -->
+  <g transform="rotate(9 206 68)">
+    <path d="M177 18.35Q210.45 17.2 229.7 19.45L247 35.35L246.45 114.2Q212.7 108.45 177 115.35Z" fill="#FBECE5" stroke="none" transform="translate(5 5)"/>
+    <path d="M173.45 15.2Q200.7 12.45 230 16.35L245.45 32.2Q247.7 72.45 246 112.35Q210.45 108.2 175.7 114.45Q172 70.35 173.45 15.2Z" fill="white" stroke="#191817" stroke-width="3"/>
+    <path d="M229.7 16.45Q228 25.35 231.45 31.2Q236.7 34.45 246 32.35" stroke="#191817" stroke-width="2"/>
+    <path d="M179.45 19.2Q176.7 34.45 178 44.35M240.45 48.2Q243.7 85.45 240 101.35" stroke="#191817" stroke-width="1" opacity=".4"/>
+    <path d="M187.45 39.2Q204.7 37.45 218 39.35" stroke="#EB603C" stroke-width="7"/>
+    <path d="M185.45 57.2Q209.7 54.45 232 58.35M185.45 71.2Q205.7 68.45 226 72.35M185.45 85.2Q201.7 84.45 218 87.35" stroke="#191817" stroke-width="2"/>
+  </g>
+  <!-- Orange ribbon, not a multicolor accent system. -->
+  <path d="M158.45 184.2Q164.7 184.45 170 181.35L172.45 216.2L164.7 212.45L157 217.35Z" fill="#EB603C" stroke="#191817" stroke-width="2"/>
+  <path d="M161.45 192.2L162.7 208.45" stroke="white" stroke-width="1.1"/>
+  <!-- A pencil and a modest paperclip balance the notebook. -->
+  <g transform="rotate(-13 288 159)">
+    <path d="M283 103.35L291.45 103.2L291.7 193.45L288 205.35L282.45 193.2Z" fill="white" stroke="#191817" stroke-width="2.2"/>
+    <path d="M284.7 112.45L289 112.35L288.45 188.2L284.7 188.45Z" fill="#EB603C" stroke="none"/>
+    <path d="M283 110.35L291.45 110.2M282.7 191.45L292 191.35M286.45 202.2L287.7 205.45L290 201.35" stroke="#191817" stroke-width="1.6"/>
+  </g>
+  <path d="M74.45 58.2L93.7 43.45Q104 35.35 108.45 42.2Q113.7 48.45 104 57.35L86.45 70.2Q78.7 76.45 75 71.35Q70.45 66.2 78.7 59.45L97 45.35" stroke="#191817" stroke-width="2.4"/>
+  <path d="M28.45 55.2L28.7 68.45M22 61.35L35.45 61.2M286.7 49.45L287 60.35M281.45 54.2L292.7 54.45" stroke="#191817" stroke-width="1.8" opacity=".5"/>
+  <path d="M54 206Q55 203 58 204Q61 206 59 209Q55 211 54 206Z" fill="#EB603C" stroke="none"/>
+</svg>

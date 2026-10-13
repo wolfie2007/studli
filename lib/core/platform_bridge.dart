@@ -1,0 +1,68 @@
+import 'package:flutter/services.dart';
+
+import 'models.dart';
+
+class PlatformBridge {
+  static const channel = MethodChannel('study_library/platform');
+  static Future<Map<String, dynamic>?> consumeNotice() async {
+    final result = await channel.invokeMapMethod<String, dynamic>(
+      'consumeNotice',
+    );
+    return result == null ? null : Map<String, dynamic>.from(result);
+  }
+
+  static Future<List<IncomingFile>> pick({
+    bool images = false,
+    bool backup = false,
+  }) async {
+    final files = await channel.invokeListMethod<dynamic>('pick', {
+      'images': images,
+      'backup': backup,
+    });
+    return (files ?? []).map((e) => IncomingFile.fromMap(e as Map)).toList();
+  }
+
+  static Future<List<IncomingFile>> pickFolder() async {
+    final files = await channel.invokeListMethod<dynamic>('pickFolder');
+    return (files ?? []).map((e) => IncomingFile.fromMap(e as Map)).toList();
+  }
+
+  static Future<bool> notificationPermission({bool request = false}) async =>
+      await channel.invokeMethod<bool>('notifications', {'request': request}) ??
+      false;
+  static Future<void> reminder(String rhythm) =>
+      channel.invokeMethod('reminder', {'rhythm': rhythm});
+  static Future<void> notificationSettings() =>
+      channel.invokeMethod('notificationSettings');
+  static Future<bool> consumeBackupReminder() async =>
+      await channel.invokeMethod<bool>('consumeBackupReminder') ?? false;
+  static Future<void> clearIncoming(List<String> paths) =>
+      channel.invokeMethod('clearIncoming', {'paths': paths});
+  static Future<Map<String, dynamic>> saveReceipt() async =>
+      Map<String, dynamic>.from(
+        await channel.invokeMapMethod<String, dynamic>('saveReceipt') ?? {},
+      );
+  static Future<List<IncomingFile>> pendingShares() async {
+    final files = await channel.invokeListMethod<dynamic>('pendingShares');
+    return (files ?? []).map((e) => IncomingFile.fromMap(e as Map)).toList();
+  }
+
+  static Future<void> clearShares(List<String> paths) =>
+      channel.invokeMethod('clearShares', {'paths': paths});
+  static Future<void> share(String path, String name, String mime) =>
+      channel.invokeMethod('share', {'path': path, 'name': name, 'mime': mime});
+  static Future<void> externalOpen(String path, String mime) =>
+      channel.invokeMethod('open', {'path': path, 'mime': mime});
+  static Future<bool> saveImage(String path, String name) async =>
+      await channel.invokeMethod<bool>('save', {
+        'path': path,
+        'name': name,
+        'image': true,
+      }) ??
+      false;
+  static Future<bool> save(String path, String name) async =>
+      await channel.invokeMethod<bool>('save', {'path': path, 'name': name}) ??
+      false;
+  static Future<int> freeSpace(String path) async =>
+      await channel.invokeMethod<int>('freeSpace', {'path': path}) ?? 0;
+}

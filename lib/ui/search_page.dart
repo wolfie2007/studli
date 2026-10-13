@@ -1,0 +1,987 @@
+import 'dart:async';
+import 'package:flutter/material.dart';
+import '../core/library_store.dart';
+import '../core/models.dart';
+import '../core/indexer.dart';
+import '../core/search_engine.dart';
+import 'design.dart';
+import 'reader_page.dart';
+
+class SearchPage extends StatefulWidget {
+  final LibraryStore store;
+  final LibraryIndexer indexer;
+  final Subject? subject;
+  final String? initialType;
+  final bool childRoute;
+  final ScrollController? scrollController;
+  final bool active;
+  const SearchPage({
+    super.key,
+    required this.store,
+    required this.indexer,
+    this.subject,
+    this.initialType,
+    this.childRoute = false,
+    this.scrollController,
+    this.active = true,
+  });
+  @override
+  State<SearchPage> createState() => SearchPageState();
+}
+
+class SearchPageState extends State<SearchPage> {
+  final query = TextEditingController(), focus = FocusNode();
+  Timer? debounce;
+  late String? subjectId = widget.subject?.id, type = widget.initialType;
+  bool favorites = false, loading = false, exact = false;
+  bool refreshNeeded = false, openingReader = false;
+  bool clearingRecent = false;
+  int days = 0, epoch = 0, limit = 30, pending = 0;
+  SearchResults results = const SearchResults([]);
+  final appeared = <String>{};
+  String? error;
+  List<String> recent = [];
+  DateTimeRange? custom;
+  @override
+  void initState() {
+    super.initState();
+    widget.store.addListener(changed);
+    loadRecent();
+    if (widget.childRoute) {
+      WidgetsBinding.instance.addPostFrameCallback((_) => focusSearch());
+    }
+  }
+
+  @override
+  void didUpdateWidget(SearchPage oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.active && !widget.active) {
+      focus.unfocus();
+      debounce?.cancel();
+      epoch++;
+      loading = false;
+      refreshNeeded = true;
+    } else if (!oldWidget.active && widget.active && refreshNeeded) {
+      refreshNeeded = false;
+      if (query.text.trim().isNotEmpty) run();
+      loadRecent();
+    }
+  }
+
+  @override
+  void dispose() {
+    widget.store.removeListener(changed);
+    query.dispose();
+    focus.dispose();
+    debounce?.cancel();
+    super.dispose();
+  }
+
+  void focusSearch() {
+    if (mounted && widget.active && ModalRoute.of(context)?.isCurrent == true) {
+      focus.requestFocus();
+    }
+  }
+
+  void changed() {
+    if (!widget.active) {
+      refreshNeeded = true;
+      return;
+    }
+    if (query.text.trim().isNotEmpty) {
+      debounce?.cancel();
+      debounce = Timer(const Duration(milliseconds: 200), run);
+    }
+  }
+
+  Future<void> loadRecent() async {
+    final value = await widget.store.value('queries');
+    final count = await widget.store.count(pending: true);
+    if (mounted) {
+      setState(() {
+        recent = (value as List? ?? []).cast<String>();
+        pending = count;
+      });
+    }
+  }
+
+  void typed(String text) {
+    epoch++;
+    debounce?.cancel();
+    debounce = Timer(const Duration(milliseconds: 150), () {
+      limit = 30;
+      run();
+    });
+  }
+
+  Future<void> remember() async {
+    final text = query.text.trim();
+    if (text.isEmpty) return;
+    recent = [text, ...recent.where((q) => q != text)].take(20).toList();
+    await widget.store.lock.synchronized(
+      () => widget.store.putValue('queries', recent),
+    );
+  }
+
+  Future<void> clearRecent() async {
+    if (clearingRecent) return;
+    Motion.haptic(context, kind: HapticKind.light);
+    setState(() => clearingRecent = true);
+    await Future<void>.delayed(const Duration(milliseconds: 180));
+    await widget.store.lock.synchronized(
+      () => widget.store.putValue('queries', []),
+    );
+    if (mounted) {
+      setState(() {
+        recent = [];
+        clearingRecent = false;
+      });
+    }
+  }
+
+  Future<void> run() async {
+    if (!mounted) return;
+    final token = ++epoch;
+    if (query.text.trim().isEmpty) {
+      setState(() {
+        results = const SearchResults([]);
+        loading = false;
+        error = null;
+      });
+      return;
+    }
+    setState(() => loading = true);
+    try {
+      final found = await SearchEngine(widget.store).search(
+        query.text,
+        limit: limit,
+        typoTolerance: exact ? false : null,
+        filter: SearchFilter(
+          subjectId: subjectId,
+          type: type,
+          favorites: favorites,
+          after:
+              custom?.start.millisecondsSinceEpoch ??
+              (days == 0
+                  ? null
+                  : DateTime.now()
+                        .subtract(Duration(days: days))
+                        .millisecondsSinceEpoch),
+          before: custom?.end
+              .add(const Duration(days: 1, milliseconds: -1))
+              .millisecondsSinceEpoch,
+        ),
+      );
+      final indexing = await widget.store.count(pending: true);
+      if (mounted && token == epoch) {
+        setState(() {
+          results = found;
+          pending = indexing;
+          loading = false;
+          error = null;
+        });
+      }
+    } catch (e) {
+      if (mounted && token == epoch) {
+        setState(() {
+          error = readableError(e);
+          loading = false;
+        });
+      }
+    }
+  }
+
+  Future<void> open(MaterialItem item, {int? page, Rect? origin}) async {
+    if (!mounted || openingReader) return;
+    openingReader = true;
+    final hit = results.hits.where((h) => h.item.id == item.id).firstOrNull;
+    final readerQuery =
+        hit != null &&
+            !normalize(hit.snippet).contains(normalize(query.text)) &&
+            hit.matchedWords.isNotEmpty
+        ? hit.matchedWords.first
+        : query.text;
+    focus.unfocus();
+    try {
+      await remember();
+      if (!mounted) return;
+      await Navigator.push(
+        context,
+        ContainerRoute(
+          sourceBounds: origin ?? const Rect.fromLTWH(24, 100, 300, 88),
+          builder: (_) => ReaderPage(
+            store: widget.store,
+            indexer: widget.indexer,
+            item: item,
+            matchPage: page,
+            matchQuery: readerQuery,
+          ),
+        ),
+      );
+    } finally {
+      openingReader = false;
+    }
+  }
+
+  void filterChanged() {
+    limit = 30;
+    run();
+  }
+
+  Future<void> filters() async {
+    await sheet(
+      context,
+      StatefulBuilder(
+        builder: (context, set) => Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            sheetHeader(context, 'Filter results'),
+            Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 24),
+              child: FutureBuilder<List<Subject>>(
+                future: widget.store.subjects(),
+                builder: (context, snapshot) => DropdownButtonFormField<String>(
+                  initialValue:
+                      snapshot.data?.any((s) => s.id == subjectId) == true
+                      ? subjectId
+                      : null,
+                  isExpanded: true,
+                  decoration: const InputDecoration(labelText: 'In subjects'),
+                  items: [
+                    const DropdownMenuItem<String>(
+                      value: null,
+                      child: Text('All subjects'),
+                    ),
+                    for (final s in snapshot.data ?? [])
+                      DropdownMenuItem(
+                        value: s.id,
+                        child: Text(
+                          s.name,
+                          maxLines: 2,
+                          overflow: TextOverflow.ellipsis,
+                        ),
+                      ),
+                  ],
+                  onChanged: (v) => set(() => subjectId = v),
+                ),
+              ),
+            ),
+            TypeFilters(value: type, onChanged: (v) => set(() => type = v)),
+            PressScale(
+              child: SwitchListTile(
+                title: const Text('Favorites only'),
+                value: favorites,
+                onChanged: (value) => set(() => favorites = value),
+              ),
+            ),
+            Padding(
+              padding: const EdgeInsets.fromLTRB(22, 16, 22, 24),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    'Date added',
+                    style: Theme.of(context).textTheme.titleMedium,
+                  ),
+                  const SizedBox(height: 12),
+                  Wrap(
+                    spacing: 8,
+                    children: [
+                      for (final value in [0, 7, 30])
+                        PressScale(
+                          child: ChoiceChip(
+                            label: Text(
+                              value == 0 ? 'Any time' : 'Last $value days',
+                            ),
+                            selected: days == value && custom == null,
+                            onSelected: (_) => set(() {
+                              days = value;
+                              custom = null;
+                            }),
+                          ),
+                        ),
+                      ActionChip(
+                        label: Text(
+                          custom == null ? 'Choose dates' : 'Custom dates',
+                        ),
+                        onPressed: () async {
+                          final chosen = await showDateRangePicker(
+                            context: context,
+                            firstDate: DateTime(2000),
+                            lastDate: DateTime.now(),
+                            initialDateRange: custom,
+                          );
+                          if (chosen != null) set(() => custom = chosen);
+                        },
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 20),
+                  SizedBox(
+                    width: double.infinity,
+                    child: PressScale(
+                      child: FilledButton(
+                        onPressed: () => Navigator.pop(context),
+                        child: const Text('Show results'),
+                      ),
+                    ),
+                  ),
+                  PressScale(
+                    child: TextButton(
+                      onPressed: () {
+                        set(() {
+                          favorites = false;
+                          days = 0;
+                          custom = null;
+                          type = null;
+                        });
+                      },
+                      child: const Text('Clear filters'),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+    if (mounted) {
+      setState(() {});
+      filterChanged();
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final children = <Widget>[
+      Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 22),
+        child: TextField(
+          controller: query,
+          focusNode: focus,
+          onChanged: typed,
+          onSubmitted: (_) {
+            remember();
+            run();
+          },
+          textInputAction: TextInputAction.search,
+          decoration: InputDecoration(
+            hintText: 'Search inside your files',
+            prefixIcon: const Center(child: AppIcon(AppIcons.search, size: 20)),
+            prefixIconConstraints: const BoxConstraints(
+              minWidth: 40,
+              minHeight: 40,
+            ),
+            suffixIcon: AnimatedSwitcher(
+              duration: const Duration(milliseconds: 180),
+              transitionBuilder: (child, animation) => FadeTransition(
+                opacity: animation,
+                child: ScaleTransition(scale: animation, child: child),
+              ),
+              child: query.text.isNotEmpty
+                  ? SketchButton(
+                      key: const ValueKey('search-clear-btn'),
+                      Sketch.close,
+                      label: 'Clear search',
+                      onPressed: () {
+                        query.clear();
+                        typed('');
+                        setState(() {});
+                      },
+                    )
+                  : const SizedBox.shrink(key: ValueKey('search-clear-empty')),
+            ),
+            suffixIconConstraints: const BoxConstraints(
+              minWidth: 48,
+              minHeight: 48,
+            ),
+          ),
+        ),
+      ),
+      Padding(
+        padding: const EdgeInsets.fromLTRB(22, 12, 16, 8),
+        child: Row(
+          children: [
+            Expanded(
+              child: Text(
+                subjectId == null
+                    ? 'All subjects'
+                    : 'In ${widget.subject?.name ?? 'this subject'}',
+                style: Theme.of(context).textTheme.bodyMedium,
+              ),
+            ),
+            if (subjectId != null)
+              PressScale(
+                child: TextButton(
+                  onPressed: () {
+                    setState(() => subjectId = null);
+                    filterChanged();
+                  },
+                  child: const Text('Search all'),
+                ),
+              ),
+            SketchButton(
+              Sketch.settings,
+              label: 'Search filters',
+              onPressed: filters,
+            ),
+          ],
+        ),
+      ),
+      TypeFilters(
+        value: type,
+        onChanged: (v) {
+          setState(() => type = v);
+          filterChanged();
+        },
+      ),
+      if (favorites || days != 0 || custom != null)
+        Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 22),
+          child: Text(
+            '${favorites ? 'Favorites only · ' : ''}${custom != null
+                ? 'Custom dates'
+                : days == 0
+                ? 'Any time'
+                : 'Last $days days'}',
+          ),
+        ),
+      if (results.hits.any((h) => h.expanded != null))
+        Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 24),
+          child: Wrap(
+            crossAxisAlignment: WrapCrossAlignment.center,
+            children: [
+              Text(
+                'Also matching ${results.hits.firstWhere((h) => h.expanded != null).expanded}',
+              ),
+              PressScale(
+                child: TextButton(
+                  onPressed: () {
+                    setState(() => exact = true);
+                    run();
+                  },
+                  child: const Text('Use exact query'),
+                ),
+              ),
+            ],
+          ),
+        ),
+      if (loading)
+        const Padding(
+          padding: EdgeInsets.symmetric(horizontal: 22, vertical: 8),
+          child: LinearProgressIndicator(minHeight: 2),
+        ),
+      if (error != null)
+        EmptyState(
+          title: 'Search could not finish.',
+          body: error!,
+          action: PressScale(
+            child: OutlinedButton(
+              onPressed: run,
+              child: const Text('Try again'),
+            ),
+          ),
+        )
+      else if (query.text.trim().isEmpty) ...[
+        if (recent.isNotEmpty)
+          AnimatedSize(
+            duration: Motion.time(context, const Duration(milliseconds: 180)),
+            curve: Curves.easeInOutCubic,
+            alignment: Alignment.topCenter,
+            child: clearingRecent
+                ? const SizedBox(width: double.infinity)
+                : AnimatedOpacity(
+                    opacity: clearingRecent ? 0 : 1,
+                    duration: Motion.time(
+                      context,
+                      const Duration(milliseconds: 140),
+                    ),
+                    child: Column(
+                      children: [
+                        SectionLabel(
+                          'Recent searches',
+                          action: PressScale(
+                            child: TextButton(
+                              onPressed: clearRecent,
+                              child: const Text('Clear'),
+                            ),
+                          ),
+                        ),
+                        for (final text in recent.take(5))
+                          PressScale(
+                            child: ListTile(
+                              contentPadding: const EdgeInsets.symmetric(
+                                horizontal: 22,
+                              ),
+                              leading: const SketchIcon(
+                                Sketch.search,
+                                size: 20,
+                              ),
+                              title: Text(text),
+                              onTap: () {
+                                query.text = text;
+                                setState(() {});
+                                run();
+                              },
+                            ),
+                          ),
+                      ],
+                    ),
+                  ),
+          )
+        else
+          const EmptyState(
+            title: 'Remember the idea,\nnot the filename.',
+            body:
+                'Search titles, notes, PDF text and text in images. Partial words and small typos work too.',
+            icon: Sketch.search,
+          ),
+      ] else ...[
+        Padding(
+          padding: const EdgeInsets.fromLTRB(22, 18, 22, 12),
+          child: Text(
+            '${results.hits.length}${results.hits.length == limit ? '+' : ''} ${results.hits.length == 1 ? 'material' : 'materials'} found',
+            style: Theme.of(context).textTheme.bodyMedium,
+          ),
+        ),
+        if (results.limited)
+          const Padding(
+            padding: EdgeInsets.fromLTRB(22, 0, 22, 14),
+            child: Text('Some broad matches were limited. Add another word.'),
+          ),
+        if (pending > 0)
+          Padding(
+            padding: const EdgeInsets.fromLTRB(22, 0, 22, 14),
+            child: Text(
+              '$pending materials still need text indexing. Their titles are searchable now.',
+            ),
+          ),
+        if (!loading && results.hits.isEmpty)
+          EmptyState(
+            title: 'Nothing found for “${query.text}”.',
+            body: pending > 0
+                ? 'Some content is not indexed yet. Try a title or retry indexing from material details.'
+                : subjectId != null
+                ? 'Try another word or search all subjects.'
+                : favorites || type != null || days > 0 || custom != null
+                ? 'Try clearing filters or another word.'
+                : 'Try a shorter word, a different phrase, or a title.',
+            icon: Sketch.search,
+            action: PressScale(
+              child: TextButton(
+                onPressed: () {
+                  setState(() {
+                    type = null;
+                    subjectId = null;
+                    favorites = false;
+                    days = 0;
+                    custom = null;
+                  });
+                  focusSearch();
+                  run();
+                },
+                child: const Text('Clear filters and edit search'),
+              ),
+            ),
+          ),
+        FadeThrough(
+          identity: results.hits
+              .map((h) => '${h.item.id}:${h.snippet}')
+              .join('|'),
+          child: Column(
+            children: [
+              for (final hit in results.hits)
+                StaggerIn(
+                  key: ValueKey(hit.item.id),
+                  index: results.hits.indexOf(hit),
+                  delay: const Duration(milliseconds: 18),
+                  maxDelay: const Duration(milliseconds: 72),
+                  travel: 12,
+                  animate:
+                      results.hits.indexOf(hit) < 5 &&
+                      appeared.add(hit.item.id),
+                  child: SearchResultCard(
+                    store: widget.store,
+                    query: query.text,
+                    key: ValueKey(hit.item.id),
+                    item: hit.item,
+                    hit: hit,
+                    onOpen: () => open(hit.item, page: hit.pages.firstOrNull),
+                    onPage: (page) => open(hit.item, page: page),
+                    onOpenFrom: (rect, page) =>
+                        open(hit.item, page: page, origin: rect),
+                    onFavorite: () =>
+                        toggleFavoriteWithUndo(context, widget.store, hit.item),
+                    onMore: () => materialActions(
+                      context,
+                      widget.store,
+                      widget.indexer,
+                      hit.item,
+                    ),
+                  ),
+                ),
+            ],
+          ),
+        ),
+        if (results.hits.length == limit)
+          PressScale(
+            child: TextButton(
+              onPressed: () {
+                limit += 30;
+                run();
+              },
+              child: const Text('Show more results'),
+            ),
+          ),
+      ],
+      const SizedBox(height: 110),
+    ];
+    final body = ListView.builder(
+      controller: widget.scrollController,
+      keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
+      key: const PageStorageKey('search'),
+      itemCount: children.length,
+      itemBuilder: (context, i) => children[i],
+    );
+    return widget.childRoute
+        ? Scaffold(
+            appBar: AppBar(
+              leading: SketchButton(
+                Sketch.back,
+                label: 'Back to subject',
+                onPressed: () => Navigator.pop(context),
+              ),
+              title: const Text('Search'),
+            ),
+            body: body,
+          )
+        : body;
+  }
+}
+
+class TypeFilters extends StatelessWidget {
+  final String? value;
+  final ValueChanged<String?> onChanged;
+  const TypeFilters({super.key, required this.value, required this.onChanged});
+  @override
+  Widget build(BuildContext context) {
+    const items = <(String?, String)>[
+      (null, 'All'),
+      ('pdf', 'PDFs'),
+      ('note', 'Notes'),
+      ('image', 'Images'),
+    ];
+    final selectedIndex = items.indexWhere((e) => e.$1 == value).clamp(0, 3);
+    final theme = Theme.of(context);
+    final scheme = theme.colorScheme;
+
+    return Padding(
+      padding: const EdgeInsets.symmetric(horizontal: 24),
+      child: LayoutBuilder(
+        builder: (context, constraints) {
+          final itemWidth = constraints.maxWidth / items.length;
+          return Stack(
+            children: [
+              AnimatedPositioned(
+                duration: Motion.time(
+                  context,
+                  const Duration(milliseconds: 240),
+                ),
+                curve: Curves.easeOutCubic,
+                left: selectedIndex * itemWidth,
+                bottom: 0,
+                width: itemWidth,
+                height: 2.5,
+                child: Center(
+                  child: Container(
+                    width: itemWidth * 0.65,
+                    height: 2.5,
+                    decoration: BoxDecoration(
+                      color: scheme.onSurface,
+                      borderRadius: BorderRadius.circular(2),
+                    ),
+                  ),
+                ),
+              ),
+              Row(
+                children: [
+                  for (final entry in items)
+                    Expanded(
+                      child: Semantics(
+                        selected: value == entry.$1,
+                        button: true,
+                        child: Material(
+                          type: MaterialType.transparency,
+                          child: InkWell(
+                            borderRadius: BorderRadius.circular(10),
+                            onTap: () {
+                              FocusManager.instance.primaryFocus?.unfocus();
+                              Motion.haptic(context, kind: HapticKind.light);
+                              onChanged(entry.$1);
+                            },
+                            child: Container(
+                              constraints: const BoxConstraints(minHeight: 48),
+                              alignment: Alignment.center,
+                              padding: const EdgeInsets.symmetric(
+                                vertical: 12,
+                                horizontal: 2,
+                              ),
+                              child: AnimatedDefaultTextStyle(
+                                duration: Motion.time(
+                                  context,
+                                  const Duration(milliseconds: 200),
+                                ),
+                                style: TextStyle(
+                                  fontSize: 14,
+                                  fontWeight: value == entry.$1
+                                      ? FontWeight.w700
+                                      : FontWeight.w500,
+                                  color: value == entry.$1
+                                      ? scheme.onSurface
+                                      : scheme.onSurfaceVariant,
+                                  fontFamily:
+                                      theme.textTheme.bodyMedium?.fontFamily,
+                                ),
+                                child: Text(
+                                  entry.$2,
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                ),
+                              ),
+                            ),
+                          ),
+                        ),
+                      ),
+                    ),
+                ],
+              ),
+            ],
+          );
+        },
+      ),
+    );
+  }
+}
+
+class SearchResultCard extends StatefulWidget {
+  final LibraryStore store;
+  final String query;
+  final MaterialItem item;
+  final SearchHit? hit;
+  final VoidCallback onOpen, onFavorite, onMore;
+  final ValueChanged<int>? onPage;
+  final void Function(Rect, int?)? onOpenFrom;
+  const SearchResultCard({
+    super.key,
+    required this.store,
+    required this.query,
+    required this.item,
+    this.hit,
+    required this.onOpen,
+    required this.onFavorite,
+    required this.onMore,
+    this.onPage,
+    this.onOpenFrom,
+  });
+  @override
+  State<SearchResultCard> createState() => _SearchResultCardState();
+}
+
+class _SearchResultCardState extends State<SearchResultCard> {
+  bool expanded = false;
+  void openFrom([int? page]) {
+    final box = context.findRenderObject() as RenderBox;
+    if (widget.onOpenFrom != null) {
+      widget.onOpenFrom!(
+        box.localToGlobal(Offset.zero) & box.size,
+        page == 0 ? null : page,
+      );
+    } else if (page == null || page == 0) {
+      widget.onOpen();
+    } else {
+      widget.onPage?.call(page);
+    }
+  }
+
+  Widget snippet(String text) {
+    final terms = [
+      ...words(widget.query),
+      if (widget.hit?.expanded != null) widget.hit!.expanded!,
+    ];
+    final pattern = terms.isEmpty
+        ? null
+        : RegExp(terms.map(RegExp.escape).join('|'), caseSensitive: false);
+    final spans = <InlineSpan>[];
+    final ranges = <TextSelection>[];
+    var offset = 0;
+    for (final match in pattern?.allMatches(text) ?? <RegExpMatch>[]) {
+      ranges.add(
+        TextSelection(baseOffset: match.start, extentOffset: match.end),
+      );
+      if (match.start > offset) {
+        spans.add(TextSpan(text: text.substring(offset, match.start)));
+      }
+      spans.add(
+        TextSpan(
+          text: match.group(0),
+          style: const TextStyle(color: ink),
+        ),
+      );
+      offset = match.end;
+    }
+    if (offset < text.length) spans.add(TextSpan(text: text.substring(offset)));
+    return HighlightSweep(
+      key: ValueKey('${widget.query}:$text'),
+      matches: ranges,
+      text: TextSpan(
+        children: spans,
+        style: TextStyle(
+          fontFamily: 'Satoshi',
+          fontSize: 15,
+          height: 1.6,
+          color: Theme.of(context).colorScheme.onSurface,
+        ),
+      ),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final hit = widget.hit!;
+    final typeLabel = widget.item.type == 'pdf'
+        ? 'PDF'
+        : widget.item.type == 'image'
+        ? 'Image'
+        : 'Note';
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(24, 18, 24, 0),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          PressScale(
+            child: InkWell(
+              onTap: openFrom,
+              onLongPress: widget.onMore,
+              child: Row(
+                children: [
+                  SketchIcon(
+                    widget.item.type == 'pdf'
+                        ? Sketch.pdf
+                        : widget.item.type == 'image'
+                        ? Sketch.image
+                        : Sketch.note,
+                    size: 24,
+                  ),
+                  const SizedBox(width: 10),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          widget.item.title,
+                          style: Theme.of(context).textTheme.titleMedium,
+                        ),
+                        const SizedBox(height: 5),
+                        Text(
+                          '${widget.item.subjectName} · ${hit.pages.isEmpty ? typeLabel : countLabel(hit.pages.length, 'matching page')}',
+                          style: Theme.of(context).textTheme.bodyMedium,
+                        ),
+                      ],
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ),
+          FutureBuilder<List<Map<String, Object?>>>(
+            future: widget.store.db.query(
+              'pages',
+              where: 'materialId=?',
+              whereArgs: [widget.item.id],
+            ),
+            builder: (context, snapshot) {
+              final pages = hit.pages.isEmpty
+                  ? [0]
+                  : hit.pages.take(expanded ? 900 : 2);
+              return Column(
+                children: [
+                  for (final page in pages)
+                    PressScale(
+                      child: InkWell(
+                        onTap: () => openFrom(page),
+                        child: Padding(
+                          padding: const EdgeInsets.symmetric(vertical: 17),
+                          child: Row(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Container(
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: 7,
+                                  vertical: 5,
+                                ),
+                                decoration: BoxDecoration(
+                                  color: Theme.of(
+                                    context,
+                                  ).colorScheme.surfaceContainerHighest,
+                                  borderRadius: BorderRadius.circular(7),
+                                ),
+                                child: Text(
+                                  page == 0 ? typeLabel : 'p. $page',
+                                  style: const TextStyle(
+                                    fontSize: 12,
+                                    fontWeight: FontWeight.w700,
+                                  ),
+                                ),
+                              ),
+                              const SizedBox(width: 11),
+                              Expanded(
+                                child: snippet(
+                                  page == 0
+                                      ? hit.snippet
+                                      : snippetAround(
+                                          snapshot.data
+                                                      ?.where(
+                                                        (r) =>
+                                                            r['page'] == page,
+                                                      )
+                                                      .firstOrNull?['text']
+                                                  as String? ??
+                                              hit.snippet,
+                                          [
+                                            ...words(widget.query),
+                                            if (hit.expanded != null)
+                                              hit.expanded!,
+                                          ],
+                                        ),
+                                ),
+                              ),
+                              const SizedBox(width: 10),
+                              const SketchIcon(Sketch.arrow, size: 20),
+                            ],
+                          ),
+                        ),
+                      ),
+                    ),
+                  const Divider(),
+                ],
+              );
+            },
+          ),
+          if (hit.pages.length > 2)
+            PressScale(
+              child: TextButton(
+                onPressed: () => setState(() => expanded = !expanded),
+                child: Text(
+                  expanded
+                      ? 'Hide extra matches'
+                      : 'View ${countLabel(hit.pages.length - 2, 'more matching page')}',
+                ),
+              ),
+            ),
+        ],
+      ),
+    );
+  }
+}

@@ -1,0 +1,313 @@
+import 'package:flutter/material.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:study_library/ui/design.dart';
+
+class _PagerFixture extends StatefulWidget {
+  final bool reduced;
+  const _PagerFixture({super.key, this.reduced = false});
+  @override
+  State<_PagerFixture> createState() => _PagerFixtureState();
+}
+
+class _PagerFixtureState extends State<_PagerFixture>
+    with SingleTickerProviderStateMixin {
+  late final progress = AnimationController.unbounded(vsync: this);
+  final lock = ValueNotifier(false);
+  int selected = 0;
+  @override
+  void dispose() {
+    progress.dispose();
+    lock.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) => MaterialApp(
+    theme: libraryTheme(Brightness.light),
+    builder: (context, child) => MediaQuery(
+      data: MediaQuery.of(context).copyWith(disableAnimations: widget.reduced),
+      child: child!,
+    ),
+    home: Scaffold(
+      body: PagerLock(
+        locked: lock,
+        child: MotionPager(
+          progress: progress,
+          selected: selected,
+          onSelected: (i) => setState(() => selected = i),
+          children: List.generate(
+            4,
+            (i) => ListView(
+              key: PageStorageKey('root-$i'),
+              children: [
+                Text('root $i'),
+                SizedBox(
+                  height: 80,
+                  child: SingleChildScrollView(
+                    scrollDirection: Axis.horizontal,
+                    child: SizedBox(width: 900, child: Text('horizontal $i')),
+                  ),
+                ),
+                for (var row = 0; row < 30; row++)
+                  SizedBox(height: 60, child: Text('$i row $row')),
+              ],
+            ),
+          ),
+        ),
+      ),
+      bottomNavigationBar: StudliNav(
+        selected: selected,
+        progress: progress,
+        onSelected: (i) {
+          setState(() => selected = i);
+          progress.animateWith(
+            Motion.simulation(progress.value, i.toDouble(), progress.velocity),
+          );
+        },
+      ),
+    ),
+  );
+}
+
+void main() {
+  testWidgets('Undo reverses the row collapse from its current height', (
+    tester,
+  ) async {
+    late StateSetter update;
+    var visible = true;
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: StatefulBuilder(
+            builder: (context, set) {
+              update = set;
+              return MotionList(
+                children: [
+                  if (visible)
+                    const SizedBox(
+                      key: ValueKey('row-a'),
+                      height: 100,
+                      child: Text('A'),
+                    ),
+                  const SizedBox(
+                    key: ValueKey('row-b'),
+                    height: 100,
+                    child: Text('B'),
+                  ),
+                ],
+              );
+            },
+          ),
+        ),
+      ),
+    );
+    update(() => visible = false);
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 50));
+    final during = tester.getSize(find.byType(SizeTransition).first).height;
+    expect(during, inExclusiveRange(0, 100));
+    update(() => visible = true);
+    await tester.pump();
+    expect(
+      tester.getSize(find.byType(SizeTransition).first).height,
+      closeTo(during, .01),
+    );
+    await tester.pumpAndSettle();
+    expect(tester.getSize(find.byType(SizeTransition).first).height, 100);
+    expect(tester.takeException(), isNull);
+  });
+  testWidgets(
+    'pager follows drag, slow short drag returns, flick commits and indicator follows',
+    (tester) async {
+      tester.view.physicalSize = const Size(390, 844);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+      final key = GlobalKey<_PagerFixtureState>();
+      await tester.pumpWidget(_PagerFixture(key: key));
+      final gesture = await tester.startGesture(const Offset(220, 260));
+      await gesture.moveBy(const Offset(-30, 0));
+      await tester.pump();
+      await gesture.moveBy(const Offset(-35, 0));
+      await tester.pump();
+      expect(key.currentState!.progress.value, greaterThan(0));
+      expect(key.currentState!.progress.value, lessThan(1));
+      await tester.pump(const Duration(milliseconds: 500));
+      await gesture.up();
+      await tester.pumpAndSettle();
+      expect(key.currentState!.selected, 0);
+      expect(key.currentState!.progress.value, 0);
+      await tester.flingFrom(
+        const Offset(220, 260),
+        const Offset(-70, 0),
+        1500,
+      );
+      await tester.pumpAndSettle();
+      expect(key.currentState!.selected, 1);
+      expect(find.byKey(const ValueKey('nav-1')), findsOneWidget);
+      await tester.pumpWidget(const SizedBox.shrink());
+    },
+  );
+  testWidgets(
+    'edge, diagonal, nested horizontal scroll and selection lock do not change root',
+    (tester) async {
+      tester.view.physicalSize = const Size(390, 844);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+      final key = GlobalKey<_PagerFixtureState>();
+      await tester.pumpWidget(_PagerFixture(key: key));
+      await tester.dragFrom(const Offset(12, 260), const Offset(200, 0));
+      await tester.pumpAndSettle();
+      expect(key.currentState!.selected, 0);
+      await tester.dragFrom(const Offset(220, 260), const Offset(-90, -130));
+      await tester.pumpAndSettle();
+      expect(key.currentState!.selected, 0);
+      await tester.dragFrom(const Offset(220, 65), const Offset(-100, 0));
+      await tester.pumpAndSettle();
+      expect(key.currentState!.selected, 0);
+      key.currentState!.lock.value = true;
+      await tester.flingFrom(
+        const Offset(220, 260),
+        const Offset(-220, 0),
+        1800,
+      );
+      await tester.pumpAndSettle();
+      expect(key.currentState!.selected, 0);
+      await tester.pumpWidget(const SizedBox.shrink());
+    },
+  );
+  testWidgets(
+    'interrupted settle reverses from current position and reduced motion retains swipes',
+    (tester) async {
+      tester.view.physicalSize = const Size(390, 844);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+      final key = GlobalKey<_PagerFixtureState>();
+      await tester.pumpWidget(_PagerFixture(key: key));
+      key.currentState!.progress.animateWith(Motion.simulation(0, 1, 0));
+      await tester.pump(const Duration(milliseconds: 45));
+      final before = key.currentState!.progress.value;
+      final gesture = await tester.startGesture(const Offset(160, 260));
+      await gesture.moveBy(const Offset(45, 0));
+      await tester.pump();
+      await gesture.moveBy(const Offset(60, 0));
+      await tester.pump();
+      expect(key.currentState!.progress.value, lessThan(before));
+      await gesture.up();
+      await tester.pumpAndSettle();
+      await tester.pumpWidget(const SizedBox.shrink());
+      final reduced = GlobalKey<_PagerFixtureState>();
+      await tester.pumpWidget(_PagerFixture(key: reduced, reduced: true));
+      await tester.flingFrom(
+        const Offset(220, 260),
+        const Offset(-180, 0),
+        1800,
+      );
+      await tester.pumpAndSettle();
+      expect(reduced.currentState!.selected, 1);
+      expect(tester.takeException(), isNull);
+      await tester.pumpWidget(const SizedBox.shrink());
+    },
+  );
+  testWidgets(
+    'predictive Back can repeatedly cancel then commit with the shared dock',
+    (tester) async {
+      late ContainerRoute<void> route;
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: libraryTheme(Brightness.light),
+          home: Builder(
+            builder: (context) => Scaffold(
+              body: Center(
+                child: TextButton(
+                  onPressed: () {
+                    route = ContainerRoute<void>(
+                      sourceBounds: const Rect.fromLTWH(24, 200, 300, 80),
+                      builder: (_) => Scaffold(
+                        body: const Center(
+                          child: SharedElement(
+                            tag: 'back-card',
+                            child: Text('Destination'),
+                          ),
+                        ),
+                        bottomNavigationBar: StudliNav(
+                          selected: 0,
+                          onSelected: (_) {},
+                        ),
+                      ),
+                    );
+                    Navigator.push(context, route);
+                  },
+                  child: const SharedElement(
+                    tag: 'back-card',
+                    child: Text('Open route'),
+                  ),
+                ),
+              ),
+            ),
+          ),
+        ),
+      );
+      await tester.tap(find.text('Open route'));
+      await tester.pumpAndSettle();
+      for (final progress in [.95, .6, .1]) {
+        route.handleStartBackGesture(progress: 1);
+        route.handleUpdateBackGestureProgress(progress: progress);
+        await tester.pump();
+        expect(route.popGestureInProgress, isTrue);
+        route.handleCancelBackGesture();
+        await tester.pumpAndSettle();
+        expect(route.isCurrent, isTrue);
+        expect(route.popGestureInProgress, isFalse);
+        expect(
+          find.byKey(const ValueKey('nav-3')).hitTestable(),
+          findsOneWidget,
+        );
+        expect(tester.takeException(), isNull);
+      }
+      route.handleStartBackGesture(progress: 1);
+      route.handleUpdateBackGestureProgress(progress: .4);
+      route.handleCommitBackGesture();
+      await tester.pumpAndSettle();
+      expect(find.text('Open route'), findsOneWidget);
+      expect(find.text('Destination'), findsNothing);
+      expect(tester.takeException(), isNull);
+    },
+  );
+  testWidgets(
+    'sheet can reverse during entrance and dialog keeps visible dismiss controls',
+    (tester) async {
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: libraryTheme(Brightness.light),
+          home: Builder(
+            builder: (context) => Scaffold(
+              body: TextButton(
+                onPressed: () => sheet(
+                  context,
+                  Column(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      sheetHeader(context, 'Actions'),
+                      const Text('A calm sheet'),
+                    ],
+                  ),
+                ),
+                child: const Text('Open'),
+              ),
+            ),
+          ),
+        ),
+      );
+      await tester.tap(find.text('Open'));
+      await tester.pump(const Duration(milliseconds: 60));
+      final context = tester.element(find.text('A calm sheet'));
+      Navigator.pop(context);
+      await tester.pumpAndSettle();
+      expect(find.text('A calm sheet'), findsNothing);
+      expect(tester.takeException(), isNull);
+    },
+  );
+}

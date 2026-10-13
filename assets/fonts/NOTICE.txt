@@ -1,0 +1,11 @@
+Satoshi and Cabinet Grotesk
+Designed by Indian Type Foundry. Distributed by Fontshare.
+
+Studli uses the font data embedded in the supplied Studli storyboard.
+These are Fontshare proprietary freeware families under the ITF Free Font
+License, rather than the SIL Open Font License used by Inter.
+
+Publisher and font information:
+https://www.fontshare.com/fonts/satoshi
+https://www.fontshare.com/fonts/cabinet-grotesk
+License information: https://www.fontshare.com/licenses

@@ -1,0 +1,937 @@
+import 'dart:convert';
+import 'dart:io';
+
+import 'package:crypto/crypto.dart';
+import 'package:characters/characters.dart';
+import 'package:pdfrx/pdfrx.dart';
+import 'dart:ui' as ui;
+import 'package:flutter/foundation.dart';
+import 'package:path/path.dart' as p;
+import 'package:path_provider/path_provider.dart';
+import 'package:sqflite/sqflite.dart';
+import 'package:synchronized/synchronized.dart';
+import 'package:uuid/uuid.dart';
+
+import 'models.dart';
+
+const uuid = Uuid();
+const materialColumns = [
+  'id',
+  'subjectId',
+  'type',
+  'title',
+  'filename',
+  'details',
+  'body',
+  'fileId',
+  'size',
+  'hash',
+  'added',
+  'modified',
+  'opened',
+  'favorite',
+  'favorited',
+  'revision',
+  'page',
+  'state',
+  'indexed',
+  'total',
+  'deletedUntil',
+  'document',
+];
+
+Future<void> _createClassroomTables(DatabaseExecutor d) async {
+  await d.execute(
+    'CREATE TABLE IF NOT EXISTS classroom_courses(courseId TEXT PRIMARY KEY,name TEXT NOT NULL,section TEXT NOT NULL DEFAULT \'\',subjectId TEXT REFERENCES subjects(id) ON DELETE SET NULL,enabled INTEGER NOT NULL DEFAULT 0,firstSyncConfirmed INTEGER NOT NULL DEFAULT 0,lastSync INTEGER,status TEXT NOT NULL DEFAULT \'upToDate\',error TEXT)',
+  );
+  await d.execute(
+    'CREATE TABLE IF NOT EXISTS remote_items(remoteFileId TEXT NOT NULL,courseId TEXT NOT NULL REFERENCES classroom_courses(courseId) ON DELETE CASCADE,sourceItemId TEXT NOT NULL,title TEXT NOT NULL,mimeType TEXT NOT NULL,modifiedTime INTEGER,md5Checksum TEXT,size INTEGER,localDocId TEXT,status TEXT NOT NULL,sourceKind TEXT NOT NULL,error TEXT,deletedByUser INTEGER NOT NULL DEFAULT 0,newFlag INTEGER NOT NULL DEFAULT 0,PRIMARY KEY(remoteFileId,courseId))',
+  );
+  await d.execute(
+    'CREATE INDEX IF NOT EXISTS remote_local_doc ON remote_items(localDocId)',
+  );
+}
+
+class LibraryStore extends ChangeNotifier {
+  final Directory root;
+  final DatabaseFactory factory;
+  final Lock lock = Lock();
+  late Database db;
+  late Directory generation;
+  DataRow profile = {};
+  DataRow settings = {};
+  String origin = '';
+  bool busy = false;
+  LibraryStore(this.root, {DatabaseFactory? factory})
+    : factory = factory ?? databaseFactory;
+
+  static Future<LibraryStore> open() async {
+    final dir = await getApplicationSupportDirectory();
+    final store = LibraryStore(Directory(p.join(dir.path, 'library')));
+    await store.initialize();
+    return store;
+  }
+
+  bool get onboarded => profile['complete'] == true;
+  String get theme => settings['theme'] as String? ?? 'system';
+  String get motion => settings['motion'] as String? ?? 'system';
+  File fileFor(String id) => File(p.join(generation.path, 'files', id));
+  void changed() => notifyListeners();
+  Future<int> storageBytes() async {
+    var total = 0;
+    await for (final entity in root.list(recursive: true, followLinks: false)) {
+      if (entity is File) total += await entity.length();
+    }
+    return total;
+  }
+
+  Future<void> initialize() async {
+    await root.create(recursive: true);
+    final pointer = File(p.join(root.path, 'active'));
+    final id = await pointer.exists()
+        ? (await pointer.readAsString()).trim()
+        : uuid.v4();
+    if (!RegExp(r'^[a-f0-9-]{36}$').hasMatch(id)) {
+      throw const FormatException(
+        'Library recovery is required. Original data has been retained.',
+      );
+    }
+    generation = Directory(p.join(root.path, 'generations', id));
+    if (await pointer.exists() &&
+        !await File(p.join(generation.path, 'library.db')).exists()) {
+      throw const FormatException(
+        'Library files are missing. Restore a backup; original data has not been reset.',
+      );
+    }
+    await Directory(p.join(generation.path, 'files')).create(recursive: true);
+    db = await openDatabaseAt(generation);
+    origin = await value('origin') as String? ?? uuid.v4();
+    await putValue('origin', origin);
+    profile = Map<String, Object?>.from(await value('profile') as Map? ?? {});
+    settings = Map<String, Object?>.from(await value('settings') as Map? ?? {});
+    if (!await pointer.exists()) await publishPointer(id);
+    await db.update('materials', {
+      'state': 'queued',
+    }, where: "state='indexing'");
+    await purgeDeleted();
+    // Only abandoned staging and old generations are reclaimed, never the active one.
+    final generations = Directory(p.join(root.path, 'generations'));
+    await for (final entity in generations.list()) {
+      if (entity is Directory && p.basename(entity.path) != id) {
+        await entity.delete(recursive: true);
+      }
+    }
+    final temp = Directory(p.join(root.path, 'temporary'));
+    if (await temp.exists()) await temp.delete(recursive: true);
+    await temp.create();
+    // Files left before a metadata commit are safe to remove at startup.
+    final refs = (await db.query(
+      'materials',
+      columns: ['fileId'],
+    )).map((m) => m['fileId']).toSet();
+    await for (final file in Directory(
+      p.join(generation.path, 'files'),
+    ).list()) {
+      if (file is File && !refs.contains(p.basename(file.path))) {
+        await file.delete();
+      }
+    }
+  }
+
+  Future<Database> openDatabaseAt(Directory directory) => factory.openDatabase(
+    p.join(directory.path, 'library.db'),
+    options: OpenDatabaseOptions(
+      version: 4,
+      onUpgrade: (d, old, _) async {
+        if (old < 4) await _createClassroomTables(d);
+        if (old < 3) {
+          await d.execute(
+            "ALTER TABLE materials ADD COLUMN document TEXT NOT NULL DEFAULT '{}'",
+          );
+        }
+        if (old < 2) {
+          await d.execute(
+            "ALTER TABLE subjects ADD COLUMN cover TEXT NOT NULL DEFAULT 'paper'",
+          );
+        }
+      },
+      onConfigure: (d) async {
+        await d.execute('PRAGMA foreign_keys=ON');
+        await d.rawQuery('PRAGMA journal_mode=WAL');
+      },
+      onCreate: (d, _) async {
+        await d.execute(
+          'CREATE TABLE meta(key TEXT PRIMARY KEY,value TEXT NOT NULL)',
+        );
+        await d.execute(
+          'CREATE TABLE subjects(id TEXT PRIMARY KEY,name TEXT NOT NULL,semester TEXT NOT NULL DEFAULT \'\',normalized TEXT NOT NULL,sort INTEGER NOT NULL,cover TEXT NOT NULL DEFAULT \'paper\',UNIQUE(normalized,semester))',
+        );
+        await d.execute(
+          'CREATE TABLE materials(id TEXT PRIMARY KEY,subjectId TEXT NOT NULL REFERENCES subjects(id),type TEXT NOT NULL CHECK(type IN (\'pdf\',\'image\',\'note\')),title TEXT NOT NULL,filename TEXT NOT NULL,details TEXT NOT NULL,body TEXT NOT NULL,fileId TEXT,size INTEGER NOT NULL,hash TEXT NOT NULL,added INTEGER NOT NULL,modified INTEGER NOT NULL,opened INTEGER,favorite INTEGER NOT NULL DEFAULT 0,favorited INTEGER,revision INTEGER NOT NULL DEFAULT 1,page INTEGER NOT NULL DEFAULT 1,state TEXT NOT NULL,indexed INTEGER NOT NULL DEFAULT 0,total INTEGER NOT NULL DEFAULT 0,deletedUntil INTEGER,document TEXT NOT NULL DEFAULT \'{}\')',
+        );
+        await d.execute(
+          'CREATE INDEX material_subject ON materials(subjectId,deletedUntil,added)',
+        );
+        await d.execute('CREATE INDEX material_hash ON materials(hash)');
+        await d.execute(
+          'CREATE TABLE pages(materialId TEXT NOT NULL REFERENCES materials(id) ON DELETE CASCADE,page INTEGER NOT NULL,text TEXT NOT NULL,PRIMARY KEY(materialId,page))',
+        );
+        await d.execute(
+          'CREATE TABLE tokens(token TEXT NOT NULL,materialId TEXT NOT NULL REFERENCES materials(id) ON DELETE CASCADE,page INTEGER NOT NULL,field TEXT NOT NULL,PRIMARY KEY(token,materialId,page,field)) WITHOUT ROWID',
+        );
+        await d.execute(
+          'CREATE INDEX token_material ON tokens(materialId,page)',
+        );
+        await d.execute(
+          'CREATE TABLE provenance(sourceKey TEXT PRIMARY KEY,localId TEXT NOT NULL REFERENCES materials(id) ON DELETE CASCADE,payloadHash TEXT NOT NULL)',
+        );
+        await _createClassroomTables(d);
+      },
+    ),
+  );
+
+  Future<void> publishPointer(String id) async {
+    final temp = File(p.join(root.path, 'active.next'));
+    await temp.writeAsString(id, flush: true);
+    await temp.rename(p.join(root.path, 'active'));
+  }
+
+  Future<Object?> value(String key) async {
+    final rows = await db.query('meta', where: 'key=?', whereArgs: [key]);
+    return rows.isEmpty ? null : jsonDecode(rows.first['value'] as String);
+  }
+
+  Future<void> putValue(
+    String key,
+    Object? value, [
+    DatabaseExecutor? executor,
+  ]) => (executor ?? db)
+      .insert('meta', {
+        'key': key,
+        'value': jsonEncode(value),
+      }, conflictAlgorithm: ConflictAlgorithm.replace)
+      .then((_) {});
+  Future<void> saveProfile(DataRow data) => lock.synchronized(() async {
+    final name = (data['name'] as String? ?? '').trim();
+    if (name.length > 60) {
+      throw const FormatException('Name must be 60 characters or fewer.');
+    }
+    data['name'] = name;
+    if ((data['degree'] as String? ?? '').length > 80 ||
+        (data['semester'] as String? ?? '').length > 40) {
+      throw const FormatException('Your optional details are too long.');
+    }
+    await putValue('profile', data);
+    profile = {...data};
+    changed();
+  });
+  Future<void> setSetting(String key, Object? val, {bool notify = true}) =>
+      lock.synchronized(() async {
+        settings = {...settings, key: val};
+        await putValue('settings', settings);
+        if (notify) changed();
+      });
+
+  Future<List<Subject>> subjects() async => (await db.rawQuery(
+    'SELECT s.*,COUNT(m.id) AS count,SUM(CASE WHEN m.type=\'note\' THEN 1 ELSE 0 END) AS noteCount,(SELECT COUNT(*) FROM remote_items r WHERE r.localDocId IN (SELECT id FROM materials WHERE subjectId=s.id AND deletedUntil IS NULL) AND r.newFlag=1) AS newCount FROM subjects s LEFT JOIN materials m ON m.subjectId=s.id AND m.deletedUntil IS NULL GROUP BY s.id ORDER BY ${settings['subjectSort'] != 'alphabetical' ? 's.sort' : 's.normalized,s.semester'},s.id',
+  )).map(Subject.new).toList();
+  Future<String> saveSubject(
+    String name, {
+    String semester = '',
+    String cover = 'paper',
+    String? id,
+  }) => lock.synchronized(() async {
+    name = requiredText(name, 'Subject name', 120);
+    if (!['paper', 'ink', 'orange'].contains(cover)) {
+      throw const FormatException('Choose a valid book cover.');
+    }
+    semester = semester.trim();
+    if (semester.length > 40) {
+      throw const FormatException('Semester must be 40 characters or fewer.');
+    }
+    final existing = await db.query(
+      'subjects',
+      where: 'normalized=? AND semester=?',
+      whereArgs: [normalize(name), normalize(semester)],
+    );
+    if (existing.any((s) => s['id'] != id)) {
+      throw const FormatException(
+        'That subject already exists. Use a different name or semester.',
+      );
+    }
+    final subjectId = id ?? uuid.v4();
+    if (id == null) {
+      final count = Sqflite.firstIntValue(
+        await db.rawQuery('SELECT COALESCE(MAX(sort),-1)+1 FROM subjects'),
+      )!;
+      await db.insert('subjects', {
+        'id': subjectId,
+        'name': name,
+        'semester': normalize(semester),
+        'normalized': normalize(name),
+        'sort': count,
+        'cover': cover,
+      });
+    } else {
+      await db.transaction((tx) async {
+        await tx.update(
+          'subjects',
+          {
+            'name': name,
+            'cover': cover,
+            'semester': normalize(semester),
+            'normalized': normalize(name),
+          },
+          where: 'id=?',
+          whereArgs: [id],
+        );
+        final items = await tx.query(
+          'materials',
+          where: 'subjectId=?',
+          whereArgs: [id],
+        );
+        for (final item in items) {
+          await indexMetadata(tx, item, name);
+        }
+      });
+    }
+    changed();
+    return subjectId;
+  });
+  Future<void> reorderSubjects(List<String> ids) => lock.synchronized(() async {
+    final actual = (await subjects()).map((s) => s.id).toSet();
+    if (ids.length != actual.length ||
+        ids.toSet().length != actual.length ||
+        !actual.containsAll(ids)) {
+      throw const FormatException('Subject order changed. Try again.');
+    }
+    await db.transaction((tx) async {
+      for (var i = 0; i < ids.length; i++) {
+        await tx.update(
+          'subjects',
+          {'sort': i},
+          where: 'id=?',
+          whereArgs: [ids[i]],
+        );
+      }
+      settings = {...settings, 'subjectSort': 'manual'};
+      await putValue('settings', settings, tx);
+    });
+    changed();
+  });
+
+  Future<List<MaterialItem>> materials({
+    String? subjectId,
+    String? type,
+    bool favorites = false,
+    int limit = 60,
+    int offset = 0,
+    String sort = 'added',
+  }) async {
+    final where = ['m.deletedUntil IS NULL'];
+    final args = <Object?>[];
+    if (subjectId != null) {
+      where.add('m.subjectId=?');
+      args.add(subjectId);
+    }
+    if (type != null) {
+      where.add('m.type=?');
+      args.add(type);
+    }
+    if (favorites) where.add('m.favorite=1');
+    final order = favorites
+        ? 'm.favorited DESC'
+        : switch (sort) {
+            'title' => 'm.title COLLATE NOCASE',
+            'opened' => 'm.opened DESC',
+            'size' => 'm.size DESC',
+            'type' => 'm.type,m.title COLLATE NOCASE',
+            _ => 'm.added DESC',
+          };
+    final rows = await db.rawQuery(
+      'SELECT m.*,s.name AS subjectName,EXISTS(SELECT 1 FROM remote_items r WHERE r.localDocId=m.id AND r.newFlag=1) AS syncNew FROM materials m JOIN subjects s ON s.id=m.subjectId WHERE ${where.join(' AND ')} ORDER BY $order,m.id LIMIT ? OFFSET ?',
+      [...args, limit, offset],
+    );
+    return Future.wait(
+      rows.map((r) async {
+        final data = Map<String, Object?>.from(r);
+        if (data['fileId'] != null &&
+            !await fileFor(data['fileId'] as String).exists()) {
+          data['state'] = 'missing';
+        }
+        return MaterialItem(data);
+      }),
+    );
+  }
+
+  Future<MaterialItem?> item(String id) async {
+    final rows = await db.rawQuery(
+      'SELECT m.*,s.name AS subjectName,EXISTS(SELECT 1 FROM remote_items r WHERE r.localDocId=m.id AND r.newFlag=1) AS syncNew FROM materials m JOIN subjects s ON s.id=m.subjectId WHERE m.id=? AND m.deletedUntil IS NULL',
+      [id],
+    );
+    return rows.isEmpty ? null : MaterialItem(rows.first);
+  }
+
+  Future<int> count({bool pending = false}) async =>
+      Sqflite.firstIntValue(
+        await db.rawQuery(
+          'SELECT COUNT(*) FROM materials WHERE deletedUntil IS NULL ${pending ? "AND state IN ('queued','indexing','failed')" : ''}',
+        ),
+      ) ??
+      0;
+
+  Future<void> checkSubject(DatabaseExecutor tx, String subject) async {
+    if ((await tx.query(
+      'subjects',
+      where: 'id=?',
+      whereArgs: [subject],
+    )).isEmpty) {
+      throw const FormatException('Choose an existing subject before saving.');
+    }
+  }
+
+  Future<void> indexMetadata(
+    DatabaseExecutor tx,
+    DataRow item, [
+    String? subject,
+  ]) async {
+    final id = item['id'] as String;
+    await tx.delete(
+      'tokens',
+      where: 'materialId=? AND page=0',
+      whereArgs: [id],
+    );
+    subject ??=
+        (await tx.query(
+              'subjects',
+              where: 'id=?',
+              whereArgs: [item['subjectId']],
+            )).first['name']
+            as String;
+    final fields = {
+      'title': item['title'],
+      'filename': item['filename'],
+      'details': item['details'],
+      'subject': subject,
+      'note': item['body'],
+    };
+    final batch = tx.batch();
+    for (final entry in fields.entries) {
+      for (final token in words(entry.value as String? ?? '').toSet()) {
+        batch.insert('tokens', {
+          'token': token,
+          'materialId': id,
+          'page': 0,
+          'field': entry.key,
+        }, conflictAlgorithm: ConflictAlgorithm.ignore);
+      }
+    }
+    await batch.commit(noResult: true);
+  }
+
+  Future<String> saveNote({
+    String? id,
+    required String subjectId,
+    required String title,
+    required String body,
+    String details = '',
+    String document = '{}',
+  }) => lock.synchronized(() async {
+    title = requiredText(title, 'Title', 80);
+    requiredText(body, 'Note', 20000);
+    if (body.characters.length > 20000) {
+      throw const FormatException('Note must be 20,000 characters or fewer.');
+    }
+    validateNoteDocument(document, body);
+    if (details.length > 2000) {
+      throw const FormatException('Details must be 2,000 characters or fewer.');
+    }
+    final now = DateTime.now().millisecondsSinceEpoch;
+    final existing = id == null ? null : await item(id);
+    if (id != null && existing == null) {
+      throw const FormatException('This note is no longer in the library.');
+    }
+    final data = <String, Object?>{
+      ...?(existing?.data),
+      'id': id ?? uuid.v4(),
+      'subjectId': subjectId,
+      'type': 'note',
+      'title': title,
+      'filename': '',
+      'details': details.trim(),
+      'document': document,
+      'body': body,
+      'fileId': null,
+      'size': utf8.encode(body).length,
+      'hash': sha256.convert(utf8.encode(body)).toString(),
+      'added': existing?.added ?? now,
+      'modified': now,
+      'opened': existing?.data['opened'],
+      'favorite': existing?.favorite == true ? 1 : 0,
+      'favorited': existing?.data['favorited'],
+      'revision': (existing?.data['revision'] as int? ?? 0) + 1,
+      'page': 1,
+      'state': 'complete',
+      'indexed': 1,
+      'total': 1,
+      'deletedUntil': null,
+    };
+    data.remove('subjectName');
+    data.remove('syncNew');
+    await db.transaction((tx) async {
+      await checkSubject(tx, subjectId);
+      if (existing == null) {
+        await tx.insert('materials', data);
+      } else {
+        await tx.update('materials', data, where: 'id=?', whereArgs: [id]);
+      }
+      await indexMetadata(tx, data);
+      await tx.delete(
+        'meta',
+        where: 'key=?',
+        whereArgs: ['draft:${id ?? 'new'}'],
+      );
+    });
+    changed();
+    return data['id'] as String;
+  });
+
+  Future<String?> importFile(
+    IncomingFile source, {
+    required String subjectId,
+    required String title,
+    String details = '',
+    bool keepDuplicate = false,
+    bool replaceDuplicate = false,
+  }) => lock.synchronized(() async {
+    await checkSubject(db, subjectId);
+    if (!['pdf', 'image'].contains(source.type)) {
+      throw const FormatException('Choose a PDF, PNG, JPEG, or WebP image.');
+    }
+    if (source.type == 'image') {
+      title = requiredText(title, 'Image title', 80);
+    } else {
+      title = title.trim().isEmpty
+          ? limited(source.name, 80)
+          : requiredText(title, 'Title', 80);
+    }
+    if (details.length > 2000) {
+      throw const FormatException('Details must be 2,000 characters or fewer.');
+    }
+    final file = File(source.path);
+    final size = await file.length();
+    if (size > 250 * 1024 * 1024 || size == 0) {
+      throw const FormatException(
+        'Choose a nonempty file smaller than 250 MB.',
+      );
+    }
+    final header = await file.open();
+    final signature = await header.read(16);
+    await header.close();
+    final pdf =
+        signature.length >= 5 &&
+        ascii.decode(signature.sublist(0, 5), allowInvalid: true) == '%PDF-';
+    final image =
+        signature.length >= 12 &&
+        ((signature[0] == 0x89 &&
+                signature[1] == 0x50 &&
+                signature[2] == 0x4e &&
+                signature[3] == 0x47) ||
+            (signature[0] == 0xff &&
+                signature[1] == 0xd8 &&
+                signature[2] == 0xff) ||
+            (ascii.decode(signature.sublist(0, 4), allowInvalid: true) ==
+                    'RIFF' &&
+                ascii.decode(signature.sublist(8, 12), allowInvalid: true) ==
+                    'WEBP'));
+    if ((source.type == 'pdf' && !pdf) || (source.type == 'image' && !image)) {
+      throw const FormatException('This file is not a supported PDF or image.');
+    }
+    final digest = (await sha256.bind(file.openRead()).first).toString();
+    final duplicates = await db.query(
+      'materials',
+      where: 'hash=? AND deletedUntil IS NULL',
+      whereArgs: [digest],
+      limit: 1,
+    );
+    if (duplicates.isNotEmpty && replaceDuplicate) {
+      final current = duplicates.first;
+      await db.transaction((tx) async {
+        final data = {
+          ...current,
+          'title': title,
+          'filename': source.name,
+          'details': details.trim(),
+          'revision': (current['revision'] as int) + 1,
+          'modified': DateTime.now().millisecondsSinceEpoch,
+        };
+        await tx.update(
+          'materials',
+          data,
+          where: 'id=?',
+          whereArgs: [current['id']],
+        );
+        await indexMetadata(tx, data);
+      });
+      changed();
+      return current['id'] as String;
+    }
+    if (duplicates.isNotEmpty && !keepDuplicate) return null;
+    if (Platform.isAndroid) {
+      try {
+        if (source.type == 'pdf') {
+          await pdfrxFlutterInitialize();
+          final document = await PdfDocument.openFile(file.path);
+          try {
+            if (document.pages.isEmpty) {
+              throw const FormatException('This PDF has no pages.');
+            }
+          } finally {
+            await document.dispose();
+          }
+        } else {
+          final buffer = await ui.ImmutableBuffer.fromFilePath(file.path);
+          ui.ImageDescriptor? descriptor;
+          ui.Codec? codec;
+          try {
+            descriptor = await ui.ImageDescriptor.encoded(buffer);
+            if (descriptor.width * descriptor.height > 100000000) {
+              throw const FormatException(
+                'This image is too large to read safely.',
+              );
+            }
+            codec = await descriptor.instantiateCodec(
+              targetWidth: 1,
+              targetHeight: 1,
+            );
+            (await codec.getNextFrame()).image.dispose();
+          } finally {
+            codec?.dispose();
+            descriptor?.dispose();
+            buffer.dispose();
+          }
+        }
+      } on PdfPasswordException {
+        // Passwords are requested only when opening; the encrypted copy remains local.
+      } catch (_) {
+        throw const FormatException(
+          'This file is damaged or uses an unsupported format. It has not been saved. Other selected files can still be imported.',
+        );
+      }
+    }
+    final id = uuid.v4();
+    final fileId = uuid.v4();
+    final staged = fileFor('$fileId.part');
+    try {
+      final sink = staged.openWrite();
+      await sink.addStream(file.openRead());
+      await sink.flush();
+      await sink.close();
+      if (await staged.length() != size ||
+          (await sha256.bind(staged.openRead()).first).toString() != digest) {
+        throw const FormatException(
+          'The copy could not be verified. Select the file again.',
+        );
+      }
+      final handle = await staged.open(mode: FileMode.append);
+      await handle.flush();
+      await handle.close();
+      await staged.rename(fileFor(fileId).path);
+      final now = DateTime.now().millisecondsSinceEpoch;
+      final data = <String, Object?>{
+        'id': id,
+        'subjectId': subjectId,
+        'type': source.type,
+        'title': title,
+        'filename': source.name,
+        'details': details.trim(),
+        'body': '',
+        'fileId': fileId,
+        'size': size,
+        'hash': digest,
+        'added': now,
+        'modified': now,
+        'opened': null,
+        'favorite': 0,
+        'favorited': null,
+        'revision': 1,
+        'page': 1,
+        'state': 'queued',
+        'indexed': 0,
+        'total': 0,
+        'deletedUntil': null,
+      };
+      await db.transaction((tx) async {
+        await tx.insert('materials', data);
+        await indexMetadata(tx, data);
+      });
+      changed();
+      return id;
+    } catch (_) {
+      if (await staged.exists()) await staged.delete();
+      if (await fileFor(fileId).exists()) await fileFor(fileId).delete();
+      rethrow;
+    }
+  });
+
+  Future<void> updateItem(String id, DataRow changes) =>
+      lock.synchronized(() async {
+        final current = await item(id);
+        if (current == null) return;
+        final allowed = {
+          'title',
+          'details',
+          'subjectId',
+          'favorite',
+          'favorited',
+          'page',
+          'opened',
+        };
+        if (changes.keys.any((k) => !allowed.contains(k))) {
+          throw const FormatException('Unsupported material edit.');
+        }
+        if (changes.containsKey('title')) {
+          changes['title'] = requiredText(
+            changes['title'] as String,
+            'Title',
+            80,
+          );
+        }
+        if ((changes['details'] as String? ?? '').length > 2000) {
+          throw const FormatException('Details are too long.');
+        }
+        if (changes.keys.every((key) => key == 'page' || key == 'opened')) {
+          await db.update('materials', changes, where: 'id=?', whereArgs: [id]);
+          if (changes.containsKey('opened')) changed();
+          return;
+        }
+        final data = {
+          ...current.data,
+          ...changes,
+          'modified': DateTime.now().millisecondsSinceEpoch,
+          'revision': (current.data['revision'] as int) + 1,
+        };
+        data.remove('subjectName');
+        data.remove('syncNew');
+        await db.transaction((tx) async {
+          await checkSubject(tx, data['subjectId'] as String);
+          await tx.update('materials', data, where: 'id=?', whereArgs: [id]);
+          await indexMetadata(tx, data);
+        });
+        changed();
+      });
+  Future<void> relink(String id, IncomingFile source) async {
+    final original = await item(id);
+    if (original == null) throw const FormatException('This item was removed.');
+    if (source.type != original.type) {
+      throw const FormatException('Choose the same file type.');
+    }
+    final copied = await importFile(
+      source,
+      subjectId: original.subjectId,
+      title: original.title,
+      keepDuplicate: true,
+    );
+    if (copied == null) return;
+    await lock.synchronized(() async {
+      final replacement = await item(copied);
+      if (replacement == null) {
+        throw const FormatException('The replacement copy is unavailable.');
+      }
+      await db.transaction((tx) async {
+        final data = {
+          ...original.data,
+          'fileId': replacement.fileId,
+          'size': replacement.size,
+          'hash': replacement.hash,
+          'filename': replacement.filename,
+          'state': 'queued',
+          'indexed': 0,
+          'total': 0,
+          'page': 1,
+          'revision': (original.data['revision'] as int) + 1,
+        };
+        data.remove('subjectName');
+        data.remove('syncNew');
+        await tx.update('materials', data, where: 'id=?', whereArgs: [id]);
+        await tx.delete('pages', where: 'materialId=?', whereArgs: [id]);
+        await tx.delete('tokens', where: 'materialId=?', whereArgs: [id]);
+        await indexMetadata(tx, data);
+        await tx.delete('materials', where: 'id=?', whereArgs: [copied]);
+      });
+      if (original.fileId != null && await fileFor(original.fileId!).exists()) {
+        await fileFor(original.fileId!).delete();
+      }
+      changed();
+    });
+  }
+
+  Future<void> toggleFavorite(MaterialItem item) => updateItem(item.id, {
+    'favorite': item.favorite ? 0 : 1,
+    'favorited': item.favorite ? null : DateTime.now().millisecondsSinceEpoch,
+  });
+
+  /// One commit and one notification for the entire selection.
+  Future<void> bulkItems(
+    List<String> ids, {
+    String? subjectId,
+    bool favorite = false,
+    bool delete = false,
+    bool undo = false,
+  }) => lock.synchronized(() async {
+    if (ids.isEmpty) return;
+    if ([subjectId != null, favorite, delete, undo].where((v) => v).length !=
+        1) {
+      throw const FormatException('Choose one bulk action.');
+    }
+    final now = DateTime.now().millisecondsSinceEpoch;
+    await db.transaction((tx) async {
+      if (subjectId != null) await checkSubject(tx, subjectId);
+      for (final id in ids.toSet()) {
+        if (delete || undo) {
+          await tx.update(
+            'materials',
+            {'deletedUntil': delete ? now + 6000 : null},
+            where: undo
+                ? 'id=? AND deletedUntil>?'
+                : 'id=? AND deletedUntil IS NULL',
+            whereArgs: undo ? [id, now] : [id],
+          );
+          await tx.update(
+            'remote_items',
+            {'deletedByUser': delete ? 1 : 0, if (delete) 'newFlag': 0},
+            where: 'localDocId=?',
+            whereArgs: [id],
+          );
+          continue;
+        }
+        final rows = await tx.query(
+          'materials',
+          where: 'id=? AND deletedUntil IS NULL',
+          whereArgs: [id],
+        );
+        if (rows.isEmpty) continue;
+        final data = {
+          ...rows.single,
+          'subjectId': ?subjectId,
+          if (favorite) 'favorite': 1,
+          if (favorite) 'favorited': now,
+          'modified': now,
+          'revision': (rows.single['revision'] as int) + 1,
+        };
+        await tx.update('materials', data, where: 'id=?', whereArgs: [id]);
+        await indexMetadata(tx, data);
+      }
+    });
+    changed();
+  });
+  Future<void> deleteItem(String id) => lock.synchronized(() async {
+    await db.transaction((tx) async {
+      await tx.update(
+        'materials',
+        {'deletedUntil': DateTime.now().millisecondsSinceEpoch + 6000},
+        where: 'id=?',
+        whereArgs: [id],
+      );
+      await tx.update(
+        'remote_items',
+        {'deletedByUser': 1, 'newFlag': 0},
+        where: 'localDocId=?',
+        whereArgs: [id],
+      );
+    });
+    changed();
+  });
+  Future<bool> undoDelete(String id) => lock.synchronized(() async {
+    var count = 0;
+    await db.transaction((tx) async {
+      count = await tx.update(
+        'materials',
+        {'deletedUntil': null},
+        where: 'id=? AND deletedUntil>?',
+        whereArgs: [id, DateTime.now().millisecondsSinceEpoch],
+      );
+      if (count > 0) {
+        await tx.update(
+          'remote_items',
+          {'deletedByUser': 0},
+          where: 'localDocId=?',
+          whereArgs: [id],
+        );
+      }
+    });
+    changed();
+    return count > 0;
+  });
+  Future<void> purgeDeleted() async {
+    final rows = await db.query(
+      'materials',
+      where: 'deletedUntil<=?',
+      whereArgs: [DateTime.now().millisecondsSinceEpoch],
+    );
+    for (final row in rows) {
+      await db.delete('materials', where: 'id=?', whereArgs: [row['id']]);
+      if (row['fileId'] != null) {
+        final file = fileFor(row['fileId'] as String);
+        if (await file.exists()) await file.delete();
+      }
+    }
+  }
+
+  Future<void> deleteSubject(String id, {String? moveTo}) => lock.synchronized(
+    () async {
+      if (moveTo == id) throw const FormatException('Choose another subject.');
+      if (moveTo != null) await checkSubject(db, moveTo);
+      final removed = await db.query(
+        'materials',
+        where: 'subjectId=?',
+        whereArgs: [id],
+      );
+      await db.transaction((tx) async {
+        if (moveTo != null) {
+          await tx.update(
+            'materials',
+            {'subjectId': moveTo},
+            where: 'subjectId=?',
+            whereArgs: [id],
+          );
+          for (final row in removed) {
+            await indexMetadata(tx, {...row, 'subjectId': moveTo});
+          }
+          await tx.update(
+            'classroom_courses',
+            {'subjectId': moveTo},
+            where: 'subjectId=?',
+            whereArgs: [id],
+          );
+        } else {
+          for (final row in removed) {
+            await tx.update(
+              'remote_items',
+              {'deletedByUser': 1, 'newFlag': 0},
+              where: 'localDocId=?',
+              whereArgs: [row['id']],
+            );
+          }
+          await tx.update(
+            'classroom_courses',
+            {'subjectId': null, 'enabled': 0},
+            where: 'subjectId=?',
+            whereArgs: [id],
+          );
+          await tx.delete('materials', where: 'subjectId=?', whereArgs: [id]);
+        }
+        await tx.delete('subjects', where: 'id=?', whereArgs: [id]);
+      });
+      if (moveTo == null) {
+        for (final row in removed) {
+          if (row['fileId'] != null) {
+            final file = fileFor(row['fileId'] as String);
+            if (await file.exists()) await file.delete();
+          }
+        }
+      }
+      changed();
+    },
+  );
+}

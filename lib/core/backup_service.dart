@@ -1,0 +1,800 @@
+import 'platform_bridge.dart';
+import 'package:flutter/services.dart';
+import 'dart:convert';
+import 'dart:io';
+import 'dart:isolate';
+
+import 'package:archive/archive_io.dart';
+import 'package:crypto/crypto.dart';
+import 'package:path/path.dart' as p;
+import 'package:sqflite/sqflite.dart';
+
+import 'library_store.dart';
+import 'models.dart';
+
+const maxArchiveBytes = 2 * 1024 * 1024 * 1024;
+bool opaqueId(Object? id) =>
+    id is String && RegExp(r'^[a-f0-9-]{36}$').hasMatch(id);
+
+class BackupPreview {
+  final Directory directory;
+  final Map<String, dynamic> manifest, records;
+  final Map<String, dynamic>? profileSettings;
+  BackupPreview(
+    this.directory,
+    this.manifest,
+    this.records,
+    this.profileSettings,
+  );
+  int get subjects => (records['subjects'] as List).length;
+  int get materials => (records['materials'] as List).length;
+  int get favorites => (records['materials'] as List)
+      .where((m) => (m as Map)['favorite'] == 1)
+      .length;
+  bool get full => manifest['scope'] == 'full';
+  Future<void> dispose() async {
+    if (await directory.exists()) await directory.delete(recursive: true);
+  }
+}
+
+class BackupService {
+  final LibraryStore store;
+  BackupService(this.store);
+  Future<File> export({
+    required bool full,
+  }) => store.lock.synchronized(() async {
+    final folder = Directory(p.join(store.root.path, 'temporary', uuid.v4()));
+    await folder.create(recursive: true);
+    var complete = false;
+    try {
+      final materials = await store.db.query(
+        'materials',
+        where: 'deletedUntil IS NULL',
+      );
+      final binaryBytes = materials.fold<int>(
+        0,
+        (sum, item) =>
+            sum + (item['type'] == 'note' ? 0 : (item['size'] as int? ?? 0)),
+      );
+      if (binaryBytes > maxArchiveBytes - 100 * 1024 * 1024) {
+        throw const FormatException(
+          'This library exceeds the current 2 GB backup limit.',
+        );
+      }
+      await requireBackupSpace(
+        store.root.path,
+        binaryBytes * 2 + 50 * 1024 * 1024,
+      );
+      final records = {
+        'subjects': await store.db.query('subjects'),
+        'materials': materials.map(portableMaterial).toList(),
+        'provenance': await store.db.query(
+          'provenance',
+          where:
+              'localId IN (SELECT id FROM materials WHERE deletedUntil IS NULL)',
+        ),
+        'subjectSort': store.settings['subjectSort'] ?? 'manual',
+      };
+      final recordsFile = File(p.join(folder.path, 'records.json'));
+      await recordsFile.writeAsString(jsonEncode(records), flush: true);
+      final sources = <String, String>{'records.json': recordsFile.path};
+      if (full) {
+        final data = File(p.join(folder.path, 'profile-settings.json'));
+        await data.writeAsString(
+          jsonEncode({
+            'profile': store.profile,
+            'settings': portableSettings(store.settings),
+          }),
+          flush: true,
+        );
+        sources['profile-settings.json'] = data.path;
+      }
+      for (final m in materials) {
+        if (m['fileId'] != null) {
+          if (!await store.fileFor(m['fileId'] as String).exists()) {
+            throw FormatException(
+              '“${m['title']}” is unavailable. Relink it or remove its Studli entry before making a backup.',
+            );
+          }
+          sources['files/${m['fileId']}'] = store
+              .fileFor(m['fileId'] as String)
+              .path;
+        }
+      }
+      final manifest = <String, Object?>{
+        'format': 'study-library-backup',
+        'schema': 1,
+        'appVersion': '1.0.0',
+        'createdAt': DateTime.now().toUtc().toIso8601String(),
+        'origin': store.origin,
+        'scope': full ? 'full' : 'library',
+        'subjectCount': (records['subjects'] as List).length,
+        'materialCount': materials.length,
+      };
+      final output = p.join(
+        folder.path,
+        'Studli-backup-${DateTime.now().toIso8601String().substring(0, 10)}.zip',
+      );
+      await writeArchiveInWorker(sources, manifest, folder.path, output);
+      complete = true;
+      return File(output);
+    } finally {
+      if (!complete && await folder.exists()) {
+        await folder.delete(recursive: true);
+      }
+    }
+  });
+
+  Future<void> discardExport(File file) async {
+    final folder = file.parent;
+    if (p.normalize(folder.parent.path) !=
+            p.normalize(p.join(store.root.path, 'temporary')) ||
+        !opaqueId(p.basename(folder.path))) {
+      throw const FormatException('Invalid backup working directory.');
+    }
+    if (await folder.exists()) await folder.delete(recursive: true);
+  }
+
+  Future<BackupPreview> inspect(File source) async {
+    final directory = Directory(
+      p.join(store.root.path, 'temporary', 'restore-${uuid.v4()}'),
+    );
+    await directory.create(recursive: true);
+    try {
+      final data = await validateArchiveInWorker(source.path, directory.path);
+      return BackupPreview(
+        directory,
+        Map<String, dynamic>.from(data['manifest'] as Map),
+        Map<String, dynamic>.from(data['records'] as Map),
+        data['profileSettings'] == null
+            ? null
+            : Map<String, dynamic>.from(data['profileSettings'] as Map),
+      );
+    } catch (_) {
+      await directory.delete(recursive: true);
+      rethrow;
+    }
+  }
+
+  Future<Map<String, int>> restore(
+    BackupPreview preview, {
+    required bool replace,
+    bool useProfile = false,
+    bool importConflicts = false,
+    bool keepDuplicates = false,
+    bool Function()? isCanceled,
+    void Function(int done, int total)? onProgress,
+  }) => store.lock.synchronized(() async {
+    void checkCanceled() {
+      if (isCanceled?.call() == true) {
+        throw const FormatException(
+          'Restore canceled. Your current library is unchanged.',
+        );
+      }
+    }
+
+    checkCanceled();
+    final incomingBytes = (preview.records['materials'] as List).fold<int>(
+      0,
+      (sum, item) =>
+          sum + (item['type'] == 'note' ? 0 : (item['size'] as int? ?? 0)),
+    );
+    final existingBytes = replace
+        ? 0
+        : ((await store.db.rawQuery(
+                'SELECT COALESCE(SUM(size),0) AS bytes FROM materials WHERE fileId IS NOT NULL',
+              )).first['bytes']
+              as int);
+    await requireBackupSpace(
+      store.root.path,
+      incomingBytes + existingBytes + 50 * 1024 * 1024,
+    );
+    final generationId = uuid.v4();
+    final next = Directory(
+      p.join(store.root.path, 'generations', generationId),
+    );
+    await Directory(p.join(next.path, 'files')).create(recursive: true);
+    final staged = await store.openDatabaseAt(next);
+    var published = false;
+    var created = 0, skipped = 0, conflicts = 0;
+    try {
+      if (!replace) {
+        for (final table in [
+          'meta',
+          'subjects',
+          'materials',
+          'pages',
+          'tokens',
+          'provenance',
+        ]) {
+          for (var offset = 0; ; offset += 500) {
+            final rows = await store.db.query(
+              table,
+              limit: 500,
+              offset: offset,
+            );
+            if (rows.isEmpty) break;
+            final batch = staged.batch();
+            for (final row in rows) {
+              batch.insert(table, row);
+            }
+            await batch.commit(noResult: true);
+          }
+        }
+        final binaries = await store.db.query('materials', columns: ['fileId']);
+        for (final row in binaries) {
+          if (row['fileId'] != null) {
+            final id = row['fileId'] as String;
+            await store.fileFor(id).copy(p.join(next.path, 'files', id));
+          }
+        }
+      }
+      final incomingOrigin = preview.manifest['origin'] as String;
+      final subjectMap = <String, String>{};
+      final recordMaterials = (preview.records['materials'] as List)
+          .cast<Map>();
+      await staged.transaction((tx) async {
+        final localSubjects = await tx.query('subjects');
+        var order =
+            localSubjects.fold<int>(
+              -1,
+              (max, row) =>
+                  (row['sort'] as int) > max ? row['sort'] as int : max,
+            ) +
+            1;
+        final names = localSubjects
+            .map((s) => '${s['normalized']}|${s['semester']}')
+            .toSet();
+        for (final raw in preview.records['subjects'] as List) {
+          final s = Map<String, Object?>.from(raw as Map);
+          final source = s['id'] as String;
+          final existing = localSubjects
+              .where((x) => x['id'] == source)
+              .firstOrNull;
+          if (!replace && incomingOrigin == store.origin && existing != null) {
+            subjectMap[source] = source;
+            continue;
+          }
+          final id = replace ? source : uuid.v4();
+          var name = s['name'] as String;
+          final semester = s['semester'] as String? ?? '';
+          if (names.contains('${normalize(name)}|$semester')) {
+            var suffix = 2;
+            final original = name;
+            do {
+              name = limited('$original ($suffix)', 60);
+              suffix++;
+            } while (names.contains('${normalize(name)}|$semester'));
+          }
+          names.add('${normalize(name)}|$semester');
+          subjectMap[source] = id;
+          await tx.insert('subjects', {
+            'id': id,
+            'name': name,
+            'semester': semester,
+            'normalized': normalize(name),
+            'sort': replace ? s['sort'] : order++,
+            'cover': s['cover'] ?? 'paper',
+          });
+        }
+        for (final raw in recordMaterials) {
+          checkCanceled();
+          final data = Map<String, Object?>.from(raw);
+          final sourceId = data['id'] as String;
+          final payload = payloadHash(data);
+          final key = '$incomingOrigin:$sourceId:${data['revision']}';
+          final mapped = await tx.query(
+            'provenance',
+            where: 'sourceKey=?',
+            whereArgs: [key],
+          );
+          final local = await tx.query(
+            'materials',
+            where: 'id=? AND deletedUntil IS NULL',
+            whereArgs: [sourceId],
+          );
+          if (!replace && mapped.any((m) => m['payloadHash'] == payload)) {
+            skipped++;
+            continue;
+          }
+          if (!replace &&
+              incomingOrigin == store.origin &&
+              local.isNotEmpty &&
+              payloadHash(portableMaterial(local.first)) == payload) {
+            skipped++;
+            continue;
+          }
+          if (!replace &&
+              (mapped.isNotEmpty ||
+                  (incomingOrigin == store.origin && local.isNotEmpty))) {
+            conflicts++;
+            if (!importConflicts) {
+              skipped++;
+              continue;
+            }
+          }
+          if (!replace &&
+              !keepDuplicates &&
+              data['type'] != 'note' &&
+              (await tx.query(
+                'materials',
+                where: 'hash=? AND deletedUntil IS NULL',
+                whereArgs: [data['hash']],
+                limit: 1,
+              )).isNotEmpty) {
+            skipped++;
+            continue;
+          }
+          final id = replace ? sourceId : uuid.v4();
+          final sourceFile = data['fileId'] as String?;
+          final fileId = sourceFile == null ? null : uuid.v4();
+          if (sourceFile != null) {
+            await File(
+              p.join(preview.directory.path, 'files', sourceFile),
+            ).copy(p.join(next.path, 'files', fileId));
+          }
+          data['id'] = id;
+          data['subjectId'] = subjectMap[data['subjectId']];
+          data['fileId'] = fileId;
+          data.addAll({
+            'state': data['type'] == 'note' ? 'complete' : 'queued',
+            'indexed': data['type'] == 'note' ? 1 : 0,
+            'total': data['type'] == 'note' ? 1 : 0,
+            'deletedUntil': null,
+          });
+          await tx.insert('materials', data);
+          await store.indexMetadata(tx, data);
+          await tx.insert('provenance', {
+            'sourceKey': key,
+            'localId': id,
+            'payloadHash': payload,
+          }, conflictAlgorithm: ConflictAlgorithm.replace);
+          // Preserve earlier import provenance so re-sharing does not reset identity.
+          for (final earlier
+              in (preview.records['provenance'] as List? ?? []).where(
+                (x) => (x as Map)['localId'] == sourceId,
+              )) {
+            final entry = Map<String, Object?>.from(earlier as Map)
+              ..['localId'] = id;
+            await tx.insert(
+              'provenance',
+              entry,
+              conflictAlgorithm: ConflictAlgorithm.ignore,
+            );
+          }
+          created++;
+          onProgress?.call(created + skipped, recordMaterials.length);
+        }
+        final profile = useProfile && preview.full
+            ? Map<String, Object?>.from(
+                preview.profileSettings!['profile'] as Map,
+              )
+            : store.profile;
+        final settings = useProfile && preview.full
+            ? portableSettings(
+                Map<String, Object?>.from(
+                  preview.profileSettings!['settings'] as Map,
+                ),
+              )
+            : {...store.settings};
+        if (replace) {
+          settings['subjectSort'] =
+              preview.records['subjectSort'] ?? 'alphabetical';
+        }
+        await store.putValue(
+          'origin',
+          replace ? incomingOrigin : store.origin,
+          tx,
+        );
+        await store.putValue('profile', profile, tx);
+        await store.putValue('settings', settings, tx);
+        if (useProfile && preview.full) {
+          await tx.delete('meta', where: "key LIKE 'draft:%' OR key='queries'");
+        }
+      });
+      final integrity = await staged.rawQuery('PRAGMA integrity_check');
+      checkCanceled();
+      if (integrity.first.values.first != 'ok' ||
+          (await staged.rawQuery('PRAGMA foreign_key_check')).isNotEmpty) {
+        throw const FormatException(
+          'The restored library failed verification. Original library retained.',
+        );
+      }
+      await staged.rawQuery('PRAGMA wal_checkpoint(TRUNCATE)');
+      checkCanceled();
+      // A flushed pointer is the commit boundary; old data remains until next launch.
+      await store.publishPointer(generationId);
+      published = true;
+      final old = store.db;
+      store.generation = next;
+      store.db = staged;
+      await old.close();
+      store.origin = await store.value('origin') as String;
+      store.profile = Map<String, Object?>.from(
+        await store.value('profile') as Map,
+      );
+      store.settings = Map<String, Object?>.from(
+        await store.value('settings') as Map,
+      );
+      store.changed();
+      return {
+        'created': created,
+        'skipped': skipped,
+        'conflicts': conflicts,
+        'subjects': preview.subjects,
+        'favorites': preview.favorites,
+      };
+    } catch (_) {
+      if (staged.isOpen) await staged.close();
+      if (!published) await next.delete(recursive: true);
+      rethrow;
+    }
+  });
+}
+
+DataRow portableMaterial(DataRow material) => Map.fromEntries(
+  materialColumns
+      .where((k) => !['state', 'indexed', 'total', 'deletedUntil'].contains(k))
+      .map((k) => MapEntry(k, material[k])),
+);
+DataRow portableSettings(DataRow settings) => {
+  for (final key in ['theme', 'motion', 'subjectSort'])
+    if (settings.containsKey(key)) key: settings[key],
+};
+String payloadHash(DataRow data) {
+  final keys = data.keys.toList()..sort();
+  return sha256
+      .convert(
+        utf8.encode(jsonEncode({for (final key in keys) key: data[key]})),
+      )
+      .toString();
+}
+
+Future<void> _writeArchive(
+  Map<String, String> sources,
+  Map<String, Object?> manifest,
+  String folder,
+  String output,
+) async {
+  final entries = <String, Object?>{};
+  var size = 0;
+  for (final entry in sources.entries) {
+    final file = File(entry.value);
+    final length = await file.length();
+    size += length;
+    if (size > maxArchiveBytes) {
+      throw const FormatException('This version supports backups up to 2 GB.');
+    }
+    entries[entry.key] = {
+      'size': length,
+      'sha256': (await sha256.bind(file.openRead()).first).toString(),
+    };
+  }
+  manifest['entries'] = entries;
+  final file = File(p.join(folder, 'manifest.json'));
+  await file.writeAsString(jsonEncode(manifest), flush: true);
+  final encoder = ZipFileEncoder();
+  encoder.create(output, level: 0);
+  try {
+    await encoder.addFile(file, 'manifest.json', 0);
+    for (final entry in sources.entries) {
+      await encoder.addFile(File(entry.value), entry.key, 0);
+    }
+  } finally {
+    await encoder.close();
+  }
+  // Verify output payloads; a partial archive never reaches a saved/share receipt.
+  final verify = Directory(p.join(folder, 'verification'));
+  await verify.create();
+  try {
+    await _validateArchive(output, verify.path);
+  } finally {
+    await verify.delete(recursive: true);
+  }
+}
+
+Future<Map<String, Object?>> _validateArchive(
+  String source,
+  String destination,
+) async {
+  final file = File(source);
+  if (await file.length() > maxArchiveBytes + 100 * 1024 * 1024) {
+    throw const FormatException('Backup exceeds this version’s restore limit.');
+  }
+  final input = InputFileStream(source);
+  try {
+    final directory = ZipDirectory()..read(input);
+    if (directory.fileHeaders.isEmpty ||
+        directory.fileHeaders.length > 100000) {
+      throw const FormatException('Unsupported or oversized backup archive.');
+    }
+    final names = <String>{};
+    var expanded = 0, metadata = 0;
+    for (final header in directory.fileHeaders) {
+      final z = header.file!;
+      final name = z.filename;
+      final mode = header.externalFileAttributes >> 16;
+      if (!names.add(name) ||
+          !_safeMember(name) ||
+          (mode & 0xf000) == 0xa000 ||
+          (mode & 0xf000) != 0 && (mode & 0xf000) != 0x8000) {
+        throw const FormatException(
+          'Backup contains unsafe, duplicate, or unsupported entries.',
+        );
+      }
+      expanded += z.uncompressedSize;
+      if (!name.startsWith('files/')) metadata += z.uncompressedSize;
+      if (expanded > maxArchiveBytes || metadata > 100 * 1024 * 1024) {
+        throw const FormatException(
+          'Backup exceeds this version’s restore limit.',
+        );
+      }
+    }
+    input.reset();
+    final archive = ZipDecoder().decodeStream(input);
+    for (final entry in archive) {
+      if (entry.isSymbolicLink || !entry.isFile) {
+        throw const FormatException('Backup contains unsupported entries.');
+      }
+      final target = File(p.join(destination, entry.name));
+      await target.parent.create(recursive: true);
+      final output = _BoundedOutput(target.path, entry.size);
+      try {
+        entry.writeContent(output);
+        output.flush();
+        if (output.length != entry.size) {
+          throw const FormatException('Backup file length does not match.');
+        }
+      } finally {
+        output.closeSync();
+      }
+    }
+    final manifest = Map<String, dynamic>.from(
+      jsonDecode(
+            await File(p.join(destination, 'manifest.json')).readAsString(),
+          )
+          as Map,
+    );
+    if (manifest['format'] != 'study-library-backup' ||
+        manifest['schema'] != 1) {
+      throw const FormatException(
+        'This backup version is not supported. Update the app or select another backup.',
+      );
+    }
+    if (!opaqueId(manifest['origin']) ||
+        !['library', 'full'].contains(manifest['scope']) ||
+        DateTime.tryParse(manifest['createdAt'] as String? ?? '') == null) {
+      throw const FormatException('Backup metadata is invalid.');
+    }
+    final entries = manifest['entries'] as Map;
+    if (entries.length != names.length - 1 ||
+        !names.contains('records.json') ||
+        names.contains('profile-settings.json') !=
+            (manifest['scope'] == 'full')) {
+      throw const FormatException('Backup members do not match the manifest.');
+    }
+    for (final entry in entries.entries) {
+      if (!_safeMember(entry.key as String) ||
+          entry.key == 'manifest.json' ||
+          !names.contains(entry.key)) {
+        throw const FormatException('Backup lists an invalid member.');
+      }
+      final target = File(p.join(destination, entry.key as String));
+      final info = entry.value as Map;
+      if (await target.length() != info['size'] ||
+          (await sha256.bind(target.openRead()).first).toString() !=
+              info['sha256']) {
+        throw const FormatException(
+          'Backup checksum failed. Your library has not changed.',
+        );
+      }
+    }
+    final records = Map<String, dynamic>.from(
+      jsonDecode(await File(p.join(destination, 'records.json')).readAsString())
+          as Map,
+    );
+    final profile = manifest['scope'] == 'full'
+        ? Map<String, dynamic>.from(
+            jsonDecode(
+                  await File(
+                    p.join(destination, 'profile-settings.json'),
+                  ).readAsString(),
+                )
+                as Map,
+          )
+        : null;
+    _validateRecords(records, manifest, entries, profile);
+    return {
+      'manifest': manifest,
+      'records': records,
+      'profileSettings': profile,
+    };
+  } finally {
+    await input.close();
+  }
+}
+
+bool _safeMember(String name) =>
+    ['manifest.json', 'records.json', 'profile-settings.json'].contains(name) ||
+    RegExp(r'^files/[a-f0-9-]{36}$').hasMatch(name);
+
+void _validateRecords(Map records, Map manifest, Map entries, Map? full) {
+  final subjects = records['subjects'] as List,
+      materials = records['materials'] as List;
+  if (subjects.length != manifest['subjectCount'] ||
+      materials.length != manifest['materialCount']) {
+    throw const FormatException('Backup counts do not match.');
+  }
+  final subjectIds = <String>{}, materialIds = <String>{}, fileIds = <String>{};
+  final names = <String>{};
+  for (final raw in subjects) {
+    final s = raw as Map;
+    if (!opaqueId(s['id']) || !subjectIds.add(s['id'] as String)) {
+      throw const FormatException('Invalid subject identity.');
+    }
+    requiredText(s['name'] as String, 'Subject name', 120);
+    if (s['semester'] is! String ||
+        (s['semester'] as String).length > 40 ||
+        s['sort'] is! int ||
+        !names.add('${normalize(s['name'] as String)}|${s['semester']}')) {
+      throw const FormatException('Invalid subject details.');
+    }
+  }
+  for (final raw in materials) {
+    final m = raw as Map;
+    if (m.keys.any((k) => !materialColumns.contains(k)) ||
+        !opaqueId(m['id']) ||
+        !materialIds.add(m['id'] as String) ||
+        !subjectIds.contains(m['subjectId']) ||
+        !['pdf', 'image', 'note'].contains(m['type'])) {
+      throw const FormatException('Invalid material identity or subject.');
+    }
+    requiredText(m['title'] as String, 'Title', 80);
+    if (m['details'] is! String ||
+        (m['details'] as String).length > 2000 ||
+        m['filename'] is! String ||
+        m['body'] is! String ||
+        m['size'] is! int ||
+        (m['size'] as int) < 0 ||
+        m['added'] is! int ||
+        m['modified'] is! int ||
+        m['revision'] is! int ||
+        (m['revision'] as int) < 1 ||
+        m['page'] is! int ||
+        (m['page'] as int) < 1 ||
+        ![0, 1].contains(m['favorite'])) {
+      throw const FormatException('Invalid material fields.');
+    }
+    if (m['document'] != null &&
+        (m['document'] is! String ||
+            (m['document'] as String).length > 100000)) {
+      throw const FormatException('Invalid note document.');
+    }
+    if (m['type'] == 'note') {
+      requiredText(m['body'] as String, 'Note', 20000);
+      validateNoteDocument(
+        m['document'] as String? ?? '{}',
+        m['body'] as String,
+      );
+      if (m['hash'] !=
+              sha256.convert(utf8.encode(m['body'] as String)).toString() ||
+          m['size'] != utf8.encode(m['body'] as String).length) {
+        throw const FormatException('Note content is mismatched.');
+      }
+      if (m['fileId'] != null) {
+        throw const FormatException('Note contains an unexpected binary.');
+      }
+    } else {
+      final id = m['fileId'];
+      if (!opaqueId(id) ||
+          !entries.containsKey('files/$id') ||
+          m['hash'] != (entries['files/$id'] as Map)['sha256'] ||
+          m['size'] != (entries['files/$id'] as Map)['size']) {
+        throw const FormatException(
+          'Material binary is missing or mismatched.',
+        );
+      }
+      fileIds.add(id as String);
+    }
+  }
+  if (entries.keys.where((k) => (k as String).startsWith('files/')).length !=
+      fileIds.length) {
+    throw const FormatException('Backup contains unreferenced files.');
+  }
+  for (final raw in records['provenance'] as List? ?? []) {
+    final r = raw as Map;
+    if (!materialIds.contains(r['localId']) ||
+        r['sourceKey'] is! String ||
+        (r['sourceKey'] as String).length > 200 ||
+        r['payloadHash'] is! String) {
+      throw const FormatException('Invalid import provenance.');
+    }
+  }
+  if (full != null) {
+    final profile = full['profile'] as Map;
+    if (profile['name'] is! String || (profile['name'] as String).length > 60) {
+      throw const FormatException('Invalid optional name.');
+    }
+    if ((profile['degree'] as String? ?? '').length > 80 ||
+        (profile['semester'] as String? ?? '').length > 40) {
+      throw const FormatException('Invalid profile details.');
+    }
+    final settings = full['settings'] as Map;
+    if (settings['theme'] != null &&
+            !['system', 'light', 'dark'].contains(settings['theme']) ||
+        settings['motion'] != null &&
+            !['system', 'full', 'reduced'].contains(settings['motion'])) {
+      throw const FormatException('Unsupported app settings.');
+    }
+  }
+}
+
+class _BoundedOutput extends OutputStream {
+  final OutputFileStream output;
+  final int maximum;
+  _BoundedOutput(String path, this.maximum)
+    : output = OutputFileStream(path),
+      super(byteOrder: ByteOrder.littleEndian);
+  @override
+  int get length => output.length;
+  @override
+  void writeByte(int value) {
+    if (length + 1 > maximum) {
+      throw const FormatException('Expanded backup exceeds its declared size.');
+    }
+    output.writeByte(value);
+  }
+
+  @override
+  void writeBytes(List<int> bytes, {int? length}) {
+    if (this.length + (length ?? bytes.length) > maximum) {
+      throw const FormatException('Expanded backup exceeds its declared size.');
+    }
+    output.writeBytes(bytes, length: length);
+  }
+
+  @override
+  void writeStream(InputStream stream) {
+    while (!stream.isEOS) {
+      writeBytes(
+        stream
+            .readBytes(stream.length > 65536 ? 65536 : stream.length)
+            .toUint8List(),
+      );
+    }
+  }
+
+  @override
+  void flush() => output.flush();
+  @override
+  void clear() => throw UnsupportedError('Immutable restore output');
+  @override
+  void closeSync() => output.closeSync();
+  @override
+  Uint8List subset(int start, [int? end]) =>
+      throw UnsupportedError('Streaming output');
+}
+
+Future<void> writeArchiveInWorker(
+  Map<String, String> sources,
+  Map<String, Object?> manifest,
+  String folder,
+  String output,
+) => Isolate.run(() => _writeArchive(sources, manifest, folder, output));
+Future<Map<String, Object?>> validateArchiveInWorker(
+  String source,
+  String directory,
+) => Isolate.run(() => _validateArchive(source, directory));
+
+Future<void> requireBackupSpace(String path, int bytes) async {
+  try {
+    final available = await PlatformBridge.freeSpace(path);
+    if (available < bytes) {
+      throw const FormatException(
+        'Not enough free storage to stage and verify this backup. Free some space and try again.',
+      );
+    }
+  } on MissingPluginException {
+    /* Host-only tests have no Android capacity bridge. */
+  }
+}

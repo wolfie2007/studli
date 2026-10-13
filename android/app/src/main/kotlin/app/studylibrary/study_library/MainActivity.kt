@@ -1,0 +1,384 @@
+package app.studylibrary.study_library
+
+import android.content.BroadcastReceiver
+import android.content.Context
+import android.content.IntentFilter
+import android.os.PowerManager
+import android.content.ClipData
+import android.content.Intent
+import android.net.Uri
+import android.os.Bundle
+import android.os.Build
+import android.provider.Settings
+import android.provider.DocumentsContract
+import android.content.pm.PackageManager
+import androidx.core.app.NotificationManagerCompat
+import android.os.StatFs
+import android.provider.OpenableColumns
+import androidx.core.content.FileProvider
+import androidx.core.content.edit
+import io.flutter.embedding.android.FlutterActivity
+import io.flutter.embedding.engine.FlutterEngine
+import io.flutter.plugin.common.MethodChannel
+import org.json.JSONArray
+import org.json.JSONObject
+import java.io.File
+import java.util.UUID
+import java.util.concurrent.Executors
+
+class MainActivity : FlutterActivity() {
+    private var firstFlutterFrame = false
+    private var launchSplash: android.window.SplashScreenView? = null
+    private var motionChannel: MethodChannel? = null
+    private var powerRegistered = false
+    private val powerReceiver = object : BroadcastReceiver() {
+        override fun onReceive(context: Context?, intent: Intent?) {
+            motionChannel?.invokeMethod("power", (getSystemService(POWER_SERVICE) as PowerManager).isPowerSaveMode)
+        }
+    }
+    private val worker = Executors.newSingleThreadExecutor()
+    private var channel: MethodChannel? = null
+    private var pending: MethodChannel.Result? = null
+    private var saveSource: File? = null
+    private var backupPicker = false
+    private var notificationReply: MethodChannel.Result? = null
+    private val preferences by lazy { getSharedPreferences("incoming", MODE_PRIVATE) }
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        // Android 12's default exit can expose an unpainted SurfaceView. Hold
+        // its matching paper until Flutter has actually submitted its frame.
+        if (Build.VERSION.SDK_INT >= 31) {
+            splashScreen.setOnExitAnimationListener { view ->
+                view.setBackgroundColor(resources.getColor(R.color.launch_paper, theme))
+                if (firstFlutterFrame) releaseLaunchSplash(view) else launchSplash = view
+            }
+        }
+        backupPicker = savedInstanceState?.getBoolean("studliBackupPicker") ?: false
+        saveSource = savedInstanceState?.getString("studliSaveSource")?.let { path ->
+            try { internalFile(path) } catch (_: Exception) { null }
+        }
+        if (savedInstanceState == null) receiveShare(intent)
+    }
+
+    override fun onFlutterUiDisplayed() {
+        super.onFlutterUiDisplayed()
+        firstFlutterFrame = true
+        if (Build.VERSION.SDK_INT >= 31) {
+            launchSplash?.let { releaseLaunchSplash(it) }
+            launchSplash = null
+        }
+    }
+
+    @androidx.annotation.RequiresApi(31)
+    private fun releaseLaunchSplash(view: android.window.SplashScreenView) {
+        // The renderer callback precedes Android's surface composition. Allow
+        // its submitted buffer and first system-bar traversal to reach a vsync.
+        // Frame synchronization, rather than a device-dependent millisecond wait.
+        view.postOnAnimation { view.postOnAnimation { view.remove() } }
+    }
+
+    override fun onSaveInstanceState(outState: Bundle) {
+        outState.putBoolean("studliBackupPicker", backupPicker)
+        saveSource?.let { outState.putString("studliSaveSource", it.path) }
+        super.onSaveInstanceState(outState)
+    }
+
+    override fun cleanUpFlutterEngine(flutterEngine: FlutterEngine) {
+        motionChannel?.setMethodCallHandler(null)
+        motionChannel = null
+        channel?.setMethodCallHandler(null)
+        channel = null
+        super.cleanUpFlutterEngine(flutterEngine)
+    }
+
+    override fun onDestroy() {
+        // Finish queued copies/saves, then release this Activity's worker.
+        if (powerRegistered) unregisterReceiver(powerReceiver)
+        powerRegistered = false
+        worker.shutdown()
+        super.onDestroy()
+    }
+
+    private fun notice(message: String) {
+        preferences.edit(commit = true) { putString("notice", message) }
+        runOnUiThread { channel?.invokeMethod("platformNotice", null) }
+    }
+
+    override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
+        super.configureFlutterEngine(flutterEngine)
+        motionChannel = MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "studli/motion")
+        motionChannel!!.setMethodCallHandler { call, result ->
+            if (call.method == "powerSaving") result.success((getSystemService(POWER_SERVICE) as PowerManager).isPowerSaveMode)
+            else result.notImplemented()
+        }
+        if (!powerRegistered) {
+            val filter = IntentFilter(PowerManager.ACTION_POWER_SAVE_MODE_CHANGED)
+            if (Build.VERSION.SDK_INT >= 33) registerReceiver(powerReceiver, filter, Context.RECEIVER_NOT_EXPORTED)
+            else registerReceiver(powerReceiver, filter)
+            powerRegistered = true
+        }
+        channel = MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "study_library/platform")
+        channel!!.setMethodCallHandler { call, result ->
+            when (call.method) {
+                "consumeNotice" -> worker.execute {
+                    val message = preferences.getString("notice", null)
+                    val recoveredBackup = preferences.getBoolean("recoverBackup", false)
+                    val payload = message?.let { mapOf("message" to it, "backup" to recoveredBackup,
+                        "date" to preferences.getString("savedDate", null), "location" to preferences.getString("savedLocation", null)) }
+                    preferences.edit(commit = true) { remove("notice"); remove("recoverBackup") }
+                    runOnUiThread { result.success(payload) }
+                }
+                "saveReceipt" -> result.success(mapOf("name" to preferences.getString("savedName", "Backup"), "location" to preferences.getString("savedLocation", "Your chosen location")))
+                "consumeBackupReminder" -> {
+                    val backup = intent?.getBooleanExtra("backupReminder", false) == true
+                    intent?.removeExtra("backupReminder")
+                    result.success(backup)
+                }
+                "clearIncoming" -> worker.execute {
+                    val incoming = File(filesDir, "incoming").canonicalFile
+                    call.argument<List<String>>("paths")?.forEach { path ->
+                        val file = File(path).canonicalFile
+                        if (file.parentFile == incoming) file.delete()
+                    }
+                    runOnUiThread { result.success(null) }
+                }
+                "notifications" -> {
+                    val allowed = NotificationManagerCompat.from(this).areNotificationsEnabled()
+                    if (call.argument<Boolean>("request") == true && Build.VERSION.SDK_INT >= 33 && checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
+                        if (notificationReply != null) { result.error("busy", "Notification choice is already open.", null) }
+                        else { notificationReply = result; requestPermissions(arrayOf(android.Manifest.permission.POST_NOTIFICATIONS), 604) }
+                    } else result.success(allowed)
+                }
+                "reminder" -> {
+                    BackupReminder.schedule(this, call.argument<String>("rhythm") ?: "off")
+                    result.success(null)
+                }
+                "notificationSettings" -> {
+                    startActivity(Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).putExtra(Settings.EXTRA_APP_PACKAGE, packageName))
+                    result.success(null)
+                }
+                "pickFolder" -> {
+                    if (pending != null) { result.error("busy", "A picker is already open.", null); return@setMethodCallHandler }
+                    pending = result
+                    backupPicker = false
+                    try { startActivityForResult(Intent(Intent.ACTION_OPEN_DOCUMENT_TREE).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION), 603) }
+                    catch (_: Exception) { pending = null; result.error("picker", "No folder picker is available.", null) }
+                }
+                "pick" -> {
+                    if (pending != null) { result.error("busy", "A picker is already open.", null); return@setMethodCallHandler }
+                    pending = result
+                    backupPicker = call.argument<Boolean>("backup") == true
+                    val images = call.argument<Boolean>("images") == true
+                    val picker = Intent(if (images && Build.VERSION.SDK_INT >= 33) android.provider.MediaStore.ACTION_PICK_IMAGES else Intent.ACTION_OPEN_DOCUMENT).apply {
+                        if (!(images && Build.VERSION.SDK_INT >= 33)) addCategory(Intent.CATEGORY_OPENABLE)
+                        type = if (images) "image/*" else "*/*"
+                        putExtra(Intent.EXTRA_ALLOW_MULTIPLE, !backupPicker)
+                        if (images && Build.VERSION.SDK_INT >= 33) putExtra(android.provider.MediaStore.EXTRA_PICK_IMAGES_MAX, minOf(100, android.provider.MediaStore.getPickImagesMaxLimit()))
+                        if (!images && !backupPicker) putExtra(Intent.EXTRA_MIME_TYPES, arrayOf("application/pdf", "image/png", "image/jpeg", "image/webp"))
+                        addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION)
+                    }
+                    try { startActivityForResult(picker, 601) }
+                    catch (_: Exception) { pending = null; result.error("picker", "No document picker is available on this phone.", null) }
+                }
+                "pendingShares" -> result.success(jsonMaps(JSONArray(preferences.getString("files", "[]"))))
+                "clearShares" -> worker.execute {
+                    val paths = call.argument<List<String>>("paths")?.toSet() ?: emptySet()
+                    val current = JSONArray(preferences.getString("files", "[]")); val kept = JSONArray()
+                    for (i in 0 until current.length()) { val entry = current.getJSONObject(i); if (entry.optString("path") !in paths) kept.put(entry) else { val source=File(entry.optString("path")); if(source.path.isNotEmpty() && source.canonicalFile.parentFile==File(filesDir,"incoming").canonicalFile) source.delete() } }
+                    // Flush the queue on this worker before acknowledging removal.
+                    preferences.edit(commit = true) { putString("files",kept.toString()) }
+                    runOnUiThread { result.success(null) }
+                }
+                "freeSpace" -> result.success(StatFs(filesDir.path).availableBytes)
+                "save" -> {
+                    if (pending != null) { result.error("busy", "A picker is already open.", null); return@setMethodCallHandler }
+                    try {
+                        saveSource = internalFile(call.argument<String>("path")!!)
+                        pending = result
+                        startActivityForResult(Intent(Intent.ACTION_CREATE_DOCUMENT).apply {
+                            val outputName = safeName(call.argument<String>("name")!!)
+                            addCategory(Intent.CATEGORY_OPENABLE)
+                            type = if (call.argument<Boolean>("image") != true) "application/zip"
+                                else if (outputName.endsWith(".png", true)) "image/png"
+                                else if (outputName.endsWith(".webp", true)) "image/webp"
+                                else "image/jpeg"
+                            putExtra(Intent.EXTRA_TITLE, outputName)
+                        }, 602)
+                    } catch (_: Exception) { pending = null; result.error("save", "Could not open a save location.", null) }
+                }
+                "share", "open" -> worker.execute {
+                    try {
+                        val source = internalFile(call.argument<String>("path")!!)
+                        val mime = call.argument<String>("mime") ?: "application/octet-stream"
+                        val name = safeName(call.argument<String>("name") ?: source.name)
+                        val outgoing = File(cacheDir, "outgoing").apply { mkdirs() }
+                        outgoing.listFiles()?.filter { System.currentTimeMillis() - it.lastModified() > 86400000 }?.forEach { it.deleteRecursively() }
+                        val folder = File(outgoing, UUID.randomUUID().toString()).apply { mkdirs() }
+                        val copy = File(folder, name); source.copyTo(copy)
+                        val uri = FileProvider.getUriForFile(this, "$packageName.files", copy)
+                        runOnUiThread {
+                            try {
+                                val action = if (call.method == "share") Intent(Intent.ACTION_SEND).apply { type = mime; putExtra(Intent.EXTRA_STREAM, uri) }
+                                else Intent(Intent.ACTION_VIEW).apply { setDataAndType(uri, mime) }
+                                action.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                                action.clipData = ClipData.newRawUri("Study material", uri)
+                                startActivity(if (call.method == "share") Intent.createChooser(action, "Share material") else action)
+                                result.success(null)
+                            } catch (_: Exception) { result.error("open", "No app can open this file. It is still saved in your library.", null) }
+                        }
+                    } catch (_: Exception) { runOnUiThread { result.error("share", "Could not prepare this file. Check storage and try again.", null) } }
+                }
+                else -> result.notImplemented()
+            }
+        }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent); setIntent(intent); receiveShare(intent)
+        if (intent.getBooleanExtra("backupReminder", false)) channel?.invokeMethod("backupReminder", null)
+    }
+
+    private fun receiveShare(intent: Intent?) {
+        if (intent?.action != Intent.ACTION_SEND && intent?.action != Intent.ACTION_SEND_MULTIPLE) return
+        @Suppress("DEPRECATION")
+        val sharedIntent = intent ?: return
+        val uris = if (sharedIntent.action == Intent.ACTION_SEND_MULTIPLE) sharedIntent.getParcelableArrayListExtra<Uri>(Intent.EXTRA_STREAM)?.toList() ?: emptyList()
+        else listOfNotNull(sharedIntent.getParcelableExtra<Uri>(Intent.EXTRA_STREAM))
+        worker.execute {
+            val saved = JSONArray(preferences.getString("files", "[]"))
+            stage(uris, false).forEach { saved.put(JSONObject(it)) }
+            preferences.edit(commit = true) { putString("files", saved.toString()) }
+            runOnUiThread { channel?.invokeMethod("shareReady", null) }
+        }
+    }
+
+    @Deprecated("Activity callback remains compatible with FlutterActivity")
+    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
+        super.onActivityResult(requestCode, resultCode, data)
+        if (requestCode !in listOf(601, 602, 603)) return
+        val reply = pending; pending = null
+        if (resultCode != RESULT_OK || data?.data == null && data?.clipData == null) { if (requestCode == 602) saveSource = null; reply?.success(if (requestCode == 602) false else emptyList<Map<String, Any>>()); return }
+        if (requestCode == 602) {
+            val uri = data!!.data!!; val source = saveSource; saveSource = null
+            worker.execute {
+                try {
+                    check(source != null && source.exists()) { "The save was interrupted." }
+                    contentResolver.openOutputStream(uri, "wt")!!.use { output -> source.inputStream().use { input -> input.copyTo(output, 65536) } }
+                    val original = java.security.MessageDigest.getInstance("SHA-256")
+                    source.inputStream().use { input -> val buffer = ByteArray(65536); while (true) { val n = input.read(buffer); if (n < 0) break; original.update(buffer, 0, n) } }
+                    val destination = java.security.MessageDigest.getInstance("SHA-256"); var count = 0L
+                    contentResolver.openInputStream(uri)!!.use { input -> val buffer = ByteArray(65536); while (true) { val n = input.read(buffer); if (n < 0) break; count += n; destination.update(buffer, 0, n) } }
+                    check(count == source.length() && original.digest().contentEquals(destination.digest()))
+                    var savedName = source.name
+                    contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { cursor -> if (cursor.moveToFirst()) savedName = cursor.getString(0) ?: savedName }
+                    val provider = packageManager.resolveContentProvider(uri.authority ?: "", 0)?.loadLabel(packageManager)?.toString() ?: "Files"
+                    val documentId = try { DocumentsContract.getDocumentId(uri) } catch (_: Exception) { "" }
+                    val location = if (uri.authority == "com.android.externalstorage.documents" && documentId.startsWith("primary:")) "On this phone / " + documentId.removePrefix("primary:").substringBeforeLast('/', "Files") else provider
+                    preferences.edit(commit = true) { putString("savedName", savedName); putString("savedLocation", location)
+                        putString("savedDate", java.time.LocalDate.now().toString()); putBoolean("recoverBackup", reply == null && source.name.endsWith(".zip", true)) }
+                    runOnUiThread { reply?.success(true) }
+                    if (reply == null) notice("Your file was saved and verified at $location.")
+                } catch (_: Exception) {
+                    try { android.provider.DocumentsContract.deleteDocument(contentResolver, uri) } catch (_: Exception) { }
+                    runOnUiThread { reply?.error("save", "The file could not be verified at the destination. Select another location. A partial file may need removal.", null) }
+                    if (reply == null) notice("The save was interrupted. Your library is unchanged. Choose a location and try again.")
+                }
+            }
+        } else {
+            val isBackup = requestCode == 601 && backupPicker
+            worker.execute {
+                try {
+                    val uris = if (requestCode == 603) folderFiles(data!!.data!!)
+                        else data!!.clipData?.let { clip -> (0 until clip.itemCount).map { clip.getItemAt(it).uri } } ?: listOfNotNull(data.data)
+                    val files = stage(uris, isBackup)
+                    if (reply != null) runOnUiThread { reply.success(files) }
+                    else if (!isBackup) {
+                        val saved = JSONArray(preferences.getString("files", "[]"))
+                        files.forEach { saved.put(JSONObject(it)) }
+                        preferences.edit(commit = true) { putString("files", saved.toString()) }
+                        runOnUiThread { channel?.invokeMethod("shareReady", null) }
+                    } else {
+                        files.forEach { file -> File(file["path"] as? String ?: "").takeIf { it.canonicalFile.parentFile == File(filesDir, "incoming").canonicalFile }?.delete() }
+                        notice("Your backup selection was interrupted. Choose Restore backup again. Your current library is unchanged.")
+                    }
+                } catch (error: Exception) {
+                    if (reply != null) runOnUiThread { reply.error("folder", error.message ?: "This folder could not be read. Choose it again.", null) }
+                    else notice(error.message ?: "Your selection was interrupted. Choose it again.")
+                }
+            }
+        }
+    }
+
+    private fun folderFiles(tree: Uri): List<Uri> {
+        val found = mutableListOf<Uri>()
+        var visited = 0
+        fun walk(id: String, depth: Int) {
+            check(depth <= 12 && ++visited <= 1000) { "This folder is too large to scan. Choose a smaller folder." }
+            val children = DocumentsContract.buildChildDocumentsUriUsingTree(tree, id)
+            contentResolver.query(children, arrayOf(DocumentsContract.Document.COLUMN_DOCUMENT_ID, DocumentsContract.Document.COLUMN_MIME_TYPE), null, null, null)?.use { cursor ->
+                while (cursor.moveToNext()) {
+                    val child = cursor.getString(0)
+                    if (cursor.getString(1) == DocumentsContract.Document.MIME_TYPE_DIR) walk(child, depth + 1)
+                    else {
+                        check(found.size < 100) { "Import up to 100 files at a time. Choose a smaller folder." }
+                        found.add(DocumentsContract.buildDocumentUriUsingTree(tree, child))
+                    }
+                }
+            } ?: error("This folder could not be read. Choose it again.")
+        }
+        walk(DocumentsContract.getTreeDocumentId(tree), 0)
+        check(found.isNotEmpty()) { "This folder is empty. Choose a folder with PDFs or images." }
+        return found
+    }
+
+    override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<out String>, grantResults: IntArray) {
+        super.onRequestPermissionsResult(requestCode, permissions, grantResults)
+        if (requestCode == 604) { notificationReply?.success(NotificationManagerCompat.from(this).areNotificationsEnabled()); notificationReply = null }
+    }
+
+    private fun stage(uris: List<Uri>, backup: Boolean): List<Map<String, Any>> {
+        var batchBytes = 0L
+        File(filesDir, "incoming").listFiles()?.filter { System.currentTimeMillis() - it.lastModified() > 7L * 86400000 }?.forEach { it.delete() }
+        return uris.mapIndexed { index, uri ->
+            var name = "Shared material"; var target: File? = null
+            try {
+                if (index >= 100 && !backup) throw IllegalArgumentException("Select up to 100 files at a time.")
+                contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { cursor -> if (cursor.moveToFirst()) name = cursor.getString(0) ?: name }
+                val mime = contentResolver.getType(uri) ?: ""
+                contentResolver.query(uri, arrayOf(OpenableColumns.SIZE), null, null, null)?.use { cursor ->
+                    if (cursor.moveToFirst() && !cursor.isNull(0)) { val expected = cursor.getLong(0); if (expected > StatFs(filesDir.path).availableBytes / 2 - 20L * 1024 * 1024) throw IllegalArgumentException("This import needs more space. Choose a smaller file or free space first.") }
+                }
+                val type = if (backup) "backup" else if (mime == "application/pdf" || name.endsWith(".pdf", true)) "pdf" else if (mime.startsWith("image/") || Regex("\\.(png|jpe?g|webp)$", RegexOption.IGNORE_CASE).containsMatchIn(name)) "image" else throw IllegalArgumentException("Choose PDFs, PNG, JPEG, or WebP images.")
+                val folder = File(filesDir, "incoming").apply { mkdirs() }
+                val stagedFile = File(folder, UUID.randomUUID().toString())
+                target = stagedFile
+                val cap = if (backup) 2200L * 1024 * 1024 else 250L * 1024 * 1024
+                var total = 0L
+                contentResolver.openInputStream(uri)!!.use { input -> stagedFile.outputStream().use { output ->
+                    val buffer = ByteArray(65536)
+                    while (true) {
+                        val n = input.read(buffer); if (n < 0) break; total += n
+                        if (total > cap || !backup && batchBytes + total > 1024L * 1024 * 1024) throw IllegalArgumentException("File or batch is too large. Import fewer files at a time.")
+                        if (StatFs(filesDir.path).availableBytes < n + 20L * 1024 * 1024) throw IllegalArgumentException("Not enough storage. Free some space and select this file again.")
+                        output.write(buffer, 0, n)
+                    }
+                    output.fd.sync()
+                } }
+                batchBytes += total
+                mapOf("path" to stagedFile.path, "name" to name, "size" to total, "type" to type)
+            } catch (error: Exception) {
+                target?.delete()
+                mapOf("path" to "", "name" to name, "size" to 0L, "type" to "unsupported", "error" to (error.message ?: "Could not copy this selection. Select it again."))
+            }
+        }
+    }
+
+    private fun internalFile(path: String): File {
+        val file = File(path).canonicalFile
+        check(file.path.startsWith(filesDir.canonicalPath + File.separator) || file.path.startsWith(cacheDir.canonicalPath + File.separator))
+        check(file.isFile); return file
+    }
+    private fun safeName(name: String): String = name.replace(Regex("[\\\\/:*?\"<>|\\p{Cntrl}]"), "_").take(120).ifBlank { "Study material" }
+    private fun jsonMaps(array: JSONArray): List<Map<String, Any>> = (0 until array.length()).map { i -> val item = array.getJSONObject(i); item.keys().asSequence().associateWith { item.get(it) } }
+}

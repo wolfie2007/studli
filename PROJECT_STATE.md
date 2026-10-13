@@ -235,3 +235,15 @@ adb -s emulator-5554 pull /sdcard/screen.png "D:\APP\screenshots\<screen_name>.p
 - Captured `screenshots/46_configured_release_home.png`, `screenshots/47_classroom_connect_configured.png`, and `screenshots/48_classroom_google_auth_launch.png` for visual verification. The Studli screens have no clipping, layout regressions, or fatal/ANR log entries.
 - Google sign-in could not complete on the QA emulator because its Google Play Services account flow reported no network connection. Real OAuth consent, course enumeration, Drive downloads/exports, and background authorization still require physical-device testing with the owner's listed university test account.
 - This APK remains **debug-certificate signed** because no permanent `android/key.properties` release key is configured. It is appropriate for OAuth testing with the registered debug SHA-1, but it is not a Google Play production-signing deliverable.
+
+---
+
+### Session 7: Git Repository Initialization & GitHub Remote Push
+
+- Initialized Git repository on branch `main`.
+- Configured local repository author credentials (`Muhammad Waqas Ameer <waqasameer654@gmail.com>`).
+- Created private remote repository `https://github.com/wolfie2007/studli.git` under GitHub account `wolfie2007`.
+- Ignored and removed transient JVM heap dump artifact (`*.hprof`).
+- Committed all project code, documentation, assets, tests, and screenshots.
+- Pushed `main` branch to `origin/main`.
+- Health check: `flutter analyze` passed with 0 issues; `flutter test` passed all 31 tests.

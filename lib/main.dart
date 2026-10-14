@@ -8,7 +8,6 @@ import 'core/indexer.dart';
 import 'ui/design.dart';
 import 'ui/library_shell.dart';
 import 'ui/ambient_motion.dart';
-
 bool _fontLicensesRegistered = false;
 
 void main() async {
@@ -37,7 +36,7 @@ void main() async {
             chromaticAberration: 0.15,
             glassColor: Color(0x26FFFFFF),
           ),
-          quality: GlassQuality.standard,
+          quality: GlassQuality.premium,
         ),
         dark: const GlassThemeVariant(
           settings: GlassThemeSettings(
@@ -47,7 +46,7 @@ void main() async {
             chromaticAberration: 0.15,
             glassColor: Color(0x331C1B1A),
           ),
-          quality: GlassQuality.standard,
+          quality: GlassQuality.premium,
         ),
       ),
       child: const StudyLibraryBootstrap(),

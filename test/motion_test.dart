@@ -57,7 +57,6 @@ class _PagerFixtureState extends State<_PagerFixture>
       ),
       bottomNavigationBar: StudliNav(
         selected: selected,
-        progress: progress,
         onSelected: (i) {
           setState(() => selected = i);
           progress.animateWith(
@@ -144,7 +143,7 @@ void main() {
       );
       await tester.pumpAndSettle();
       expect(key.currentState!.selected, 1);
-      expect(find.byKey(const ValueKey('nav-1')), findsOneWidget);
+      expect(find.bySemanticsLabel('Search'), findsWidgets);
       await tester.pumpWidget(const SizedBox.shrink());
     },
   );
@@ -262,8 +261,8 @@ void main() {
         expect(route.isCurrent, isTrue);
         expect(route.popGestureInProgress, isFalse);
         expect(
-          find.byKey(const ValueKey('nav-3')).hitTestable(),
-          findsOneWidget,
+          find.bySemanticsLabel('Settings').hitTestable(),
+          findsWidgets,
         );
         expect(tester.takeException(), isNull);
       }

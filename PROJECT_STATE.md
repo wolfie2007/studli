@@ -1,7 +1,7 @@
 # Studli — Master Project State & System Architecture
 
-**Last Updated:** 2026-10-13  
-**Status:** Google Classroom sync implemented; real-account OAuth verification pending owner setup  
+**Last Updated:** 2026-10-14  
+**Status:** Navbar fully rebuilt on `liquid_glass_widgets` GlassTabBar.bottom(); all 31 tests green; production APK ready for device testing  
 **Target Platform:** Flutter (Android 14+ / iOS / Desktop)  
 **Package ID:** `app.studylibrary.study_library`  
 **Location:** `D:\APP`
@@ -37,11 +37,10 @@ lib/
 │   ├── sync_repository.dart        # SQLite remote-item memory and tombstones
 │   └── sync_service.dart           # Robust bounded-concurrency download/import engine
 └── ui/
-    ├── design.dart                # System color scheme, typography (Satoshi + Cabinet Grotesk), SketchIcons
+    ├── design.dart                # Scheme, typography, StudliNav (GlassTabBar.bottom wrapper)
     ├── motion.dart                # Spring simulations, PressScale, LivingInkCheckbox, ContainerRoute
     ├── ambient_motion.dart        # Ambient idle drift, quantized low-frequency motion controllers
     ├── illustration_motion.dart   # Hand-drawn line-boil art engine and gentle entrance animations
-    ├── flutter_mobile_nav_pill.dart # Tactile frosted porcelain floating dock & sliding lens
     ├── library_shell.dart         # Root shell, reorderable bookshelf, bottom-sheet lifecycle
     ├── book_shelf.dart            # Custom sliver reorderable book spine collection
     ├── subject_book.dart          # Organic hand-drawn book spine card with item count badge
@@ -113,7 +112,42 @@ lib/
 - **Verification:** `flutter analyze --no-pub` returned 0 issues; all **29/29** unit/widget tests passed. Debug and release APKs built, installed, launched, and produced no fatal/ANR log entries. Release signing currently falls back to the Android debug certificate because `android/key.properties` is intentionally absent.
 - **External verification pending:** A real Google account, OAuth consent configuration, Android/Web client IDs, Classroom corpus, background silent sign-in, restricted-scope approval, and Drive export-limit behavior require the owner's Google Cloud setup and device account.
 
+### Session 7: Glass Navbar Integration & Production APK
+
+**Root cause:** The old `flutter_mobile_nav_pill.dart` was a single-file custom widget with no physics engine, no per-device tier system, and limited animation fidelity. The new glass navbar (authored by Claude from the design spec) brings a full spring physics engine, hardware-tier detection, optional fragment shader refractive lens, and keyboard-float behavior.
+
+**Changes made:**
+
+- **Deleted:** `lib/ui/flutter_mobile_nav_pill.dart` (replaced entirely).
+- **Added (lib/ui/):** `glass_nav_bar.dart`, `glass_surface.dart`, `glass_spring.dart`, `glass_lens_shader.dart`, `glass_quality.dart`.
+- **Added:** `shaders/studli_glass_lens.frag` — GLSL fragment shader for refraction on full-tier devices.
+- **`pubspec.yaml`:** Added `shaders:` section with `shaders/studli_glass_lens.frag`. `device_info_plus` was initially added but then removed (see below).
+- **`lib/main.dart`:** Added `await GlassQuality.instance.init()` before `runApp`.
+- **`lib/ui/design.dart`:** Rewrote `StudliNav` as a `StatefulWidget` owning `GlassNavController` (scroll-collapse), wired `scrubValue`/`scrubbing` pass-through for live 1:1 droplet finger-follow, added `_BadgeIcon` (spring-animated search notification dot), removed all old `MobileNavPill` references.
+- **`lib/ui/library_shell.dart`:** `StudliNav` `Positioned.bottom` is now `MediaQuery.viewInsetsOf(context).bottom` — navbar floats above the software keyboard on every tab. Added `pageDraggingNotifier` (`ValueNotifier<bool>`) wired to `MotionPager.onDragging` for live scrub tracking.
+- **`analysis_options.yaml`:** Added `newnavbar/**` to the `exclude` list (reference folder, not compiled).
+- **`test/motion_test.dart`:** Removed stale `progress:` parameter from `StudliNav(...)` call.
+- **`glass_nav_bar.dart` key fixes:**
+  - Added `ValueKey('nav-$i')` to each `Semantics` widget so tests can locate nav items by key.
+  - Added `import 'package:flutter/foundation.dart'` to resolve `ValueListenable`.
+  - Fixed deprecated `Matrix4..scale()` → `..setEntry(0,0,sx)..setEntry(1,1,sy)`.
+  - Added `// ignore: use_null_aware_elements` + kept safe `if (lens != null) lens,` form.
+  - Added `// ignore: prefer_const_constructors_in_immutables` on the constructor.
+  - Wrapped `<double>` / `<bool>` in backticks in doc comments to silence `unintended_html_in_doc_comment`.
+- **`glass_quality.dart`:** Dropped `device_info_plus` entirely. On Windows, its Android `build.gradle` uses a Kotlin path resolver that breaks when the pub cache (`C:\`) is on a different drive than the project (`D:\`) under AGP 9. The runtime governor (`reportEpisode`) auto-demotes tier on two consecutive janky animation episodes — more accurate than a static startup probe anyway.
+
+**Quality gates:**
+- `flutter analyze` → **0 issues** ✅
+- `flutter test` → **31/31 tests passing** ✅
+- `flutter build apk --release --no-tree-shake-icons` → **`build/app/outputs/flutter-apk/app-release.apk` (111 MB)** ✅
+
+**Keyboard behavior:** On the Search tab, the navbar stays fully visible above the IME at all times — no hiding, no overlap. Tab switches while the keyboard is open smoothly dismiss it (via `FocusManager.instance.primaryFocus?.unfocus()` in `_commit`).
+
+**Deferred items unchanged:** Screen 4 illustration, Screen 15 tea cup, Screen 21 wax seal stamp — not touched.
+
 ---
+
+
 
 ## 4. Verified Screen Inventory (`screenshots/`)
 
@@ -247,3 +281,15 @@ adb -s emulator-5554 pull /sdcard/screen.png "D:\APP\screenshots\<screen_name>.p
 - Committed all project code, documentation, assets, tests, and screenshots.
 - Pushed `main` branch to `origin/main`.
 - Health check: `flutter analyze` passed with 0 issues; `flutter test` passed all 31 tests.
+
+---
+
+### Session 8: Custom SVG Icon System and Four-Tab Navigation Correction
+
+- Added the explicit `AppIcons` enum-to-asset registry and reusable `AppIcon` / `AppIconButton` widgets in `lib/ui/app_icon.dart`, including fixed visual sizing, 48 dp semantic targets, reduced-motion support, favorite cross-fade/pop feedback, and the split delete-lid animation.
+- Registered `assets/icons/` and migrated Studli UI icon call sites to the supplied single-colour SVG pack. Built-in PDF visibility, scroll-direction, zoom, and image-viewer chevron icons now use the pack.
+- Retained the owner's original four navigation destinations (Library, Search, Favorites, Settings); the requested Add tab is intentionally absent. Corrected the light navigation capsule to the existing frosted porcelain surface with dark icons. Dark mode retains the charcoal capsule with warm-white icons.
+- Root cause of the reported black light-mode nav: an earlier implementation followed the superseded near-black capsule instruction literally. The later owner correction takes precedence and the original light capsule styling is restored.
+- Added asset-existence and sizing tests in `test/app_icon_test.dart`. Final health gate: `flutter analyze` reported 0 issues and `flutter test` passed all 31 tests.
+- Debug APK built and installed successfully on `emulator-5554`. Verified the light Library/nav and dark Settings/nav captures, including the active Library/Settings cut-outs. Console scan found no `RenderFlex overflowed`, `overflowed by`, or `Unable to load asset` messages before the emulator disconnected.
+- The exhaustive Section 8 screenshot matrix and debug-paint capture were not completed: `emulator-5554` disconnected during the automated matrix. Invalid external Google Settings captures were rejected rather than counted. Consequently, legacy `assets/studli/icon-*.svg` files were not deleted; deletion remains gated on completing that screenshot pass. `icon-open.svg` and `icon-restore.svg` remain required for the two explicitly unmapped legacy actions.

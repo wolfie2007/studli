@@ -510,7 +510,9 @@ class _LibraryShellState extends State<LibraryShell>
                     child: NotificationListener<ScrollNotification>(
                       onNotification: scroll,
                       child: MotionPager(
-                        onDragging: (value) => pageDragging = value,
+                        onDragging: (value) {
+                          pageDragging = value;
+                        },
                         externalDriving: navDragging,
                         interactionEpoch: pagerEpoch,
                         progress: pager,
@@ -559,23 +561,23 @@ class _LibraryShellState extends State<LibraryShell>
                       ),
                     ),
                   ),
+                  // The nav bar floats above the system keyboard automatically:
+                  // bottom offset = current keyboard inset (animates per-frame).
+                  // When keyboard is closed viewInsetsOf.bottom == 0 and
+                  // SafeArea inside StudliNav adds the home-indicator gap.
                   Positioned(
                     left: 0,
                     right: 0,
-                    bottom: 0,
+                    bottom: MediaQuery.viewInsetsOf(context).bottom,
                     child: StudliNav(
                       visible:
                           tab != 0 ||
                           (libraryDockVisible && !librarySelectionActive),
                       selected: tab,
                       onSelected: select,
-                      progress: pager,
                       scrollController: tab == 0
                           ? libraryScroll ?? homeScrollController
                           : tabScrollControllers[tab],
-                      onDragStart: beginNavDrag,
-                      onDragUpdate: updateNavDrag,
-                      onDragEnd: endNavDrag,
                       searchBadge: widget.indexer.jobs.isNotEmpty,
                     ),
                   ),

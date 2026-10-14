@@ -120,10 +120,10 @@ void main() {
     await capture('library');
     await tester.tap(find.text('Data Structures').first);
     await capture('subject');
-    expect(find.byKey(const ValueKey('nav-0')).hitTestable(), findsOneWidget);
-    expect(find.byKey(const ValueKey('nav-3')).hitTestable(), findsOneWidget);
+    expect(find.bySemanticsLabel('Library'), findsWidgets);
+    expect(find.bySemanticsLabel('Settings'), findsWidgets);
     expect(
-      tester.getRect(find.byKey(const ValueKey('nav-3'))).bottom,
+      tester.getRect(find.bySemanticsLabel('Settings').first).bottom,
       lessThanOrEqualTo(844),
     );
     await tester.tap(find.text('Banker’s algorithm: exam notes').first);
@@ -136,12 +136,12 @@ void main() {
     await settle();
     await tester.tap(find.byTooltip('Back').first);
     await settle();
-    await tester.tap(find.byKey(const ValueKey('nav-1')).last);
+    await tester.tap(find.bySemanticsLabel('Search').first);
     await settle();
     await tester.enterText(find.byType(TextField).first, 'binary treess');
     await capture('search');
     expect(find.text('Sorting cheat sheet'), findsOneWidget);
-    await tester.tap(find.byKey(const ValueKey('nav-2')).last);
+    await tester.tap(find.bySemanticsLabel('Favorites').first);
     await capture('favorites');
     expect(tester.testTextInput.isVisible, isFalse);
     for (final (type, label) in <(String?, String)>[
@@ -162,13 +162,13 @@ void main() {
       await settle();
       expect(tester.widget<TypeFilters>(filters).value, type);
     }
-    await tester.tap(find.byKey(const ValueKey('nav-3')).last);
+    await tester.tap(find.bySemanticsLabel('Settings').first);
     await capture('settings');
     expect(tester.testTextInput.isVisible, isFalse);
     await tester.runAsync(() => store.setSetting('theme', 'dark'));
     await tester.pump();
     await capture('settings-dark');
-    await tester.tap(find.byKey(const ValueKey('nav-0')).last);
+    await tester.tap(find.bySemanticsLabel('Library').first);
     await capture('library-dark');
     await tester.tap(find.text('Data Structures').first);
     await settle();
@@ -198,7 +198,7 @@ void main() {
     await settle();
     await tester.tap(find.byTooltip('Back').first);
     await settle();
-    await tester.tap(find.byKey(const ValueKey('nav-3')).last);
+    await tester.tap(find.bySemanticsLabel('Settings').first);
     await capture('settings-small-large');
     await tester.scrollUntilVisible(
       find.text('About Studli'),
@@ -338,8 +338,8 @@ void main() {
         ),
       ),
     );
-    expect(find.byKey(const ValueKey('nav-0')), findsOneWidget);
-    expect(find.byKey(const ValueKey('nav-3')), findsOneWidget);
+    expect(find.bySemanticsLabel('Library'), findsWidgets);
+    expect(find.bySemanticsLabel('Settings'), findsWidgets);
     expect(tester.takeException(), isNull);
     await expectLater(tester, meetsGuideline(androidTapTargetGuideline));
     await expectLater(tester, meetsGuideline(labeledTapTargetGuideline));

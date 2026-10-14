@@ -4,3 +4,4 @@ analyzer:
     - UX_REFERENCES/**
     - build/**
     - android/**
+    - newnavbar/**

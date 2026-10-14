@@ -293,3 +293,19 @@ adb -s emulator-5554 pull /sdcard/screen.png "D:\APP\screenshots\<screen_name>.p
 - Added asset-existence and sizing tests in `test/app_icon_test.dart`. Final health gate: `flutter analyze` reported 0 issues and `flutter test` passed all 31 tests.
 - Debug APK built and installed successfully on `emulator-5554`. Verified the light Library/nav and dark Settings/nav captures, including the active Library/Settings cut-outs. Console scan found no `RenderFlex overflowed`, `overflowed by`, or `Unable to load asset` messages before the emulator disconnected.
 - The exhaustive Section 8 screenshot matrix and debug-paint capture were not completed: `emulator-5554` disconnected during the automated matrix. Invalid external Google Settings captures were rejected rather than counted. Consequently, legacy `assets/studli/icon-*.svg` files were not deleted; deletion remains gated on completing that screenshot pass. `icon-open.svg` and `icon-restore.svg` remain required for the two explicitly unmapped legacy actions.
+
+---
+
+### Session 9: Google Classroom Client ID Baked Default & Debug Test APK
+
+- **Root Cause:** In previous builds, `ClassroomConfig.serverClientId` defaulted to an empty string because it solely read from compile-time `String.fromEnvironment('STUDLI_GOOGLE_SERVER_CLIENT_ID')` without a default value. Building the APK normally (`flutter build apk`) resulted in `serverClientId.isEmpty`, which triggered an unhandled `FormatException` ("Google Classroom is not configured in this build...") when tapping "Connect Google Classroom".
+- **Resolution:**
+  - Configured the owner's registered Web OAuth Client ID (`914743521563-p63ov3lvj3rmkacshq7f94b43r4i4mh1.apps.googleusercontent.com`) as the `defaultValue` for `ClassroomConfig.serverClientId` in `lib/features/classroom_sync/classroom_config.dart`.
+  - Compile-time `--dart-define` flag remains supported for optional overrides, but is no longer mandatory for APK builds.
+  - No OAuth client secret was added or embedded in the codebase.
+  - Refined error messaging in `lib/features/classroom_sync/google_classroom_clients.dart`.
+- **Quality & Verification Gates:**
+  - Static analysis: `flutter analyze` reported **0 issues**.
+  - Automated tests: `flutter test` passed all **31/31 tests**.
+  - Built debug test APK: `build\app\outputs\flutter-apk\app-debug.apk` (220.9 MB).
+  - Built production release APK: `build\app\outputs\flutter-apk\app-release.apk` (111.2 MB) compiled cleanly with AOT optimization and tree-shaking.

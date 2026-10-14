@@ -1,10 +1,15 @@
 class ClassroomConfig {
   ClassroomConfig._();
 
-  /// Set at build/run time; never commit an OAuth client ID:
+  /// Studli's registered Google Web OAuth client ID:
+  static const defaultServerClientId =
+      '914743521563-p63ov3lvj3rmkacshq7f94b43r4i4mh1.apps.googleusercontent.com';
+
+  /// Set at build/run time, or falls back to Studli's registered client ID:
   /// --dart-define=STUDLI_GOOGLE_SERVER_CLIENT_ID=...apps.googleusercontent.com
   static const serverClientId = String.fromEnvironment(
     'STUDLI_GOOGLE_SERVER_CLIENT_ID',
+    defaultValue: defaultServerClientId,
   );
 
   static const scopes = <String>[

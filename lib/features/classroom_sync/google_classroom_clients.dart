@@ -21,7 +21,7 @@ class GoogleClassroomSession {
     if (_initialized) return;
     if (ClassroomConfig.serverClientId.isEmpty) {
       throw const FormatException(
-        'Google Classroom is not configured in this build. Add STUDLI_GOOGLE_SERVER_CLIENT_ID as a dart-define.',
+        'Google Classroom is not configured. Please check your Google Cloud setup.',
       );
     }
     await signIn.initialize(serverClientId: ClassroomConfig.serverClientId);

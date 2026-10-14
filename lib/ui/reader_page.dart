@@ -343,8 +343,7 @@ class _ReaderPageState extends State<ReaderPage>
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
-    widget.store.addListener(refresh);
-    imageTransform.addListener(repaint);
+    widget.store.itemNotifier(item.id).addListener(refresh);
     viewport.addListener(viewportTick);
     find.text = widget.matchQuery ?? '';
     widget.store.updateItem(item.id, {
@@ -390,7 +389,7 @@ class _ReaderPageState extends State<ReaderPage>
   @override
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
-    widget.store.removeListener(refresh);
+    widget.store.itemNotifier(item.id).removeListener(refresh);
     debounce?.cancel();
     searcher?.removeListener(repaint);
     searcher?.dispose();
@@ -1209,8 +1208,11 @@ class _ReaderPageState extends State<ReaderPage>
                                   ),
                                 ),
                               ),
-                              Text(
-                                '${(imageTransform.value.getMaxScaleOnAxis() * 100).round()}%',
+                              ListenableBuilder(
+                                listenable: imageTransform,
+                                builder: (context, _) => Text(
+                                  '${(imageTransform.value.getMaxScaleOnAxis() * 100).round()}%',
+                                ),
                               ),
                               AppIconButton(
                                 icon: AppIcons.add,

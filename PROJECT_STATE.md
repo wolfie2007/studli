@@ -1,7 +1,7 @@
 # Studli — Master Project State & System Architecture
 
-**Last Updated:** 2026-10-14  
-**Status:** Navbar fully rebuilt on `liquid_glass_widgets` GlassTabBar.bottom(); all 31 tests green; production APK ready for device testing  
+**Last Updated:** 2026-10-15  
+**Status:** Priority-1 UI/UX, performance & Android interaction remediation applied; all 36 tests green; debug APK rebuilt and visually verified on `emulator-5554`  
 **Target Platform:** Flutter (Android 14+ / iOS / Desktop)  
 **Package ID:** `app.studylibrary.study_library`  
 **Location:** `D:\APP`
@@ -243,7 +243,7 @@ $env:Path = "D:\SDK\flutter\bin;D:\SDK\java\jdk-17.0.20.1+1\bin;D:\SDK\android\p
 # 1. Static Analysis (Must always return 0 issues)
 flutter analyze
 
-# 2. Automated Test Suite (currently 29 tests)
+# 2. Automated Test Suite (currently 36 tests)
 flutter test
 
 # 3. Build & Install on Running Emulator
@@ -309,3 +309,18 @@ adb -s emulator-5554 pull /sdcard/screen.png "D:\APP\screenshots\<screen_name>.p
   - Automated tests: `flutter test` passed all **31/31 tests**.
   - Built debug test APK: `build\app\outputs\flutter-apk\app-debug.apk` (220.9 MB).
   - Built production release APK: `build\app\outputs\flutter-apk\app-release.apk` (111.2 MB) compiled cleanly with AOT optimization and tree-shaking.
+
+---
+
+### Session 10: Priority-1 UI/UX, Performance & Android Interaction Remediation
+
+**Scope:** Priority-1 correctness and performance fixes only (from the recovered Antigravity session), followed by focused regression tests and on-device visual verification. All design (paper/charcoal palette, glass surfaces, custom motion) was preserved — no Material-3 substitution.
+
+- **Scoped notifications (root cause):** `LibraryIndexer` progress ticks and page/open bookmark updates were calling `store.changed()`, which reloaded every mounted screen. Added `progressNotifier` + `notifyProgress([String? materialId])` in `lib/core/indexer.dart` (no longer broadcasts globally) and per-item `itemNotifier(id)` / `notifyItemChanged(id)` + `subjectsNotifier` in `lib/core/library_store.dart`. `changed()` now fans out to `subjectsNotifier`; `updateItem` takes a scoped early-return for page/opened-only edits and only broadcasts for real edits.
+- **Refresh wiring:** `lib/ui/library_shell.dart` shelf/subject views listen to `subjectsNotifier` (+ `indexer.progressNotifier`); `lib/ui/reader_page.dart` listens only to `store.itemNotifier(item.id)` and its zoom readout moved into a `ListenableBuilder` (removed the per-frame repaint listener).
+- **Rendering fixes:** `lib/ui/motion.dart` `ContainerRoute` backdrop collapsed to a single-pass `ColoredBox(withValues(alpha))` (was `Opacity` + `ColoredBox`); `lib/ui/motion_image_viewer.dart` replaced per-frame `setState` with a `displacementNotifier` + merged `AnimatedBuilder` and removed duplicate/feedback listeners; `lib/ui/tea_cup.dart` refactored to a `ChangeNotifier` painter model (`repaint:`) with lifecycle/offscreen/scroll pausing and `Motion.haptic` feedback.
+- **Interaction correctness:** `lib/ui/search_page.dart` — `typed()` resets `exact = false` on a new query; the filter sheet's "Clear filters" now sets `subjectId = null`; the quadratic `results.hits.indexOf(hit)` lookup became an indexed loop. `lib/ui/note_editor.dart` caches the subjects future/attachment query and drives the word count through a `_wordCountNotifier` to avoid redundant dirty `setState`.
+- **Regression tests:** Added `test/regression_test.dart` (5 tests) covering index-progress isolation, per-item notification routing (page/opened vs. real edit), search exact-mode reset, Clear-filters subject reset, and note-editor word count.
+- **Quality gates:** `flutter analyze` → **0 issues**; `flutter test` → **36/36 passing**.
+- **Visual verification:** Debug APK rebuilt and installed on `emulator-5554`; inspected Library, Search + filter sheet, Search results, Subject list, and the Note editor (word count `3 words`). No clipping, overflow, or layout regressions. Temporary screenshots were deleted after inspection to keep the repo clean.
+- **Deferred items unchanged:** Screen 4 illustration, Screen 15 tea cup visual, Screen 21 wax seal — not touched.

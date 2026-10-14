@@ -76,7 +76,24 @@ class LibraryStore extends ChangeNotifier {
   String get theme => settings['theme'] as String? ?? 'system';
   String get motion => settings['motion'] as String? ?? 'system';
   File fileFor(String id) => File(p.join(generation.path, 'files', id));
-  void changed() => notifyListeners();
+  final ChangeNotifier subjectsNotifier = ChangeNotifier();
+  final Map<String, ChangeNotifier> _itemNotifiers = {};
+
+  ChangeNotifier itemNotifier(String id) =>
+      _itemNotifiers.putIfAbsent(id, ChangeNotifier.new);
+
+  void notifyItemChanged(String id) {
+    _itemNotifiers[id]?.notifyListeners();
+  }
+
+  void notifySubjectsChanged() {
+    subjectsNotifier.notifyListeners();
+  }
+
+  void changed() {
+    notifyListeners();
+    subjectsNotifier.notifyListeners();
+  }
   Future<int> storageBytes() async {
     var total = 0;
     await for (final entity in root.list(recursive: true, followLinks: false)) {
@@ -702,7 +719,7 @@ class LibraryStore extends ChangeNotifier {
         }
         if (changes.keys.every((key) => key == 'page' || key == 'opened')) {
           await db.update('materials', changes, where: 'id=?', whereArgs: [id]);
-          if (changes.containsKey('opened')) changed();
+          notifyItemChanged(id);
           return;
         }
         final data = {
@@ -718,6 +735,7 @@ class LibraryStore extends ChangeNotifier {
           await tx.update('materials', data, where: 'id=?', whereArgs: [id]);
           await indexMetadata(tx, data);
         });
+        notifyItemChanged(id);
         changed();
       });
   Future<void> relink(String id, IncomingFile source) async {
@@ -840,6 +858,7 @@ class LibraryStore extends ChangeNotifier {
         whereArgs: [id],
       );
     });
+    notifyItemChanged(id);
     changed();
   });
   Future<bool> undoDelete(String id) => lock.synchronized(() async {
@@ -860,6 +879,7 @@ class LibraryStore extends ChangeNotifier {
         );
       }
     });
+    if (count > 0) notifyItemChanged(id);
     changed();
     return count > 0;
   });

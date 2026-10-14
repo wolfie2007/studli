@@ -1,7 +1,7 @@
 import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
-import 'package:flutter/services.dart';
+import 'motion.dart';
 
 const _designSize = Size(300, 260);
 const _coral = Color(0xffe5472b);
@@ -15,23 +15,34 @@ class TeaCup extends StatefulWidget {
 
 enum _Reaction { hello, sip, cheers, wired }
 
-class _TeaCupState extends State<TeaCup> with SingleTickerProviderStateMixin {
+class _TeaModel extends ChangeNotifier {
+  double frameMs = 0;
+  double steamTime = 3000;
+  double boost = 0;
+  _Reaction? reaction;
+  double reactionStart = 0;
+  double rippleStart = -10000;
+  double heartStart = -10000;
+  double burstStart = -10000;
+  bool reduced = false;
+
+  void notify() => notifyListeners();
+}
+
+class _TeaCupState extends State<TeaCup>
+    with SingleTickerProviderStateMixin, WidgetsBindingObserver {
   late final AnimationController _clock;
+  final _model = _TeaModel();
   final _tapTimes = <double>[];
-  _Reaction? _reaction;
-  double _reactionStart = 0;
-  double _rippleStart = -10000;
-  double _heartStart = -10000;
-  double _burstStart = -10000;
-  double _steamTime = 3000;
-  double _boost = 0;
-  double _lastMs = 0;
   int _tapIndex = 0;
+  double _lastMs = 0;
   bool _reduced = false;
+  ScrollPosition? _scrollPosition;
 
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
     _TeaGeometry.variants;
     _clock = AnimationController(vsync: this, duration: const Duration(days: 1))
       ..addListener(_tick);
@@ -39,16 +50,61 @@ class _TeaCupState extends State<TeaCup> with SingleTickerProviderStateMixin {
   }
 
   @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state != AppLifecycleState.resumed) {
+      if (_clock.isAnimating) _clock.stop();
+    } else {
+      _checkVisibility();
+    }
+  }
+
+  @override
   void didChangeDependencies() {
     super.didChangeDependencies();
-    final next = MediaQuery.disableAnimationsOf(context);
-    if (next == _reduced) return;
-    _reduced = next;
-    if (_reduced) {
-      _clock.stop();
-    } else if (!_clock.isAnimating) {
-      _clock.repeat();
+    _checkVisibility();
+  }
+
+  void _checkVisibility() {
+    if (!mounted) return;
+    final reduced = Motion.reduced(context);
+    final tickerEnabled = TickerMode.valuesOf(context).enabled;
+    final isCurrent = ModalRoute.isCurrentOf(context) ?? true;
+    final scroll = Scrollable.maybeOf(context)?.position;
+    if (_scrollPosition != scroll) {
+      _scrollPosition?.removeListener(_onScroll);
+      _scrollPosition = scroll;
+      _scrollPosition?.addListener(_onScroll);
     }
+    _reduced = reduced;
+    _model.reduced = _reduced;
+    if (_reduced || !tickerEnabled || !isCurrent) {
+      if (_clock.isAnimating) _clock.stop();
+      _model.notify();
+    } else {
+      _checkRenderVisibility();
+    }
+  }
+
+  void _onScroll() {
+    _checkRenderVisibility();
+  }
+
+  void _checkRenderVisibility() {
+    if (!mounted || _reduced) return;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      final box = context.findRenderObject();
+      if (box is RenderBox && box.hasSize) {
+        final screen = Offset.zero & MediaQuery.sizeOf(context);
+        final visible =
+            screen.overlaps(box.localToGlobal(Offset.zero) & box.size);
+        if (!visible && _clock.isAnimating) {
+          _clock.stop();
+        } else if (visible && !_clock.isAnimating && !_reduced) {
+          _clock.repeat();
+        }
+      }
+    });
   }
 
   void _tick() {
@@ -56,10 +112,12 @@ class _TeaCupState extends State<TeaCup> with SingleTickerProviderStateMixin {
         (_clock.lastElapsedDuration?.inMicroseconds.toDouble() ?? 0) / 1000;
     final dt = math.min(50.0, math.max(0.0, now - _lastMs));
     _lastMs = now;
-    final wired = _reaction == _Reaction.wired && now - _reactionStart < 2400;
-    _boost = wired ? 1.3 : _boost * math.pow(.5, dt / 600);
-    _steamTime += dt * (1 + 3 * _boost);
-    if (mounted) setState(() {});
+    final wired =
+        _model.reaction == _Reaction.wired && now - _model.reactionStart < 2400;
+    _model.boost = wired ? 1.3 : _model.boost * math.pow(.5, dt / 600);
+    _model.steamTime += dt * (1 + 3 * _model.boost);
+    _model.frameMs = now;
+    _model.notify();
   }
 
   void _tap() {
@@ -67,32 +125,35 @@ class _TeaCupState extends State<TeaCup> with SingleTickerProviderStateMixin {
     _tapTimes
       ..removeWhere((time) => now - time >= 2400)
       ..add(now);
-    _boost = 1;
-    _rippleStart = now;
+    _model.boost = 1;
+    _model.rippleStart = now;
     if (_tapTimes.length >= 5) {
       _tapTimes.clear();
-      _reaction = _Reaction.wired;
+      _model.reaction = _Reaction.wired;
     } else {
-      _reaction = _Reaction.values[_tapIndex++ % 3];
-      if (_reaction == _Reaction.hello) _heartStart = now;
-      if (_reaction == _Reaction.cheers) _burstStart = now;
+      _model.reaction = _Reaction.values[_tapIndex++ % 3];
+      if (_model.reaction == _Reaction.hello) _model.heartStart = now;
+      if (_model.reaction == _Reaction.cheers) _model.burstStart = now;
     }
-    _reactionStart = now;
-    HapticFeedback.lightImpact();
-    setState(() {});
+    _model.reactionStart = now;
+    _model.frameMs = now;
+    Motion.haptic(context, kind: HapticKind.light);
+    _model.notify();
   }
 
   @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    _scrollPosition?.removeListener(_onScroll);
     _clock
       ..removeListener(_tick)
       ..dispose();
+    _model.dispose();
     super.dispose();
   }
 
   @override
   Widget build(BuildContext context) {
-    final reduced = MediaQuery.disableAnimationsOf(context);
     final scheme = Theme.of(context).colorScheme;
     return Semantics(
       label: 'Animated tea cup. Tap for a tea break.',
@@ -105,14 +166,7 @@ class _TeaCupState extends State<TeaCup> with SingleTickerProviderStateMixin {
           child: CustomPaint(
             size: _designSize,
             painter: _TeaCupPainter(
-              frameMs: reduced ? 0 : _lastMs,
-              steamTime: reduced ? 3000 : _steamTime,
-              boost: reduced ? 0 : _boost,
-              reaction: reduced ? null : _reaction,
-              reactionStart: _reactionStart,
-              rippleStart: reduced ? -10000 : _rippleStart,
-              heartStart: reduced ? -10000 : _heartStart,
-              burstStart: reduced ? -10000 : _burstStart,
+              model: _model,
               ink: scheme.onSurface,
               card: scheme.surface,
               neutral: scheme.outline,
@@ -128,29 +182,25 @@ class _TeaCupState extends State<TeaCup> with SingleTickerProviderStateMixin {
 }
 
 class _TeaCupPainter extends CustomPainter {
-  const _TeaCupPainter({
-    required this.frameMs,
-    required this.steamTime,
-    required this.boost,
-    required this.reaction,
-    required this.reactionStart,
-    required this.rippleStart,
-    required this.heartStart,
-    required this.burstStart,
+  _TeaCupPainter({
+    required this.model,
     required this.ink,
     required this.card,
     required this.neutral,
     required this.inner,
-  });
-  final double frameMs,
-      steamTime,
-      boost,
-      reactionStart,
-      rippleStart,
-      heartStart;
-  final double burstStart;
-  final _Reaction? reaction;
+  }) : super(repaint: model);
+
+  final _TeaModel model;
   final Color ink, card, neutral, inner;
+
+  double get frameMs => model.reduced ? 0 : model.frameMs;
+  double get steamTime => model.reduced ? 3000 : model.steamTime;
+  double get boost => model.reduced ? 0 : model.boost;
+  _Reaction? get reaction => model.reduced ? null : model.reaction;
+  double get reactionStart => model.reactionStart;
+  double get rippleStart => model.reduced ? -10000 : model.rippleStart;
+  double get heartStart => model.reduced ? -10000 : model.heartStart;
+  double get burstStart => model.reduced ? -10000 : model.burstStart;
 
   static final _body = Path()
     ..moveTo(92, 124)
@@ -452,14 +502,7 @@ class _TeaCupPainter extends CustomPainter {
 
   @override
   bool shouldRepaint(_TeaCupPainter old) =>
-      frameMs != old.frameMs ||
-      steamTime != old.steamTime ||
-      boost != old.boost ||
-      reaction != old.reaction ||
-      reactionStart != old.reactionStart ||
-      rippleStart != old.rippleStart ||
-      heartStart != old.heartStart ||
-      burstStart != old.burstStart ||
+      model != old.model ||
       ink != old.ink ||
       card != old.card ||
       neutral != old.neutral ||

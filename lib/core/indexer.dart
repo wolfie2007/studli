@@ -22,10 +22,15 @@ class LibraryIndexer with WidgetsBindingObserver {
 
   final jobs = <String>{};
   Timer? progressNotification;
-  void notifyProgress() {
+  final ValueNotifier<int> progressNotifier = ValueNotifier<int>(0);
+
+  void notifyProgress([String? materialId]) {
     progressNotification ??= Timer(const Duration(milliseconds: 300), () {
       progressNotification = null;
-      if (!closed) store.changed();
+      if (!closed) {
+        progressNotifier.value++;
+        if (materialId != null) store.notifyItemChanged(materialId);
+      }
     });
   }
 
@@ -36,12 +41,13 @@ class LibraryIndexer with WidgetsBindingObserver {
   void close() {
     closed = true;
     progressNotification?.cancel();
+    progressNotifier.dispose();
     store.removeListener(kick);
     WidgetsBinding.instance.removeObserver(this);
   }
 
   @override
-  void didChangeAccessibilityFeatures() => store.changed();
+  void didChangeAccessibilityFeatures() {}
 
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
@@ -62,7 +68,8 @@ class LibraryIndexer with WidgetsBindingObserver {
         whereArgs: [id],
       );
     });
-    store.changed();
+    store.notifyItemChanged(id);
+    progressNotifier.value++;
     kick();
   }
 
@@ -118,7 +125,8 @@ class LibraryIndexer with WidgetsBindingObserver {
       where: 'id=? AND deletedUntil IS NULL',
       whereArgs: [id],
     );
-    store.changed();
+    store.notifyItemChanged(id);
+    progressNotifier.value++;
   });
   Future<void> _page(
     MaterialItem item,
@@ -167,7 +175,7 @@ class LibraryIndexer with WidgetsBindingObserver {
         whereArgs: [id],
       );
     });
-    notifyProgress();
+    notifyProgress(id);
   });
   Future<String> _ocr(String path, TextRecognizer recognizer) async =>
       (await recognizer.processImage(InputImage.fromFilePath(path))).text;

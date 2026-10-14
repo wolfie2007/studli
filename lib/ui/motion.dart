@@ -1228,9 +1228,10 @@ class _ContainerTransform extends StatelessWidget {
         return Stack(
           fit: StackFit.expand,
           children: [
-            Opacity(
-              opacity: (t * 0.40).clamp(0.0, 0.40),
-              child: const ColoredBox(color: Colors.black),
+            ColoredBox(
+              color: Colors.black.withValues(
+                alpha: (t * 0.40).clamp(0.0, 0.40),
+              ),
             ),
             Positioned.fromRect(
               rect: rect,

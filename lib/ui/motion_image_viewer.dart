@@ -81,17 +81,18 @@ class _MotionImageViewerState extends State<MotionImageViewer>
   Offset dragOrigin = Offset.zero;
   Matrix4 start = Matrix4.identity();
   Matrix4? zoomFrom, zoomTo;
-  Offset displacement = Offset.zero, startFocal = Offset.zero;
+  final displacementNotifier = ValueNotifier<Offset>(Offset.zero);
+  Offset get displacement => displacementNotifier.value;
+  set displacement(Offset value) => displacementNotifier.value = value;
+  Offset startFocal = Offset.zero;
+
   bool fitStart = true, edgeStart = false, pinching = false;
   int intent = 0; // 1 pan, 2 image page, 3 dismiss
   double width = 1;
   @override
   void initState() {
     super.initState();
-    settle.addListener(repaint);
     zoom.addListener(zoomTick);
-    paging.addListener(repaint);
-    widget.controller.addListener(externalZoom);
     load();
   }
 
@@ -106,10 +107,6 @@ class _MotionImageViewerState extends State<MotionImageViewer>
     if (mounted) setState(() => images = peers);
   }
 
-  void repaint() {
-    if (mounted) setState(() {});
-  }
-
   void zoomTick() {
     if (zoomFrom != null && zoomTo != null) {
       widget.controller.value = Matrix4Tween(
@@ -117,10 +114,6 @@ class _MotionImageViewerState extends State<MotionImageViewer>
         end: zoomTo,
       ).lerp(zoom.value);
     }
-  }
-
-  void externalZoom() {
-    if (mounted) setState(() {});
   }
 
   void zoomToMatrix(Matrix4 target) {
@@ -170,7 +163,7 @@ class _MotionImageViewerState extends State<MotionImageViewer>
 
   @override
   void dispose() {
-    widget.controller.removeListener(externalZoom);
+    displacementNotifier.dispose();
     settle.dispose();
     zoom.dispose();
     paging.dispose();
@@ -181,10 +174,6 @@ class _MotionImageViewerState extends State<MotionImageViewer>
   Widget build(BuildContext context) => LayoutBuilder(
     builder: (context, c) {
       width = c.maxWidth;
-      final progress = intent == 3
-          ? (displacement.dy / c.maxHeight).clamp(0.0, 1.0)
-          : 0.0;
-      final drag = displacement * settle.value;
       final index = images.indexWhere((e) => e.id == current.id);
       Widget image(MaterialItem item, {bool hero = false}) {
         final content = Image(
@@ -203,12 +192,20 @@ class _MotionImageViewerState extends State<MotionImageViewer>
       return Stack(
         fit: StackFit.expand,
         children: [
-          IgnorePointer(
-            child: ColoredBox(
-              color: Theme.of(context).colorScheme.surface.withValues(
-                alpha: 1 - progress * settle.value,
-              ),
-            ),
+          AnimatedBuilder(
+            animation: Listenable.merge([settle, displacementNotifier]),
+            builder: (context, _) {
+              final curProgress = intent == 3
+                  ? (displacement.dy / c.maxHeight).clamp(0.0, 1.0)
+                  : 0.0;
+              return IgnorePointer(
+                child: ColoredBox(
+                  color: Theme.of(context).colorScheme.surface.withValues(
+                    alpha: (1 - curProgress * settle.value).clamp(0.0, 1.0),
+                  ),
+                ),
+              );
+            },
           ),
           GestureDetector(
             behavior: HitTestBehavior.opaque,
@@ -232,7 +229,7 @@ class _MotionImageViewerState extends State<MotionImageViewer>
               settle.stop();
               paging.stop();
               pageEpoch++;
-              dragOrigin = Offset(paging.value, drag.dy);
+              dragOrigin = Offset(paging.value, displacement.dy);
               start = widget.controller.value.clone();
               startFocal = d.localFocalPoint;
               fitStart = start.getMaxScaleOnAxis() <= 1.01;
@@ -242,7 +239,7 @@ class _MotionImageViewerState extends State<MotionImageViewer>
                   d.focalPoint.dx < Motion.edge ||
                   d.focalPoint.dx >
                       MediaQuery.sizeOf(context).width - Motion.edge;
-              displacement = Offset(paging.value, drag.dy);
+              displacement = Offset(paging.value, displacement.dy);
               settle.value = 1;
             },
             onScaleUpdate: (d) {
@@ -279,21 +276,17 @@ class _MotionImageViewerState extends State<MotionImageViewer>
                   final boundary =
                       (distance.dx > 0 && i <= 0) ||
                       (distance.dx < 0 && i >= images.length - 1);
-                  setState(
-                    () => displacement = Offset(
-                      boundary
-                          ? Motion.rubberBand(distance.dx, width)
-                          : distance.dx,
-                      0,
-                    ),
+                  displacement = Offset(
+                    boundary
+                        ? Motion.rubberBand(distance.dx, width)
+                        : distance.dx,
+                    0,
                   );
                   paging.value = displacement.dx;
                 } else if (intent == 3) {
-                  setState(
-                    () => displacement = Offset(
-                      distance.dx * .15,
-                      math.max(0, distance.dy),
-                    ),
+                  displacement = Offset(
+                    distance.dx * .15,
+                    math.max(0, distance.dy),
                   );
                 }
               }
@@ -304,9 +297,9 @@ class _MotionImageViewerState extends State<MotionImageViewer>
                 if (scale < 1 || scale > 6) {
                   zoomToMatrix(
                     Matrix4.diagonal3Values(
-                      scale.clamp(1, 6),
-                      scale.clamp(1, 6),
-                      1,
+                       scale.clamp(1, 6),
+                       scale.clamp(1, 6),
+                       1,
                     ),
                   );
                 }
@@ -331,29 +324,44 @@ class _MotionImageViewerState extends State<MotionImageViewer>
                 }
               }
             },
-            child: Stack(
-              fit: StackFit.expand,
-              children: [
-                if (fitStart && index >= 0)
-                  for (final delta in [-1, 1])
-                    if (index + delta >= 0 && index + delta < images.length)
-                      Transform.translate(
-                        offset: Offset(delta * width + paging.value, 0),
-                        child: image(images[index + delta]),
+            child: AnimatedBuilder(
+              animation: Listenable.merge([
+                widget.controller,
+                paging,
+                settle,
+                displacementNotifier,
+              ]),
+              builder: (context, _) {
+                final curDisplacement = displacement;
+                final curProgress = intent == 3
+                    ? (curDisplacement.dy / c.maxHeight).clamp(0.0, 1.0)
+                    : 0.0;
+                final drag = curDisplacement * settle.value;
+                return Stack(
+                  fit: StackFit.expand,
+                  children: [
+                    if (fitStart && index >= 0)
+                      for (final delta in [-1, 1])
+                        if (index + delta >= 0 && index + delta < images.length)
+                          Transform.translate(
+                            offset: Offset(delta * width + paging.value, 0),
+                            child: image(images[index + delta]),
+                          ),
+                    Transform.translate(
+                      offset: intent == 2 ? Offset(paging.value, 0) : drag,
+                      child: Transform.scale(
+                        scale: Motion.reduced(context)
+                            ? 1
+                            : 1 - curProgress * .15 * settle.value,
+                        child: Transform(
+                          transform: widget.controller.value,
+                          child: image(current, hero: true),
+                        ),
                       ),
-                Transform.translate(
-                  offset: intent == 2 ? Offset(paging.value, 0) : drag,
-                  child: Transform.scale(
-                    scale: Motion.reduced(context)
-                        ? 1
-                        : 1 - progress * .15 * settle.value,
-                    child: Transform(
-                      transform: widget.controller.value,
-                      child: image(current, hero: true),
                     ),
-                  ),
-                ),
-              ],
+                  ],
+                );
+              },
             ),
           ),
           if (images.length > 1)
@@ -368,22 +376,14 @@ class _MotionImageViewerState extends State<MotionImageViewer>
                     icon: AppIcons.chevronLeft,
                     mirrorInRtl: true,
                     semanticLabel: 'Previous screenshot',
-                    onPressed: images.indexWhere((e) => e.id == current.id) > 0
-                        ? () => change(-1)
-                        : null,
+                    onPressed: index > 0 ? () => change(-1) : null,
                   ),
-                  Text(
-                    '${images.indexWhere((e) => e.id == current.id) + 1} / ${images.length}',
-                  ),
+                  Text('${index + 1} / ${images.length}'),
                   AppIconButton(
                     icon: AppIcons.chevronRight,
                     mirrorInRtl: true,
                     semanticLabel: 'Next screenshot',
-                    onPressed:
-                        images.indexWhere((e) => e.id == current.id) <
-                            images.length - 1
-                        ? () => change(1)
-                        : null,
+                    onPressed: index < images.length - 1 ? () => change(1) : null,
                   ),
                 ],
               ),

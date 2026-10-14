@@ -966,7 +966,7 @@ class _LibraryHomeState extends State<LibraryHome> with WidgetsBindingObserver {
   @override
   void initState() {
     super.initState();
-    widget.store.addListener(reloadSubjects);
+    widget.store.subjectsNotifier.addListener(reloadSubjects);
     widget.scrollController?.addListener(scheduleSlotTick);
     WidgetsBinding.instance.addObserver(this);
   }
@@ -981,7 +981,7 @@ class _LibraryHomeState extends State<LibraryHome> with WidgetsBindingObserver {
 
   @override
   void dispose() {
-    widget.store.removeListener(reloadSubjects);
+    widget.store.subjectsNotifier.removeListener(reloadSubjects);
     widget.scrollController?.removeListener(scheduleSlotTick);
     WidgetsBinding.instance.removeObserver(this);
     parentLock?.value = false;
@@ -1600,7 +1600,20 @@ class _MaterialsListState extends State<MaterialsList> {
         ).markSubjectSeen(widget.subject!.id),
       );
     }
-    widget.store.addListener(changed);
+    widget.store.subjectsNotifier.addListener(changed);
+    widget.indexer.progressNotifier.addListener(indexingProgress);
+  }
+
+  void indexingProgress() {
+    if (!mounted) return;
+    materialsFuture.then((list) {
+      if (!mounted) return;
+      if (list.any((m) => m.state == 'indexing' || m.state == 'queued')) {
+        setState(() {
+          materialsFuture = loadMaterials();
+        });
+      }
+    });
   }
 
   void changed() {
@@ -1635,7 +1648,8 @@ class _MaterialsListState extends State<MaterialsList> {
         scope.register(route, null, false);
       });
     }
-    widget.store.removeListener(changed);
+    widget.store.subjectsNotifier.removeListener(changed);
+    widget.indexer.progressNotifier.removeListener(indexingProgress);
     super.dispose();
   }
 

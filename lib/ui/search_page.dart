@@ -106,6 +106,9 @@ class SearchPageState extends State<SearchPage> {
   }
 
   void typed(String text) {
+    if (exact) {
+      exact = false;
+    }
     epoch++;
     debounce?.cancel();
     debounce = Timer(const Duration(milliseconds: 150), () {
@@ -334,6 +337,7 @@ class SearchPageState extends State<SearchPage> {
                           days = 0;
                           custom = null;
                           type = null;
+                          subjectId = null;
                         });
                       },
                       child: const Text('Clear filters'),
@@ -592,33 +596,37 @@ class SearchPageState extends State<SearchPage> {
               .join('|'),
           child: Column(
             children: [
-              for (final hit in results.hits)
+              for (var i = 0; i < results.hits.length; i++)
                 StaggerIn(
-                  key: ValueKey(hit.item.id),
-                  index: results.hits.indexOf(hit),
+                  key: ValueKey(results.hits[i].item.id),
+                  index: i,
                   delay: const Duration(milliseconds: 18),
                   maxDelay: const Duration(milliseconds: 72),
                   travel: 12,
-                  animate:
-                      results.hits.indexOf(hit) < 5 &&
-                      appeared.add(hit.item.id),
+                  animate: i < 5 && appeared.add(results.hits[i].item.id),
                   child: SearchResultCard(
                     store: widget.store,
                     query: query.text,
-                    key: ValueKey(hit.item.id),
-                    item: hit.item,
-                    hit: hit,
-                    onOpen: () => open(hit.item, page: hit.pages.firstOrNull),
-                    onPage: (page) => open(hit.item, page: page),
+                    key: ValueKey(results.hits[i].item.id),
+                    item: results.hits[i].item,
+                    hit: results.hits[i],
+                    onOpen: () => open(
+                      results.hits[i].item,
+                      page: results.hits[i].pages.firstOrNull,
+                    ),
+                    onPage: (page) => open(results.hits[i].item, page: page),
                     onOpenFrom: (rect, page) =>
-                        open(hit.item, page: page, origin: rect),
-                    onFavorite: () =>
-                        toggleFavoriteWithUndo(context, widget.store, hit.item),
+                        open(results.hits[i].item, page: page, origin: rect),
+                    onFavorite: () => toggleFavoriteWithUndo(
+                      context,
+                      widget.store,
+                      results.hits[i].item,
+                    ),
                     onMore: () => materialActions(
                       context,
                       widget.store,
                       widget.indexer,
-                      hit.item,
+                      results.hits[i].item,
                     ),
                   ),
                 ),

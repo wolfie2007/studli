@@ -140,17 +140,35 @@ class _NoteEditorPageState extends State<NoteEditorPage>
   String get draftKey => 'draft:${widget.item?.id ?? 'new'}';
   String get document =>
       jsonEncode({'spans': body.spans, 'attachments': attachments});
+  late Future<List<Subject>> subjectsFuture = widget.store.subjects();
+  final Map<String, MaterialItem?> _attachmentItemCache = {};
+  final ValueNotifier<int> _wordCountNotifier = ValueNotifier<int>(0);
+
   @override
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
-    widget.store.addListener(storeChanged);
+    widget.store.subjectsNotifier.addListener(subjectsChanged);
+    if (widget.item != null) {
+      widget.store.itemNotifier(widget.item!.id).addListener(itemChanged);
+    }
     bodyFocus.addListener(focusChanged);
     load();
   }
 
-  void storeChanged() {
-    if (mounted) setState(() {});
+  void subjectsChanged() {
+    if (mounted) {
+      setState(() {
+        subjectsFuture = widget.store.subjects();
+      });
+    }
+  }
+
+  void itemChanged() async {
+    final current = await widget.store.item(widget.item!.id);
+    if (mounted && current != null) {
+      setState(() {});
+    }
   }
 
   void focusChanged() {
@@ -317,6 +335,7 @@ class _NoteEditorPageState extends State<NoteEditorPage>
     }
     title.addListener(edited);
     body.addListener(edited);
+    _wordCountNotifier.value = words(body.text).length;
     setState(() {
       loaded = true;
       dirty = draft != null;
@@ -325,7 +344,10 @@ class _NoteEditorPageState extends State<NoteEditorPage>
 
   void edited() {
     if (!mounted) return;
-    setState(() => dirty = true);
+    _wordCountNotifier.value = words(body.text).length;
+    if (!dirty) {
+      setState(() => dirty = true);
+    }
     debounce?.cancel();
     debounce = Timer(const Duration(milliseconds: 450), persistDraft);
   }
@@ -346,7 +368,11 @@ class _NoteEditorPageState extends State<NoteEditorPage>
   @override
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
-    widget.store.removeListener(storeChanged);
+    widget.store.subjectsNotifier.removeListener(subjectsChanged);
+    if (widget.item != null) {
+      widget.store.itemNotifier(widget.item!.id).removeListener(itemChanged);
+    }
+    _wordCountNotifier.dispose();
     debounce?.cancel();
     title.dispose();
     body.dispose();
@@ -680,11 +706,17 @@ class _NoteEditorPageState extends State<NoteEditorPage>
   }
 
   Future<MaterialItem?> attachmentItem(Map a) async {
+    final hash = a['hash'] as String?;
+    if (hash != null && _attachmentItemCache.containsKey(hash)) {
+      return _attachmentItemCache[hash];
+    }
     final rows = await widget.store.db.rawQuery(
       'SELECT m.*,s.name AS subjectName FROM materials m JOIN subjects s ON s.id=m.subjectId WHERE m.hash=? AND m.type=\'image\' AND m.deletedUntil IS NULL LIMIT 1',
       [a['hash']],
     );
-    return rows.isEmpty ? null : MaterialItem(rows.first);
+    final item = rows.isEmpty ? null : MaterialItem(rows.first);
+    if (hash != null) _attachmentItemCache[hash] = item;
+    return item;
   }
 
   Future<void> attachmentActions(Map<String, dynamic> a) async {
@@ -854,7 +886,7 @@ class _NoteEditorPageState extends State<NoteEditorPage>
                       crossAxisAlignment: WrapCrossAlignment.center,
                       children: [
                         FutureBuilder<List<Subject>>(
-                          future: widget.store.subjects(),
+                          future: subjectsFuture,
                           builder: (context, s) => PressScale(
                             child: OutlinedButton(
                               onPressed: busy ? null : chooseSubject,
@@ -868,7 +900,10 @@ class _NoteEditorPageState extends State<NoteEditorPage>
                             ),
                           ),
                         ),
-                        Text('${words(body.text).length} words'),
+                        ValueListenableBuilder<int>(
+                          valueListenable: _wordCountNotifier,
+                          builder: (context, count, _) => Text('$count words'),
+                        ),
                       ],
                     ),
                     const SizedBox(height: 20),

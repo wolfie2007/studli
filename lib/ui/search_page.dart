@@ -46,7 +46,14 @@ class SearchPageState extends State<SearchPage> {
   void initState() {
     super.initState();
     widget.store.addListener(changed);
-    loadRecent();
+    widget.indexer.progressNotifier.addListener(indexingUpdate);
+    // Prewarmed (inactive) tabs must not spend launch frames on recents or
+    // the pending-count queries; they load the first time the tab is shown.
+    if (widget.active) {
+      loadRecent();
+    } else {
+      refreshNeeded = true;
+    }
     if (widget.childRoute) {
       WidgetsBinding.instance.addPostFrameCallback((_) => focusSearch());
     }
@@ -71,6 +78,7 @@ class SearchPageState extends State<SearchPage> {
   @override
   void dispose() {
     widget.store.removeListener(changed);
+    widget.indexer.progressNotifier.removeListener(indexingUpdate);
     query.dispose();
     focus.dispose();
     debounce?.cancel();
@@ -92,6 +100,19 @@ class SearchPageState extends State<SearchPage> {
       debounce?.cancel();
       debounce = Timer(const Duration(milliseconds: 200), run);
     }
+  }
+
+  // Indexing ticks are coalesced and only re-run an active query once the
+  // indexer settles, so background indexing never restarts search per file.
+  void indexingUpdate() {
+    if (!mounted) return;
+    if (!widget.active) {
+      refreshNeeded = true;
+      return;
+    }
+    if (query.text.trim().isEmpty) return;
+    debounce?.cancel();
+    debounce = Timer(const Duration(milliseconds: 400), run);
   }
 
   Future<void> loadRecent() async {
@@ -644,7 +665,7 @@ class SearchPageState extends State<SearchPage> {
             ),
           ),
       ],
-      const SizedBox(height: 110),
+      SizedBox(height: 110 + MediaQuery.viewInsetsOf(context).bottom),
     ];
     final body = ListView.builder(
       controller: widget.scrollController,
@@ -726,7 +747,7 @@ class TypeFilters extends StatelessWidget {
                             borderRadius: BorderRadius.circular(10),
                             onTap: () {
                               FocusManager.instance.primaryFocus?.unfocus();
-                              Motion.haptic(context, kind: HapticKind.light);
+                              Motion.haptic(context);
                               onChanged(entry.$1);
                             },
                             child: Container(

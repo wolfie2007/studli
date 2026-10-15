@@ -6,7 +6,6 @@ import '../core/platform_bridge.dart';
 import 'design.dart';
 import 'subject_forms.dart';
 import 'import_page.dart';
-import 'illustration_motion.dart';
 import '../features/classroom_sync/classroom_sync_page.dart';
 
 class OnboardingPage extends StatefulWidget {
@@ -492,23 +491,9 @@ class _OnboardingPageState extends State<OnboardingPage>
                             child: Column(
                               crossAxisAlignment: CrossAxisAlignment.start,
                               children: [
-                                AnimatedBuilder(
-                                  animation: pager,
-                                  child: DrawnStoryArt(
-                                    scenes[i].$3,
-                                    height: (c.maxHeight * .39).clamp(170, 304),
-                                    active: step == i,
-                                  ),
-                                  builder: (context, child) =>
-                                      Transform.translate(
-                                        offset: Offset(
-                                          Motion.reduced(context)
-                                              ? 0
-                                              : (i - pager.value) * 18,
-                                          0,
-                                        ),
-                                        child: child,
-                                      ),
+                                StoryArt(
+                                  scenes[i].$3,
+                                  height: (c.maxHeight * .39).clamp(170, 304),
                                 ),
                                 const SizedBox(height: 24),
                                 for (final line

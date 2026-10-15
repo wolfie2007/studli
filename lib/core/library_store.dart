@@ -94,6 +94,7 @@ class LibraryStore extends ChangeNotifier {
     notifyListeners();
     subjectsNotifier.notifyListeners();
   }
+
   Future<int> storageBytes() async {
     var total = 0;
     await for (final entity in root.list(recursive: true, followLinks: false)) {
@@ -520,6 +521,7 @@ class LibraryStore extends ChangeNotifier {
     String details = '',
     bool keepDuplicate = false,
     bool replaceDuplicate = false,
+    String? digest,
   }) => lock.synchronized(() async {
     await checkSubject(db, subjectId);
     if (!['pdf', 'image'].contains(source.type)) {
@@ -564,7 +566,9 @@ class LibraryStore extends ChangeNotifier {
     if ((source.type == 'pdf' && !pdf) || (source.type == 'image' && !image)) {
       throw const FormatException('This file is not a supported PDF or image.');
     }
-    final digest = (await sha256.bind(file.openRead()).first).toString();
+    // A caller may pass a digest it already computed during duplicate
+    // inspection; it is still re-verified against the copied file below.
+    digest ??= (await sha256.bind(file.openRead()).first).toString();
     final duplicates = await db.query(
       'materials',
       where: 'hash=? AND deletedUntil IS NULL',

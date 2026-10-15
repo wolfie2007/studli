@@ -1,7 +1,7 @@
 # Studli — Master Project State & System Architecture
 
 **Last Updated:** 2026-10-15  
-**Status:** Priority-1 UI/UX, performance & Android interaction remediation applied; all 36 tests green; debug APK rebuilt and visually verified on `emulator-5554`  
+**Status:** Library teacup re-placed, resized (+~30%) and made responsive; teacup reorder animation fixed (no more cup flying inside the drag proxy; cup hides on lift and seats on the new first book after drop). All 38 tests green; `flutter analyze` 0 issues. Verified on `emulator-5554`.  
 **Target Platform:** Flutter (Android 14+ / iOS / Desktop)  
 **Package ID:** `app.studylibrary.study_library`  
 **Location:** `D:\APP`
@@ -37,10 +37,8 @@ lib/
 │   ├── sync_repository.dart        # SQLite remote-item memory and tombstones
 │   └── sync_service.dart           # Robust bounded-concurrency download/import engine
 └── ui/
-    ├── design.dart                # Scheme, typography, StudliNav (GlassTabBar.bottom wrapper)
+    ├── design.dart                # Scheme, typography, StudliNav, static StoryArt + tap doodles
     ├── motion.dart                # Spring simulations, PressScale, LivingInkCheckbox, ContainerRoute
-    ├── ambient_motion.dart        # Ambient idle drift, quantized low-frequency motion controllers
-    ├── illustration_motion.dart   # Hand-drawn line-boil art engine and gentle entrance animations
     ├── library_shell.dart         # Root shell, reorderable bookshelf, bottom-sheet lifecycle
     ├── book_shelf.dart            # Custom sliver reorderable book spine collection
     ├── subject_book.dart          # Organic hand-drawn book spine card with item count badge
@@ -243,7 +241,7 @@ $env:Path = "D:\SDK\flutter\bin;D:\SDK\java\jdk-17.0.20.1+1\bin;D:\SDK\android\p
 # 1. Static Analysis (Must always return 0 issues)
 flutter analyze
 
-# 2. Automated Test Suite (currently 36 tests)
+# 2. Automated Test Suite (currently 38 tests)
 flutter test
 
 # 3. Build & Install on Running Emulator
@@ -324,3 +322,59 @@ adb -s emulator-5554 pull /sdcard/screen.png "D:\APP\screenshots\<screen_name>.p
 - **Quality gates:** `flutter analyze` → **0 issues**; `flutter test` → **36/36 passing**.
 - **Visual verification:** Debug APK rebuilt and installed on `emulator-5554`; inspected Library, Search + filter sheet, Search results, Subject list, and the Note editor (word count `3 words`). No clipping, overflow, or layout regressions. Temporary screenshots were deleted after inspection to keep the repo clean.
 - **Deferred items unchanged:** Screen 4 illustration, Screen 15 tea cup visual, Screen 21 wax seal — not touched.
+
+---
+
+### Session 11: Priority-2 Correctness, Gesture, Import & Quality Remediation
+
+**Scope:** Priority-2 items (tab lifecycle, platform-adaptive scrolling, keyboard handling, haptics, batch-import performance, storage reporting) plus fixes for the Priority-1 notification-scoping regressions. All design (paper/charcoal palette, glass surfaces, custom motion, tea cup, bookshelf) preserved — no Material-3 substitution.
+
+- **P1 regression fixed (root cause):** After Session 10, indexing no longer broadcast through `store`, so three screens that relied on the global notification to refresh during indexing went stale:
+  - `lib/ui/settings_page.dart` `IndexProgressPage` now subscribes to `Listenable.merge([store, indexer.progressNotifier])` instead of the store alone.
+  - `lib/ui/import_page.dart` now also listens to `indexer.progressNotifier`, so the post-import "Making text searchable · X of Y" progress advances.
+- **§11 Storage reporting (root cause):** `_SettingsPageState` rendered a `TweenAnimationBuilder` → `LinearProgressIndicator` that always animated from 0 to 100% regardless of real usage, which read as a fake/misleading completion bar. Removed it; the card now shows only the real byte figure returned by `store.storageBytes()`.
+- **§7A Platform-adaptive scrolling:** `lib/ui/library_shell.dart` `MaterialsList` no longer hard-codes iOS `BouncingScrollPhysics`; it uses `AlwaysScrollableScrollPhysics(parent: ScrollConfiguration.of(context).getScrollPhysics(context))` (Android clamps, iOS bounces). The custom cover-pull animation listens to `OverscrollNotification`, which both physics emit, so the affordance survives.
+- **§8 Keyboard/result clearance:** `lib/ui/search_page.dart` replaced the fixed `SizedBox(height: 110)` list footer with `110 + MediaQuery.viewInsetsOf(context).bottom`, so with the shell's `resizeToAvoidBottomInset: false` the last search result still scrolls above the soft keyboard.
+- **§9 Restrained haptics:** `TypeFilters` chip selection now uses the default subdued `HapticKind.selection` feedback instead of `HapticKind.light`.
+- **§10 Batch import performance:**
+  - `lib/ui/import_page.dart` duplicate inspection now reports progress ("Checking duplicates · X of N", determinate bar) and supports cancellation ("Continue without checking"), and each inspected file stores its computed SHA-256 on the entry.
+  - `lib/core/library_store.dart` `importFile` accepts an optional `digest` so the caller's inspection hash is reused, eliminating the second full-file hash. The copied file is still re-hashed and verified, so integrity/tamper guarantees are unchanged.
+- **§6 Tab lifecycle:** `SearchPage` defers its `loadRecent()`/pending-count queries until the tab is first shown (prewarmed inactive tabs no longer spend launch frames on them); `didUpdateWidget` loads them on activation.
+- **§5 Indexing/search coalescing:** `SearchPage` listens to `indexer.progressNotifier` and only re-runs an active query after a 400 ms settle window, so background indexing never restarts search per file.
+- **Regression tests:** Added a store test that a caller-supplied `digest` skips the pre-copy hash yet is re-verified against the tampered copy (`test/core_test.dart`), and a widget test that the materials list scroll physics follow the platform (`ClampingScrollPhysics` on Android, `BouncingScrollPhysics` on iOS) in `test/interaction_test.dart`.
+- **Quality gates:** `flutter analyze` → **0 issues**; `flutter test` → **38/38 passing**.
+- **Not changed / deferred:** reader route-transition consistency (§7B) and the Android Back/gesture matrix (§7C) were left as-is pending on-device validation; search/materials lists still build their children eagerly (§11 lazy-list conversion deferred as a higher-risk refactor). Deferred artwork (Screen 4, Screen 15, Screen 21) untouched.
+
+---
+
+### Session 12: Static Story Art, Touch Doodles & Live Theme-Switch Fix
+
+**Scope:** Remove the hand-drawn entrance/line-boil/ink-trace animation from every illustration so all story art is static and instant, keep the tap-to-reveal doodles (fixed), and fix the theme switch that intermittently failed to apply while the app was running. Design language (paper/charcoal palette, glass surfaces, custom motion, tea cup, bookshelf) preserved.
+
+- **Static illustrations (root cause):** `lib/ui/design.dart` `StoryArt` was a `StatelessWidget` that delegated to `GentleIllustration`, which gated a 0.18px line-boil and an ink-trace entrance behind `AmbientMotion.allowed`. Rewrote `StoryArt` as a lean `StatefulWidget` that renders only `SvgPicture.asset` (no boil, no trace, no periodic ticker). Deleted `lib/ui/illustration_motion.dart`, `lib/ui/ambient_motion.dart`, and `lib/ui/ink_trace.dart`; removed the `unawaited(AmbientMotion.initialize())` bootstrap call and its import in `lib/main.dart`. `lib/ui/onboarding.dart` now uses plain `StoryArt` (the parallax `AnimatedBuilder`/`DrawnStoryArt` wrapper was removed); onboarding text entrance (`StaggerIn`) and the swipe pager are intentionally retained.
+- **Backup wax seal:** `lib/ui/backup_pages.dart` `_WaxSeal` is now a `const CustomPaint(size: Size(64,64), painter: _WaxSealPainter())` with `shouldRepaint => false` (no idle motion). Per policy the seal's artwork itself was not redrawn.
+- **Touch doodles (fixed, not removed):** Only three drawings react to taps: About (`screen-01-0` → orange ribbon), Favorites empty (`screen-20-1` → sparkle pair), and the book empty state (`screen-18-1` → pencil scribble). Two defects were fixed: (a) the old code was gated behind `AmbientMotion.allowed`, so it was dead in battery-saver; it is now gated on `Motion.reduced(context)` only (shows nothing when the user reduces motion, per approved decision); (b) the hit target used default `Listener` hit-testing that only matched painted pixels — replaced with a `GestureDetector(behavior: HitTestBehavior.opaque)`. The `_DoodleReply` painter (scribble/ribbon/sparkles) moved into `design.dart`.
+- **Theme switch simplified:** Removed the expanding-circle reveal (`_revealTheme` + `_ThemeRevealPainter`) from `lib/ui/settings_page.dart`; `choose` now awaits `save(value)` directly and the app theme changes with the standard `MaterialApp` crossfade.
+- **Live theme-switch bug (real root cause):** `_StudyLibraryAppState` declared `late String theme = store.theme, motion = store.motion;` but `build` reads `store.theme`/`store.motion` directly — the `late` fields were only read inside `settingsChanged`. Because Dart `late` fields initialize lazily on first read, the first store notification (frequently the theme change itself) read `theme` for the first time *after* `store.theme` had already become the new value; the guard `theme != store.theme` was then always false and `setState` was skipped, so the running app never restyled (cold start worked because `build` reads the store directly). Fixed by initializing both fields eagerly in `initState`. This also explains the intermittent "sometimes the theme doesn't change" symptom.
+- **Quality gates:** `flutter analyze` → **0 issues**; `flutter test` → **39/39 passing**. Debug APK rebuilt, installed, and launched on `emulator-5554`.
+- **On-device verification:** Confirmed dark theme persists across cold start; Appearance live switch Dark→Light→Dark updates the whole running app instantly (status bar, surfaces, nav); Motion set to `System` (doodles require non-reduced motion); About illustration renders static and tapping it reveals the orange ribbon doodle. Deferred artwork (Screen 4, Screen 15, Screen 21) untouched.
+
+---
+
+### Session 13: Library Teacup Placement, Responsiveness & Reorder Animation Fix
+
+**Scope:** Reposition/size the teacup on the first book of the main Library shelf so it visually rests on the book's top edge (side view), make it responsive, and fix the long-press reorder animation (cup flew with the dragged book). Cup artwork and its tap reactions were not touched (deferred Screen 15 item).
+
+- **Root causes found:**
+  - The cup `Positioned` lived inside the `SliverReorderableList` item subtree, so the drag proxy (a copy of the whole item child) carried the cup; the proxy also applied `Motion.reorderScale` (1.06) and 1.8° rotation to it, and the 44px in-item reserve poisoned the lift-shadow rect and rotation pivot for row 0.
+  - The book SVG (`screen-09a-3.svg`, `BoxFit.contain`) is letterboxed inside the card box: the visible top line sits ~6px (short 64 card) / ~13px (long 78 card) below the `SubjectBook` render top, so pinning the cup shadow to the render top floated it above the visible line.
+  - `onReorderEnd` fires at release, but `onReorderItem` (which applies the new order) is only called when the framework's 250ms drop-settle completes — fading the cup back in at release made it fade in on the still-flying proxy.
+- **Placement fix (`lib/ui/library_shell.dart`):** `cupPlacement(...)` computes card metrics from the same formulas as `SubjectBook` (row width = min(view width, 840) − 48, card height 64/78 by name length), scales the cup box mildly with card width (`clamp(cardW/349, .88, 1.06)`), anchors `right` to the true card right edge, and derives `reserve` from the art letterbox pad (`artPad = (cardH − 62*artScale)/2 + 4.6*artScale`) so the cup base overlaps the visible top stroke (~planted contact tuned with `shadowDrop 5.5`). Cup box stays inside item bounds (`top: 4`) so the existing tap reactions remain hit-testable.
+- **Reorder animation fix:**
+  - `cupFade` `AnimationController` fades the cup out on lift of the first book (`onReorderStart`), restores it 250ms after release (after the drop-settle) for the stay-in-place case, and via `reorder()` once the new order applies for moves.
+  - Dragging a non-first book up to slot 0 hides the old first book's cup at release (`cupFade.value = 0`) and fades it in on the new first when the order applies.
+  - Added a 300ms "seat" glide (`seat` controller + `seatGlide` id set, `Transform.translate` per item) that settles the shifted rows from their drag positions into their new slots when the first book is dragged down, instead of the one-frame reserve hop predicted by the layout math.
+  - `proxyDecorator` is index-aware: rotation/scale pivot and `BookLiftShadow(topInset: reserve)` target the card (not the reserve headroom); `lib/ui/book_shelf.dart` `BookLiftShadow` gained the optional `topInset`.
+  - Pointer-cancel/lifecycle/size-change paths (`cancelDrag`) restore the cup immediately.
+- **Quality gates:** `flutter analyze` → **0 issues**; `flutter test` → **38/38 passing** (previews regenerated via `visual_test.dart`). Debug APK rebuilt and installed on `emulator-5554`.
+- **On-device verification:** Pixel-scanned screenshots confirmed cup base overlapping the card's top stroke in the normal layout; mid-drag captures show the cup gone with no cup in the proxy; release-without-move opens the local menu with the cup returning after the settle; drop swaps the order with the cup fading in on the new first book. Temporary probe tests and screenshots were deleted after inspection. Deferred artwork (Screen 4, Screen 15, Screen 21) untouched.

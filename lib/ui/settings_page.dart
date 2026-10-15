@@ -1,5 +1,4 @@
 import 'package:flutter/material.dart' hide DataRow;
-import 'dart:math' as math;
 import '../core/library_store.dart';
 import '../core/indexer.dart';
 import '../core/models.dart';
@@ -125,21 +124,6 @@ class _SettingsPageState extends State<SettingsPage> {
                           ],
                         ),
                         const SizedBox(height: 14),
-                        TweenAnimationBuilder<double>(
-                          tween: Tween(begin: 0, end: 1),
-                          duration: Motion.time(
-                            context,
-                            const Duration(milliseconds: 650),
-                          ),
-                          curve: Curves.easeOutCubic,
-                          builder: (context, value, _) =>
-                              LinearProgressIndicator(
-                                value: value.clamp(0.0, 1.0),
-                                minHeight: 5,
-                                borderRadius: BorderRadius.circular(5),
-                              ),
-                        ),
-                        const SizedBox(height: 12),
                         FutureBuilder<int>(
                           future: storageFuture,
                           builder: (context, s) => s.hasData
@@ -339,7 +323,7 @@ class _SettingsPageState extends State<SettingsPage> {
     String selected,
     Future<void> Function(String) save,
   ) async {
-    final value = await sheet<(String, Offset)>(
+    final value = await sheet<String>(
       context,
       Column(
         mainAxisSize: MainAxisSize.min,
@@ -355,13 +339,7 @@ class _SettingsPageState extends State<SettingsPage> {
                   trailing: choice == selected
                       ? const SketchIcon(Sketch.check)
                       : null,
-                  onTap: () {
-                    final box = rowContext.findRenderObject() as RenderBox;
-                    Navigator.pop(rowContext, (
-                      choice,
-                      box.localToGlobal(box.size.center(Offset.zero)),
-                    ));
-                  },
+                  onTap: () => Navigator.pop(rowContext, choice),
                 ),
               ),
             ),
@@ -371,11 +349,7 @@ class _SettingsPageState extends State<SettingsPage> {
     );
     if (value == null || !context.mounted) return;
     Motion.haptic(context);
-    if (label == 'Appearance') {
-      await _revealTheme(context, value.$1, value.$2, save);
-    } else {
-      await save(value.$1);
-    }
+    await save(value);
   }
 
   Future<void> reminders(BuildContext context) async {
@@ -547,201 +521,97 @@ class _SettingsPageState extends State<SettingsPage> {
   }
 }
 
-Future<void> _revealTheme(
-  BuildContext context,
-  String target,
-  Offset origin,
-  Future<void> Function(String) save,
-) async {
-  if (Motion.reduced(context)) {
-    await save(target);
-    return;
-  }
-  final overlay = Overlay.of(context, rootOverlay: true);
-  final navigator = Navigator.of(context, rootNavigator: true);
-  final controller = AnimationController(
-    vsync: navigator,
-    duration: const Duration(milliseconds: 380),
-  );
-  final brightness = target == 'system'
-      ? MediaQuery.platformBrightnessOf(context)
-      : target == 'dark'
-      ? Brightness.dark
-      : Brightness.light;
-  final entry = OverlayEntry(
-    builder: (_) => IgnorePointer(
-      child: CustomPaint(
-        painter: _ThemeRevealPainter(
-          controller,
-          origin,
-          brightness == Brightness.dark ? warmCharcoal : paper,
-        ),
-        child: const SizedBox.expand(),
-      ),
-    ),
-  );
-  overlay.insert(entry);
-  try {
-    await controller.animateTo(
-      .98,
-      duration: const Duration(milliseconds: 360),
-      curve: Curves.easeOutCubic,
-    );
-    await save(target);
-    await controller.animateTo(
-      1,
-      duration: const Duration(milliseconds: 20),
-      curve: Curves.easeOutCubic,
-    );
-  } finally {
-    entry.remove();
-    controller.dispose();
-  }
-}
-
-class _ThemeRevealPainter extends CustomPainter {
-  final Animation<double> progress;
-  final Offset origin;
-  final Color color;
-  _ThemeRevealPainter(this.progress, this.origin, this.color)
-    : super(repaint: progress);
-
-  @override
-  void paint(Canvas canvas, Size size) {
-    final maxRadius = [
-      origin.distance,
-      (origin - Offset(size.width, 0)).distance,
-      (origin - Offset(0, size.height)).distance,
-      (origin - Offset(size.width, size.height)).distance,
-    ].reduce(math.max);
-
-    final t = Curves.easeOutCubic.transform(progress.value);
-    final currentRadius = maxRadius * t;
-    if (currentRadius <= 0) return;
-
-    final feather = math.min(36.0, currentRadius * 0.25);
-    final shader = RadialGradient(
-      center: Alignment(
-        (origin.dx / size.width) * 2 - 1,
-        (origin.dy / size.height) * 2 - 1,
-      ),
-      radius: currentRadius / math.max(size.width, size.height),
-      colors: [
-        color,
-        color,
-        color.withValues(alpha: 0.85),
-        color.withValues(alpha: 0.0),
-      ],
-      stops: [
-        0.0,
-        math.max(0.0, 1.0 - feather / currentRadius),
-        math.max(0.0, 1.0 - (feather * 0.5) / currentRadius),
-        1.0,
-      ],
-    ).createShader(Rect.fromLTWH(0, 0, size.width, size.height));
-
-    canvas.drawCircle(origin, currentRadius, Paint()..shader = shader);
-
-    final rimWidth = math.min(2.5, currentRadius * 0.05);
-    final rimColor = (color == warmCharcoal ? Colors.white : Colors.black)
-        .withValues(alpha: (1.0 - t) * 0.18);
-    canvas.drawCircle(
-      origin,
-      currentRadius,
-      Paint()
-        ..color = rimColor
-        ..style = PaintingStyle.stroke
-        ..strokeWidth = rimWidth,
-    );
-  }
-
-  @override
-  bool shouldRepaint(_ThemeRevealPainter oldDelegate) =>
-      oldDelegate.origin != origin || oldDelegate.color != color;
-}
-
 class IndexProgressPage extends StatelessWidget {
   final LibraryStore store;
   final LibraryIndexer? indexer;
   const IndexProgressPage({super.key, required this.store, this.indexer});
   @override
-  Widget build(BuildContext context) => Scaffold(
-    appBar: AppBar(title: const Text('Search index')),
-    body: ListenableBuilder(
-      listenable: store,
-      builder: (context, _) => FutureBuilder<List<MaterialItem>>(
-        future: store.materials(limit: 100000),
-        builder: (context, snapshot) {
-          final files = (snapshot.data ?? [])
-              .where((m) => m.type != 'note')
-              .toList();
-          final done = files
-              .where(
-                (m) => ['complete', 'partial', 'unreadable'].contains(m.state),
-              )
-              .length;
-          final finished =
-              snapshot.hasData &&
-              files.every((m) => !['queued', 'indexing'].contains(m.state));
-          return ListView(
-            children: [
-              PageHeading(
-                !snapshot.hasData
-                    ? 'Reading your index…'
-                    : done == files.length
-                    ? 'Ready to search.'
-                    : finished
-                    ? 'Some files need attention.'
-                    : 'Refreshing your search.',
-                subtitle: '$done of ${countLabel(files.length, 'file')}',
-              ),
-              Padding(
-                padding: const EdgeInsets.all(24),
-                child: LinearProgressIndicator(
-                  value: files.isEmpty ? 1 : done / files.length,
+  Widget build(BuildContext context) {
+    // Indexing progress is intentionally scoped to `progressNotifier`; the
+    // store no longer broadcasts on every tick, so this screen must subscribe
+    // to the scoped signal to stay live.
+    final Listenable listenable = indexer == null
+        ? store
+        : Listenable.merge([store, indexer!.progressNotifier]);
+    return Scaffold(
+      appBar: AppBar(title: const Text('Search index')),
+      body: ListenableBuilder(
+        listenable: listenable,
+        builder: (context, _) => FutureBuilder<List<MaterialItem>>(
+          future: store.materials(limit: 100000),
+          builder: (context, snapshot) {
+            final files = (snapshot.data ?? [])
+                .where((m) => m.type != 'note')
+                .toList();
+            final done = files
+                .where(
+                  (m) =>
+                      ['complete', 'partial', 'unreadable'].contains(m.state),
+                )
+                .length;
+            final finished =
+                snapshot.hasData &&
+                files.every((m) => !['queued', 'indexing'].contains(m.state));
+            return ListView(
+              children: [
+                PageHeading(
+                  !snapshot.hasData
+                      ? 'Reading your index…'
+                      : done == files.length
+                      ? 'Ready to search.'
+                      : finished
+                      ? 'Some files need attention.'
+                      : 'Refreshing your search.',
+                  subtitle: '$done of ${countLabel(files.length, 'file')}',
                 ),
-              ),
-              for (final file in files)
-                PressScale(
-                  child: ListTile(
-                    leading: SketchIcon(
-                      file.type == 'pdf' ? Sketch.pdf : Sketch.image,
+                Padding(
+                  padding: const EdgeInsets.all(24),
+                  child: LinearProgressIndicator(
+                    value: files.isEmpty ? 1 : done / files.length,
+                  ),
+                ),
+                for (final file in files)
+                  PressScale(
+                    child: ListTile(
+                      leading: SketchIcon(
+                        file.type == 'pdf' ? Sketch.pdf : Sketch.image,
+                      ),
+                      title: Text(file.title),
+                      subtitle: Text(file.coverage),
+                      trailing: file.state == 'failed'
+                          ? PressScale(
+                              child: TextButton(
+                                onPressed: () => indexer?.retry(file.id),
+                                child: const Text('Retry'),
+                              ),
+                            )
+                          : null,
                     ),
-                    title: Text(file.title),
-                    subtitle: Text(file.coverage),
-                    trailing: file.state == 'failed'
-                        ? PressScale(
-                            child: TextButton(
-                              onPressed: () => indexer?.retry(file.id),
-                              child: const Text('Retry'),
-                            ),
-                          )
-                        : null,
+                  ),
+                const Padding(
+                  padding: EdgeInsets.all(24),
+                  child: Text('You can keep reading while the index rebuilds.'),
+                ),
+                PressScale(
+                  child: TextButton(
+                    onPressed: () {
+                      if (!finished) indexer?.paused = true;
+                      Navigator.pop(context);
+                    },
+                    child: Text(
+                      finished
+                          ? 'Done'
+                          : 'Cancel rebuild · Resume when reopening',
+                    ),
                   ),
                 ),
-              const Padding(
-                padding: EdgeInsets.all(24),
-                child: Text('You can keep reading while the index rebuilds.'),
-              ),
-              PressScale(
-                child: TextButton(
-                  onPressed: () {
-                    if (!finished) indexer?.paused = true;
-                    Navigator.pop(context);
-                  },
-                  child: Text(
-                    finished
-                        ? 'Done'
-                        : 'Cancel rebuild · Resume when reopening',
-                  ),
-                ),
-              ),
-            ],
-          );
-        },
+              ],
+            );
+          },
+        ),
       ),
-    ),
-  );
+    );
+  }
 }
 
 class OfflinePage extends StatelessWidget {

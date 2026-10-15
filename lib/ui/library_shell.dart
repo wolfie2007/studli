@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart'
@@ -24,6 +25,8 @@ import 'note_editor.dart';
 import 'import_page.dart';
 import 'backup_pages.dart';
 import 'opening.dart';
+
+const _shelfMaxWidth = 840.0;
 
 class LibraryShell extends StatefulWidget {
   final LibraryStore store;
@@ -502,7 +505,7 @@ class _LibraryShellState extends State<LibraryShell>
           bottom: false,
           child: Center(
             child: ConstrainedBox(
-              constraints: const BoxConstraints(maxWidth: 840),
+              constraints: const BoxConstraints(maxWidth: _shelfMaxWidth),
               child: Stack(
                 children: [
                   PagerLock(
@@ -879,8 +882,19 @@ class LibraryHome extends StatefulWidget {
   State<LibraryHome> createState() => _LibraryHomeState();
 }
 
-class _LibraryHomeState extends State<LibraryHome> with WidgetsBindingObserver {
+class _LibraryHomeState extends State<LibraryHome>
+    with WidgetsBindingObserver, TickerProviderStateMixin {
+  static const _dropSettle = Duration(milliseconds: 250);
   final reorderKey = GlobalKey<SliverReorderableListState>();
+  late final AnimationController cupFade = AnimationController(
+    vsync: this,
+    value: 1,
+  );
+  late final AnimationController seat = AnimationController(
+    vsync: this,
+    value: 1,
+  );
+  Set<String> seatGlide = {};
   ValueNotifier<bool>? parentLock;
   Offset? pointerOrigin;
   Size? shelfSize;
@@ -937,10 +951,22 @@ class _LibraryHomeState extends State<LibraryHome> with WidgetsBindingObserver {
     });
   }
 
+  void restoreCup(Duration delay) {
+    Future<void>.delayed(delay, () {
+      if (!mounted || draggingId != null) return;
+      cupFade.animateTo(
+        1,
+        duration: Motion.time(context, Motion.base),
+        curve: Motion.easeOut,
+      );
+    });
+  }
+
   void cancelDrag() {
     reorderKey.currentState?.cancelReorder();
     parentLock?.value = false;
     draggingSubjects = null;
+    if (mounted) restoreCup(Duration.zero);
     if (mounted && draggingId != null) setState(() => draggingId = null);
   }
 
@@ -969,6 +995,11 @@ class _LibraryHomeState extends State<LibraryHome> with WidgetsBindingObserver {
     widget.store.subjectsNotifier.addListener(reloadSubjects);
     widget.scrollController?.addListener(scheduleSlotTick);
     WidgetsBinding.instance.addObserver(this);
+    seat.addStatusListener((status) {
+      if (status.isCompleted && seatGlide.isNotEmpty && mounted) {
+        setState(() => seatGlide = {});
+      }
+    });
   }
 
   void reloadSubjects() {
@@ -985,6 +1016,8 @@ class _LibraryHomeState extends State<LibraryHome> with WidgetsBindingObserver {
     widget.scrollController?.removeListener(scheduleSlotTick);
     WidgetsBinding.instance.removeObserver(this);
     parentLock?.value = false;
+    cupFade.dispose();
+    seat.dispose();
     super.dispose();
   }
 
@@ -1004,7 +1037,15 @@ class _LibraryHomeState extends State<LibraryHome> with WidgetsBindingObserver {
       dragOrder = next;
       dragged = true;
     });
+    if (from == 0 && to > 0) {
+      seatGlide = current.sublist(1, to + 1).map((s) => s.id).toSet();
+      seat.duration = Motion.time(context, Motion.slow);
+      seat
+        ..value = 0
+        ..forward();
+    }
     Motion.haptic(context);
+    restoreCup(Duration.zero);
     try {
       await store.reorderSubjects(next.map((s) => s.id).toList());
       if (!mounted) return;
@@ -1045,6 +1086,37 @@ class _LibraryHomeState extends State<LibraryHome> with WidgetsBindingObserver {
       ),
     ),
   );
+
+  _CupPlacement? cupPlacement(BuildContext context, Subject first) {
+    if (MediaQuery.textScalerOf(context).scale(18) > 24) return null;
+    final rowW =
+        math.min(MediaQuery.sizeOf(context).width, _shelfMaxWidth) - 48;
+    final long = first.name.length > 31;
+    final cardH = long ? 78.0 : 64.0;
+    final outer = math.min(rowW, cardH * 338 / 62);
+    final cardW = outer - 4;
+    final scale = (cardW / 349).clamp(.88, 1.06).toDouble();
+    final boxH = 62 * scale;
+    final boxW = boxH * 300 / 260;
+    final unit = boxH / 260;
+    final artScale = math.min(cardW / 338, cardH / 62);
+    final artPad = (cardH - 62 * artScale) / 2 + 4.6 * artScale;
+    const shadowDrop = 5.5;
+    const headroom = 4.0;
+    final reserve = headroom + 239 * unit - artPad - shadowDrop;
+    final cardRight = (rowW - outer) / 2 + cardW;
+    final right = rowW - cardRight + 48 * scale - boxW / 2;
+    final itemH = reserve + cardH + 4;
+    final alignY = (reserve + cardH / 2 - itemH / 2) / (itemH / 2);
+    return _CupPlacement(
+      boxW: boxW,
+      boxH: boxH,
+      top: headroom,
+      right: right,
+      reserve: reserve,
+      cardAlign: Alignment(0, alignY),
+    );
+  }
 
   Future<void> anchoredActions(Subject subject) async {
     final box = bookKeys[subject.id]?.currentContext?.findRenderObject();
@@ -1120,6 +1192,9 @@ class _LibraryHomeState extends State<LibraryHome> with WidgetsBindingObserver {
     future: subjectsFuture,
     builder: (context, snapshot) {
       final subjects = dragOrder ?? snapshot.data ?? [];
+      final cup = subjects.isEmpty
+          ? null
+          : cupPlacement(context, subjects.first);
       return BookShelf(
         reorderKey: reorderKey,
         onPointerDown: (event) => pointerOrigin = event.position,
@@ -1135,6 +1210,13 @@ class _LibraryHomeState extends State<LibraryHome> with WidgetsBindingObserver {
         onReorderItem: (from, to) => reorder(from, to, subjects),
         onReorderStart: (index) {
           PagerLock.of(context)?.value = true;
+          if (subjects.isNotEmpty && subjects[index].id == subjects.first.id) {
+            cupFade.animateTo(
+              0,
+              duration: Motion.time(context, Motion.fast),
+              curve: Motion.easeOut,
+            );
+          }
           setState(() {
             draggingId = subjects[index].id;
             draggingSubjects = subjects;
@@ -1149,10 +1231,17 @@ class _LibraryHomeState extends State<LibraryHome> with WidgetsBindingObserver {
           final from = subjects.indexWhere((s) => s.id == id);
           final finalSlot = target > from ? target - 1 : target;
           final shouldOpen = !dragged && from == finalSlot;
+          final takesShelf =
+              id != null &&
+              subjects.isNotEmpty &&
+              subjects.first.id != id &&
+              finalSlot == 0;
           setState(() {
             draggingId = null;
             draggingSubjects = null;
           });
+          if (takesShelf) cupFade.value = 0;
+          if (shouldOpen) restoreCup(_dropSettle);
           Motion.haptic(context, kind: HapticKind.heavy);
           // No movement: releasing the lifted book opens its local menu.
           WidgetsBinding.instance.addPostFrameCallback((_) {
@@ -1161,31 +1250,37 @@ class _LibraryHomeState extends State<LibraryHome> with WidgetsBindingObserver {
             }
           });
         },
-        proxyDecorator: (child, index, animation) => AnimatedBuilder(
-          animation: animation,
-          child: child,
-          builder: (context, child) {
-            final t = Motion.reduced(context)
-                ? 0.0
-                : Motion.easeOut.transform(animation.value);
-            return Transform.rotate(
-              angle: -.0314 * t,
-              child: Transform.scale(
-                scale: 1 + (Motion.reorderScale - 1) * t,
-                child: Material(
-                  color: Colors.transparent,
-                  child: CustomPaint(
-                    painter: BookLiftShadow(
-                      t,
-                      Theme.of(context).colorScheme.onSurface,
+        proxyDecorator: (child, index, animation) {
+          final anchored = index == 0 && cup != null ? cup : null;
+          return AnimatedBuilder(
+            animation: animation,
+            child: child,
+            builder: (context, child) {
+              final t = Motion.reduced(context)
+                  ? 0.0
+                  : Motion.easeOut.transform(animation.value);
+              return Transform.rotate(
+                angle: -.0314 * t,
+                alignment: anchored?.cardAlign ?? Alignment.center,
+                child: Transform.scale(
+                  scale: 1 + (Motion.reorderScale - 1) * t,
+                  alignment: anchored?.cardAlign ?? Alignment.center,
+                  child: Material(
+                    color: Colors.transparent,
+                    child: CustomPaint(
+                      painter: BookLiftShadow(
+                        t,
+                        Theme.of(context).colorScheme.onSurface,
+                        anchored?.reserve ?? 0.0,
+                      ),
+                      child: child,
                     ),
-                    child: child,
                   ),
                 ),
-              ),
-            );
-          },
-        ),
+              );
+            },
+          );
+        },
         key: const PageStorageKey('library'),
         padding: EdgeInsets.only(
           bottom: 112 + MediaQuery.paddingOf(context).bottom,
@@ -1275,26 +1370,59 @@ class _LibraryHomeState extends State<LibraryHome> with WidgetsBindingObserver {
             Padding(
               key: ValueKey(e.$2.id),
               padding: const EdgeInsets.symmetric(horizontal: 24),
-              child: Stack(
-                clipBehavior: Clip.none,
-                children: [
-                  Padding(
-                    padding: EdgeInsets.only(top: e.$1 == 0 ? 44 : 0),
-                    child: StaggerIn(
-                      index: e.$1,
-                      delay: const Duration(milliseconds: 30),
-                      maxDelay: const Duration(milliseconds: 300),
-                      travel: 12,
-                      child: draggableBook(context, e.$2, e.$1, subjects),
+              child: StaggerIn(
+                index: e.$1,
+                delay: const Duration(milliseconds: 30),
+                maxDelay: const Duration(milliseconds: 300),
+                travel: 12,
+                child: AnimatedBuilder(
+                  animation: seat,
+                  builder: (context, child) => Transform.translate(
+                    offset: Offset(
+                      0,
+                      seatGlide.contains(e.$2.id)
+                          ? (Motion.easeOut.transform(seat.value) - 1) *
+                                (cup?.reserve ?? 0)
+                          : 0,
                     ),
+                    child: child,
                   ),
-                  if (e.$1 == 0)
-                    const Positioned(
-                      right: 34,
-                      top: 0,
-                      child: SizedBox(width: 56, height: 48, child: TeaCup()),
-                    ),
-                ],
+                  child: Stack(
+                    clipBehavior: Clip.none,
+                    children: [
+                      Padding(
+                        padding: EdgeInsets.only(
+                          top: e.$1 == 0 && cup != null ? cup.reserve : 0,
+                        ),
+                        child: draggableBook(context, e.$2, e.$1, subjects),
+                      ),
+                      if (e.$1 == 0 && cup != null)
+                        Positioned(
+                          top: cup.top,
+                          right: cup.right,
+                          width: cup.boxW,
+                          height: cup.boxH,
+                          child: AnimatedBuilder(
+                            animation: cupFade,
+                            child: const TeaCup(),
+                            builder: (context, child) {
+                              final v = cupFade.value;
+                              return IgnorePointer(
+                                ignoring: v < .99,
+                                child: Opacity(
+                                  opacity: v,
+                                  child: Transform.translate(
+                                    offset: Offset(0, (1 - v) * -5),
+                                    child: child,
+                                  ),
+                                ),
+                              );
+                            },
+                          ),
+                        ),
+                    ],
+                  ),
+                ),
               ),
             ),
         ],
@@ -1827,8 +1955,11 @@ class _MaterialsListState extends State<MaterialsList> {
         }
         return ListView(
           controller: subjectScroll ?? widget.scrollController,
-          physics: const AlwaysScrollableScrollPhysics(
-            parent: BouncingScrollPhysics(),
+          // Platform-adaptive: Android clamps, iOS bounces. The cover-pull
+          // animation listens to OverscrollNotification, which both emit, so
+          // the custom affordance survives the platform default.
+          physics: AlwaysScrollableScrollPhysics(
+            parent: ScrollConfiguration.of(context).getScrollPhysics(context),
           ),
           keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
           padding: EdgeInsets.only(
@@ -2207,4 +2338,17 @@ class _MaterialsListState extends State<MaterialsList> {
       ),
     );
   }
+}
+
+class _CupPlacement {
+  const _CupPlacement({
+    required this.boxW,
+    required this.boxH,
+    required this.top,
+    required this.right,
+    required this.reserve,
+    required this.cardAlign,
+  });
+  final double boxW, boxH, top, right, reserve;
+  final Alignment cardAlign;
 }

@@ -1,3 +1,4 @@
+import 'dart:math' as math;
 import 'package:flutter/material.dart';
 import 'dart:io';
 import 'package:flutter/services.dart';
@@ -6,7 +7,6 @@ import '../core/library_store.dart';
 import 'app_icon.dart';
 import 'motion.dart';
 import 'package:liquid_glass_widgets/liquid_glass_widgets.dart';
-import 'illustration_motion.dart';
 export 'motion.dart';
 export 'app_icon.dart';
 
@@ -415,29 +415,123 @@ class _SketchButtonState extends State<SketchButton> {
   }
 }
 
-class StoryArt extends StatelessWidget {
+/// A static hand-drawn illustration. No entrance, boil or ink-trace motion.
+/// Three illustrations keep a small touch discovery: a tapped mark.
+class StoryArt extends StatefulWidget {
   final String asset;
   final double? height;
   const StoryArt(this.asset, {super.key, this.height});
+
+  /// Only these drawings have a touch discovery mark.
+  static const doodleAssets = {'screen-01-0', 'screen-18-1', 'screen-20-1'};
+
   @override
-  Widget build(BuildContext context) => ExcludeSemantics(
-    child: GentleIllustration(
-      personality: asset,
-      enabled: !const {
-        'screen-09a-3',
-        'screen-09a-4',
-        'screen-09a-6',
-        'screen-09d-3',
-        'screen-09d-5',
-        'screen-09d-7',
-      }.contains(asset),
+  State<StoryArt> createState() => _StoryArtState();
+}
+
+class _StoryArtState extends State<StoryArt>
+    with SingleTickerProviderStateMixin {
+  late final reaction = AnimationController(
+    vsync: this,
+    duration: Motion.teaReaction,
+  );
+
+  bool get doodles => StoryArt.doodleAssets.contains(widget.asset);
+
+  void tap() {
+    if (Motion.reduced(context) || reaction.isAnimating) return;
+    reaction.forward(from: 0);
+    Motion.haptic(context, kind: HapticKind.light);
+  }
+
+  @override
+  void dispose() {
+    reaction.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final art = ExcludeSemantics(
       child: SvgPicture.asset(
-        'assets/studli/$asset.svg',
-        height: height,
+        'assets/studli/${widget.asset}.svg',
+        height: widget.height,
         fit: BoxFit.contain,
       ),
-    ),
-  );
+    );
+    if (!doodles) return art;
+    return GestureDetector(
+      behavior: HitTestBehavior.opaque,
+      onTap: tap,
+      child: AnimatedBuilder(
+        animation: reaction,
+        child: art,
+        builder: (context, child) => Stack(
+          alignment: Alignment.center,
+          children: [
+            child!,
+            if (reaction.isAnimating)
+              Positioned.fill(
+                child: IgnorePointer(
+                  child: CustomPaint(
+                    painter: _DoodleReply(
+                      widget.asset,
+                      reaction.value,
+                      Theme.of(context).colorScheme.onSurface,
+                    ),
+                  ),
+                ),
+              ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+/// Touch-only discoveries: About releases a small orange ribbon, Favorites
+/// gets a pair of sparkles, and the book empty state gets a pencil scribble.
+class _DoodleReply extends CustomPainter {
+  final String kind;
+  final double t;
+  final Color ink;
+  _DoodleReply(this.kind, this.t, this.ink);
+  static final scribble = Path()
+    ..moveTo(16, 75)
+    ..quadraticBezierTo(29, 70, 40, 75)
+    ..quadraticBezierTo(48, 79, 57, 73)
+    ..quadraticBezierTo(63, 70, 70, 73);
+  static final ribbon = Path()
+    ..moveTo(49, 57)
+    ..cubicTo(58, 70, 68, 55, 76, 71)
+    ..quadraticBezierTo(81, 80, 86, 73);
+  @override
+  void paint(Canvas canvas, Size size) {
+    canvas.scale(size.width / 100, size.height / 100);
+    final alpha = math.sin(t * math.pi);
+    final pen = Paint()
+      ..color = ink.withValues(alpha: alpha * .7)
+      ..strokeWidth = 1
+      ..style = PaintingStyle.stroke
+      ..strokeCap = StrokeCap.round;
+    if (kind == 'screen-01-0') {
+      canvas.drawPath(
+        ribbon,
+        pen..color = const Color(0xffeb603c).withValues(alpha: alpha),
+      );
+    } else if (kind == 'screen-20-1') {
+      for (final x in [21.0, 78.0]) {
+        canvas.drawLine(Offset(x, 22), Offset(x, 27), pen);
+        canvas.drawLine(Offset(x - 2.5, 24.5), Offset(x + 2.5, 24.5), pen);
+      }
+    } else if (kind == 'screen-18-1') {
+      canvas.drawPath(scribble, pen);
+    }
+  }
+
+  @override
+  bool shouldRepaint(_DoodleReply old) =>
+      t != old.t || ink != old.ink || kind != old.kind;
 }
 
 @immutable

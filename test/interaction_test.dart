@@ -1,4 +1,5 @@
 import 'dart:io';
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:sqflite_common_ffi/sqflite_ffi.dart';
@@ -113,4 +114,63 @@ void main() {
       await tester.pumpWidget(const SizedBox.shrink());
     },
   );
+
+  testWidgets('materials list scroll physics follow the platform', (
+    tester,
+  ) async {
+    sqfliteFfiInit();
+    late Directory directory;
+    late LibraryStore store;
+    await tester.runAsync(() async {
+      directory = await Directory.systemTemp.createTemp('studli-physics');
+      store = LibraryStore(directory, factory: databaseFactoryFfiNoIsolate);
+      await store.initialize();
+    });
+    final indexer = LibraryIndexer(store)..paused = true;
+    tester.view.physicalSize = const Size(390, 844);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(() async {
+      debugDefaultTargetPlatformOverride = null;
+      indexer.close();
+      await tester.runAsync(() async {
+        await store.db.close();
+        await directory.delete(recursive: true);
+      });
+      tester.view.resetPhysicalSize();
+      tester.view.resetDevicePixelRatio();
+    });
+    Future<ScrollPhysics?> parentPhysics() async {
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: libraryTheme(Brightness.light),
+          home: Scaffold(
+            body: MaterialsList(
+              store: store,
+              indexer: indexer,
+              favorites: true,
+              onAdd: ({subjectId}) async {},
+            ),
+          ),
+        ),
+      );
+      await tester.pump(const Duration(milliseconds: 100));
+      for (var i = 0; i < 10; i++) {
+        await tester.runAsync(
+          () => Future<void>.delayed(const Duration(milliseconds: 40)),
+        );
+        await tester.pump(const Duration(milliseconds: 100));
+      }
+      for (final list in tester.widgetList<ListView>(find.byType(ListView))) {
+        final physics = list.physics;
+        if (physics is AlwaysScrollableScrollPhysics) return physics.parent;
+      }
+      return null;
+    }
+
+    debugDefaultTargetPlatformOverride = TargetPlatform.android;
+    expect(await parentPhysics(), isA<ClampingScrollPhysics>());
+    debugDefaultTargetPlatformOverride = TargetPlatform.iOS;
+    expect(await parentPhysics(), isA<BouncingScrollPhysics>());
+    debugDefaultTargetPlatformOverride = null;
+  });
 }

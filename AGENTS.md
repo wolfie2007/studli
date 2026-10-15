@@ -64,3 +64,12 @@ flutter analyze
 # 2. Automated Test Suite (Must pass all 23 tests)
 flutter test
 ```
+
+<!-- app-engineering-auto-load -->
+## App Engineering Skill
+For every Flutter, Dart, or mobile-app task involving implementation, debugging, refactoring, code review, testing, or visual QA:
+- Load and follow the app-engineering skill BEFORE investigating or editing code.
+- Clarify important ambiguities before implementing user-facing behavior.
+- Trace relevant code and potential regressions before changing anything.
+- Verify actual results. Never claim tests, builds, or visual checks passed without evidence.
+For unrelated tasks, do not load this skill.

@@ -3,13 +3,14 @@ import 'package:flutter/material.dart';
 class BookLiftShadow extends CustomPainter {
   final double lift;
   final Color color;
-  BookLiftShadow(this.lift, this.color);
+  final double topInset;
+  BookLiftShadow(this.lift, this.color, [this.topInset = 0]);
   @override
   void paint(Canvas canvas, Size size) {
     final path = Path()
       ..addRRect(
         RRect.fromRectAndRadius(
-          Rect.fromLTRB(32, 8, size.width - 32, size.height - 8),
+          Rect.fromLTRB(32, 8 + topInset, size.width - 32, size.height - 8),
           const Radius.circular(5),
         ),
       );
@@ -18,7 +19,7 @@ class BookLiftShadow extends CustomPainter {
 
   @override
   bool shouldRepaint(BookLiftShadow old) =>
-      lift != old.lift || color != old.color;
+      lift != old.lift || color != old.color || topInset != old.topInset;
 }
 
 /// The sliver owns the moving gap and edge auto-scroll. UI/store changes never

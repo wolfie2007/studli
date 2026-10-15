@@ -37,7 +37,8 @@ class _ImportPageState extends State<ImportPage> {
   final prefix = TextEditingController();
   bool busy = false, cancel = false, keepDuplicates = false, allowPop = false;
   int expanded = -1, processed = 0, saveTotal = 0;
-  bool reviewing = true;
+  int checked = 0, inspectTotal = 0;
+  bool reviewing = true, stopInspect = false;
   void refresh() {
     if (mounted) setState(() {});
   }
@@ -46,15 +47,24 @@ class _ImportPageState extends State<ImportPage> {
   void initState() {
     super.initState();
     widget.store.addListener(refresh);
+    // The post-import "making text searchable" progress is driven by the
+    // indexer's scoped notifier, not the global store broadcast.
+    widget.indexer?.progressNotifier.addListener(refresh);
     inspect();
   }
 
   Future<void> inspect() async {
+    inspectTotal = entries
+        .where((e) => e.file.error == null && e.file.path.isNotEmpty)
+        .length;
     for (final e in entries) {
+      if (!mounted || stopInspect) break;
       if (e.file.error != null || e.file.path.isEmpty) continue;
       try {
         final hash = (await sha256.bind(File(e.file.path).openRead()).first)
             .toString();
+        // Reused later so the import pass does not hash the same file twice.
+        e.hash = hash;
         final rows = await widget.store.db.query(
           "materials",
           where: "hash=? AND deletedUntil IS NULL",
@@ -66,7 +76,14 @@ class _ImportPageState extends State<ImportPage> {
         e.error = "This selection is unavailable. Choose it again.";
         e.selected = false;
       }
+      checked++;
+      if (mounted) setState(() {});
     }
+    if (mounted) setState(() => reviewing = false);
+  }
+
+  void cancelInspect() {
+    stopInspect = true;
     if (mounted) setState(() => reviewing = false);
   }
 
@@ -74,6 +91,7 @@ class _ImportPageState extends State<ImportPage> {
   @override
   void dispose() {
     widget.store.removeListener(refresh);
+    widget.indexer?.progressNotifier.removeListener(refresh);
     PlatformBridge.clearIncoming(
       widget.files.map((f) => f.path).where((p) => p.isNotEmpty).toList(),
     ).catchError((_) {});
@@ -154,6 +172,7 @@ class _ImportPageState extends State<ImportPage> {
           details: e.details.text,
           keepDuplicate: e.choice == 'keep' || keepDuplicates,
           replaceDuplicate: e.choice == 'replace',
+          digest: e.hash,
         );
         if (mounted) {
           setState(() {
@@ -253,6 +272,36 @@ class _ImportPageState extends State<ImportPage> {
                 style: Theme.of(context).textTheme.bodyLarge,
               ),
               const SizedBox(height: 24),
+              if (reviewing)
+                Padding(
+                  padding: const EdgeInsets.only(bottom: 18),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        inspectTotal == 0
+                            ? 'Checking duplicates…'
+                            : 'Checking duplicates · $checked of $inspectTotal',
+                        style: Theme.of(context).textTheme.bodyMedium,
+                      ),
+                      const SizedBox(height: 10),
+                      LinearProgressIndicator(
+                        value: inspectTotal == 0
+                            ? null
+                            : (checked / inspectTotal).clamp(0.0, 1.0),
+                        minHeight: 4,
+                        borderRadius: BorderRadius.circular(4),
+                      ),
+                      Align(
+                        alignment: Alignment.centerLeft,
+                        child: TextButton(
+                          onPressed: cancelInspect,
+                          child: const Text('Continue without checking'),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
               AnimatedSize(
                 duration: Motion.time(
                   context,
@@ -741,6 +790,7 @@ class _Entry {
   final title = TextEditingController(), details = TextEditingController();
   String? subject, error;
   String? id;
+  String? hash;
   MaterialItem? duplicate;
   String choice = 'skip';
   bool selected = true, done = false, skipped = false;

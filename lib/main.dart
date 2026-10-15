@@ -1,4 +1,3 @@
-import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
@@ -7,7 +6,6 @@ import 'core/library_store.dart';
 import 'core/indexer.dart';
 import 'ui/design.dart';
 import 'ui/library_shell.dart';
-import 'ui/ambient_motion.dart';
 bool _fontLicensesRegistered = false;
 
 void main() async {
@@ -71,7 +69,6 @@ class _StudyLibraryBootstrapState extends State<StudyLibraryBootstrap> {
   @override
   void initState() {
     super.initState();
-    unawaited(AmbientMotion.initialize());
     _boot();
   }
 
@@ -161,13 +158,16 @@ class StudyLibraryApp extends StatefulWidget {
 class _StudyLibraryAppState extends State<StudyLibraryApp> {
   LibraryStore get store => widget.store;
   LibraryIndexer get indexer => widget.indexer;
-  late String theme = store.theme, motion = store.motion;
+  late String theme;
+  late String motion;
   late final lightTheme = libraryTheme(Brightness.light);
   late final darkTheme = libraryTheme(Brightness.dark);
 
   @override
   void initState() {
     super.initState();
+    theme = store.theme;
+    motion = store.motion;
     store.addListener(settingsChanged);
   }
 

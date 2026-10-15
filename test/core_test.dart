@@ -1,5 +1,6 @@
 import 'dart:io';
 import 'dart:convert';
+import 'package:crypto/crypto.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:sqflite_common_ffi/sqflite_ffi.dart';
 import 'package:archive/archive_io.dart';
@@ -184,6 +185,48 @@ void main() {
       expect(relinked.favorite, isTrue);
       expect(await store.fileFor(relinked.fileId!).exists(), isTrue);
       expect(await store.count(), 1);
+    },
+  );
+  test(
+    'caller-supplied digest skips the pre-copy hash but is re-verified',
+    () async {
+      final source = File('${directory.path}/sheet.png');
+      await source.writeAsBytes([
+        0x89, 0x50, 0x4e, 0x47, 13, 10, 26, 10, 0, 0, 0, 0, 1,
+      ]);
+      final incoming = IncomingFile(
+        path: source.path,
+        name: 'sheet.png',
+        size: 13,
+        type: 'image',
+      );
+      final digest = (await sha256.bind(source.openRead()).first).toString();
+      final id = (await store.importFile(
+        incoming,
+        subjectId: subject,
+        title: 'Sheet',
+        digest: digest,
+      ))!;
+      expect(await store.item(id), isNotNull);
+      expect(
+        await store.importFile(
+          incoming,
+          subjectId: subject,
+          title: 'Duplicate',
+          digest: digest,
+        ),
+        isNull,
+      );
+      await expectLater(
+        store.importFile(
+          incoming,
+          subjectId: subject,
+          title: 'Tampered',
+          keepDuplicate: true,
+          digest: 'deadbeef',
+        ),
+        throwsA(isA<FormatException>()),
+      );
     },
   );
   test('malformed formatting cannot be saved', () async {

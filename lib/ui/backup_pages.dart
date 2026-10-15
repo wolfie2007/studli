@@ -259,27 +259,14 @@ class _WaxSeal extends StatelessWidget {
   const _WaxSeal();
 
   @override
-  Widget build(BuildContext context) => TweenAnimationBuilder<double>(
-    tween: Tween(begin: 0.0, end: 1.0),
-    duration: Motion.time(context, const Duration(milliseconds: 460)),
-    curve: Curves.easeOutBack,
-    builder: (context, t, _) {
-      final scale = 0.85 + 0.15 * t;
-      return Transform.scale(
-        scale: scale,
-        alignment: Alignment.centerLeft,
-        child: CustomPaint(
-          size: const Size(64, 64),
-          painter: _WaxSealPainter(t),
-        ),
-      );
-    },
+  Widget build(BuildContext context) => const CustomPaint(
+    size: Size(64, 64),
+    painter: _WaxSealPainter(),
   );
 }
 
 class _WaxSealPainter extends CustomPainter {
-  final double progress;
-  _WaxSealPainter(this.progress);
+  const _WaxSealPainter();
 
   @override
   void paint(Canvas canvas, Size size) {
@@ -380,7 +367,7 @@ class _WaxSealPainter extends CustomPainter {
   }
 
   @override
-  bool shouldRepaint(_WaxSealPainter old) => old.progress != progress;
+  bool shouldRepaint(_WaxSealPainter old) => false;
 }
 
 Future<void> chooseRestore(BuildContext context, LibraryStore store) async {

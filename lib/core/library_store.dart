@@ -65,10 +65,10 @@ class LibraryStore extends ChangeNotifier {
   LibraryStore(this.root, {DatabaseFactory? factory})
     : factory = factory ?? databaseFactory;
 
-  static Future<LibraryStore> open() async {
+  static Future<LibraryStore> open({bool background = false}) async {
     final dir = await getApplicationSupportDirectory();
     final store = LibraryStore(Directory(p.join(dir.path, 'library')));
-    await store.initialize();
+    await store.initialize(background: background);
     return store;
   }
 
@@ -103,9 +103,16 @@ class LibraryStore extends ChangeNotifier {
     return total;
   }
 
-  Future<void> initialize() async {
+  /// Opens the database and loads profile/settings. When [background] is true
+  /// (headless worker), startup maintenance is skipped: trash purge, temp and
+  /// stray-file cleanup would race the foreground app, and a missing library
+  /// must not be created or recovered here.
+  Future<void> initialize({bool background = false}) async {
     await root.create(recursive: true);
     final pointer = File(p.join(root.path, 'active'));
+    if (background && !await pointer.exists()) {
+      throw const FormatException('No library has been created yet.');
+    }
     final id = await pointer.exists()
         ? (await pointer.readAsString()).trim()
         : uuid.v4();
@@ -128,6 +135,7 @@ class LibraryStore extends ChangeNotifier {
     profile = Map<String, Object?>.from(await value('profile') as Map? ?? {});
     settings = Map<String, Object?>.from(await value('settings') as Map? ?? {});
     if (!await pointer.exists()) await publishPointer(id);
+    if (background) return;
     await db.update('materials', {
       'state': 'queued',
     }, where: "state='indexing'");

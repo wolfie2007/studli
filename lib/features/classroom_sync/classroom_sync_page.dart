@@ -14,6 +14,7 @@ Future<bool> showClassroomConnectSheet(
 ) async {
   final controller = ClassroomSyncController(store);
   var connected = false;
+  var accountHelp = false;
   await sheet<void>(
     context,
     StatefulBuilder(
@@ -51,6 +52,20 @@ Future<bool> showClassroomConnectSheet(
                   'Optional · One Google account · Files stay on this device',
                   style: TextStyle(fontWeight: FontWeight.w700),
                 ),
+                TextButton(
+                  onPressed: () => setState(() => accountHelp = !accountHelp),
+                  child: Text(
+                    accountHelp
+                        ? 'Hide school account help'
+                        : 'Using a school account?',
+                  ),
+                ),
+                if (accountHelp) ...[
+                  const SizedBox(height: 4),
+                  const Text(
+                    'If your school manages your Google account, Android keeps it in a work profile. Open Studli there and connect from that profile — the account does not appear in this profile.',
+                  ),
+                ],
                 if (controller.error != null) ...[
                   const SizedBox(height: 12),
                   Text(

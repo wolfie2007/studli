@@ -463,7 +463,6 @@ class _NoteEditorPageState extends State<NoteEditorPage>
         details: widget.item?.details ?? '',
       );
       dirty = false;
-      if (mounted) Motion.haptic(context, kind: HapticKind.medium);
       await leave();
     } catch (e) {
       if (mounted) setState(() => error = readableError(e));
@@ -948,7 +947,6 @@ class _NoteEditorPageState extends State<NoteEditorPage>
                           itemCount: attachments.length,
                           onPageChanged: (page) {
                             setState(() => attachmentPage = page);
-                            Motion.haptic(context);
                           },
                           itemBuilder: (context, i) => Padding(
                             padding: const EdgeInsets.symmetric(horizontal: 2),

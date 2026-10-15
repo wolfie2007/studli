@@ -397,7 +397,6 @@ class _LibraryShellState extends State<LibraryShell>
     });
     updatePagerLock();
     commit(value);
-    Motion.haptic(context);
     if (Motion.reduced(context)) {
       pager.value = value.toDouble();
     } else {
@@ -451,9 +450,7 @@ class _LibraryShellState extends State<LibraryShell>
         n.dragDetails != null &&
         n.metrics.pixels <= n.metrics.minScrollExtent) {
       pull += -n.overscroll;
-      final previous = pullProgress.value;
       pullProgress.value = (pull / Motion.pullThreshold).clamp(0, 1);
-      if (previous < 1 && pullProgress.value == 1) Motion.haptic(context);
     }
     if (n is ScrollEndNotification) {
       if (pull >= Motion.pullThreshold) select(1);
@@ -946,7 +943,6 @@ class _LibraryHomeState extends State<LibraryHome>
       );
       if (slot != lastSlot) {
         lastSlot = slot;
-        Motion.haptic(context);
       }
     });
   }
@@ -1044,7 +1040,6 @@ class _LibraryHomeState extends State<LibraryHome>
         ..value = 0
         ..forward();
     }
-    Motion.haptic(context);
     restoreCup(Duration.zero);
     try {
       await store.reorderSubjects(next.map((s) => s.id).toList());
@@ -1223,7 +1218,7 @@ class _LibraryHomeState extends State<LibraryHome>
             lastSlot = index;
             dragged = false;
           });
-          Motion.haptic(context, kind: HapticKind.medium);
+          Haptics.pickUp(context);
         },
         onReorderEnd: (target) {
           PagerLock.of(context)?.value = false;
@@ -1242,7 +1237,7 @@ class _LibraryHomeState extends State<LibraryHome>
           });
           if (takesShelf) cupFade.value = 0;
           if (shouldOpen) restoreCup(_dropSettle);
-          Motion.haptic(context, kind: HapticKind.heavy);
+          Haptics.drop(context);
           // No movement: releasing the lifted book opens its local menu.
           WidgetsBinding.instance.addPostFrameCallback((_) {
             if (mounted && shouldOpen && id != null) {
@@ -2103,7 +2098,7 @@ class _MaterialsListState extends State<MaterialsList> {
                           );
                           return;
                         }
-                        Motion.haptic(context);
+                        Haptics.checkbox(context);
                         setState(
                           () => selected.contains(item.id)
                               ? selected.remove(item.id)

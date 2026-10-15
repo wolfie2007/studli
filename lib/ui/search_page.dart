@@ -149,7 +149,6 @@ class SearchPageState extends State<SearchPage> {
 
   Future<void> clearRecent() async {
     if (clearingRecent) return;
-    Motion.haptic(context, kind: HapticKind.light);
     setState(() => clearingRecent = true);
     await Future<void>.delayed(const Duration(milliseconds: 180));
     await widget.store.lock.synchronized(
@@ -747,7 +746,6 @@ class TypeFilters extends StatelessWidget {
                             borderRadius: BorderRadius.circular(10),
                             onTap: () {
                               FocusManager.instance.primaryFocus?.unfocus();
-                              Motion.haptic(context);
                               onChanged(entry.$1);
                             },
                             child: Container(

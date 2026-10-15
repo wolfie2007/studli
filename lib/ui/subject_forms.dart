@@ -64,7 +64,6 @@ class _SubjectEditorState extends State<_SubjectEditor> {
         await WidgetsBinding.instance.endOfFrame;
       }
       if (mounted) {
-        Motion.haptic(context, kind: HapticKind.medium);
         Navigator.pop(context, id);
       }
     } catch (e) {

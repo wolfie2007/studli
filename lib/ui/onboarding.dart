@@ -66,7 +66,6 @@ class _OnboardingPageState extends State<OnboardingPage>
     if (step < 3) {
       final target = step + 1;
       setState(() => step = target);
-      Motion.haptic(context);
       if (Motion.reduced(context)) {
         pager.animateTo(
           target.toDouble(),
@@ -479,10 +478,7 @@ class _OnboardingPageState extends State<OnboardingPage>
                   child: MotionPager(
                     progress: pager,
                     selected: step,
-                    onSelected: (i) {
-                      if (i != step) Motion.haptic(context);
-                      setState(() => step = i);
-                    },
+                    onSelected: (i) => setState(() => step = i),
                     children: [
                       for (var i = 0; i < 4; i++)
                         SingleChildScrollView(

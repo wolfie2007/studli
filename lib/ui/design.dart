@@ -400,14 +400,7 @@ class _SketchButtonState extends State<SketchButton> {
     return AppIconButton(
       icon: mapped,
       semanticLabel: widget.label,
-      onPressed: widget.onPressed == null
-          ? null
-          : () {
-              if (widget.icon != Sketch.heart) {
-                Motion.haptic(context, kind: HapticKind.light);
-              }
-              widget.onPressed!();
-            },
+      onPressed: widget.onPressed,
       color: widget.color,
       selected: widget.filled,
       mirrorInRtl: widget.icon == Sketch.back,
@@ -441,7 +434,6 @@ class _StoryArtState extends State<StoryArt>
   void tap() {
     if (Motion.reduced(context) || reaction.isAnimating) return;
     reaction.forward(from: 0);
-    Motion.haptic(context, kind: HapticKind.light);
   }
 
   @override

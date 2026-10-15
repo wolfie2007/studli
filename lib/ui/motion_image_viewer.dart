@@ -146,7 +146,6 @@ class _MotionImageViewerState extends State<MotionImageViewer>
       widget.controller.value = Matrix4.identity();
     });
     widget.onChanged?.call(current);
-    Motion.haptic(context);
   }
 
   Future<void> settlePage(double target, double velocity) =>
@@ -317,7 +316,6 @@ class _MotionImageViewerState extends State<MotionImageViewer>
               } else if (intent == 3) {
                 if (displacement.dy > c.maxHeight * .2 ||
                     d.velocity.pixelsPerSecond.dy > Motion.flick) {
-                  Motion.haptic(context);
                   widget.onDismiss();
                 } else {
                   bounce(-d.velocity.pixelsPerSecond.dy / c.maxHeight);

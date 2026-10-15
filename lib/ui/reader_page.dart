@@ -311,7 +311,6 @@ class _ReaderPageState extends State<ReaderPage>
     pages.contains(page) ? pages.remove(page) : pages.add(page);
     pages.sort();
     await widget.store.setSetting('bookmarks:${item.id}', pages);
-    if (mounted) Motion.haptic(context, kind: HapticKind.medium);
   }
 
   bool get hasMatches =>
@@ -1282,7 +1281,7 @@ Future<void> toggleFavoriteWithUndo(
   LibraryStore store,
   MaterialItem item,
 ) async {
-  Motion.haptic(context, kind: HapticKind.medium);
+  Haptics.favorite(context);
   await store.toggleFavorite(item);
   if (!context.mounted) return;
   feedback(
@@ -1434,7 +1433,7 @@ Future<void> materialActions(
         );
         if (confirmed != true) return;
         if (context.mounted) {
-          Motion.haptic(context, kind: HapticKind.heavy);
+          Haptics.error(context);
         }
         await store.deleteItem(item.id);
         onDeleted?.call();
@@ -1499,7 +1498,6 @@ class _MaterialEditorState extends State<_MaterialEditor> {
             : {'title': title.text, 'details': details.text},
       );
       if (mounted) {
-        Motion.haptic(context, kind: HapticKind.medium);
         if (widget.moveOnly) {
           feedback(
             context,

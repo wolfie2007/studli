@@ -9,9 +9,9 @@ import 'package:flutter/services.dart';
 /// Studli's sole motion vocabulary. Durations describe perceptual settling;
 /// springs stop at a visual tolerance, never after an arbitrary delay.
 abstract final class Motion {
-  static const instant = Duration(milliseconds: 90);
-  static const fast = Duration(milliseconds: 120);
-  static const base = Duration(milliseconds: 220);
+  static const instant = Duration(milliseconds: 100);
+  static const fast = Duration(milliseconds: 160);
+  static const base = Duration(milliseconds: 250);
   static const slow = Duration(milliseconds: 300);
   static const spatial = Duration(milliseconds: 380);
   static const exit = Duration(milliseconds: 150);
@@ -25,7 +25,13 @@ abstract final class Motion {
   static const teaReaction = Duration(milliseconds: 680);
   static const steamCurl = Duration(milliseconds: 1200);
   static const undo = Duration(seconds: 6);
-  static const chrome = Duration(milliseconds: 180);
+  static const chrome = Duration(milliseconds: 200);
+  static const navIn = Duration(milliseconds: 260);
+  static const navOut = Duration(milliseconds: 250);
+  static const containerIn = Duration(milliseconds: 270);
+  static const containerOut = Duration(milliseconds: 240);
+  static const badgeIn = Duration(milliseconds: 180);
+  static const badgeOut = Duration(milliseconds: 140);
   static const easeOut = Cubic(.23, 1, .32, 1);
   static const standard = Cubic(.4, 0, .2, 1);
   static const emphasized = Cubic(.2, 0, 0, 1);
@@ -50,13 +56,20 @@ abstract final class Motion {
   static const edge = 24.0, intent = 10.0, angle = .577350269;
   static const flick = 500.0, projection = .16;
   static const pageCommit = .3, fitTolerance = .02;
-  static const pressScale = .93, bookLift = -10.0, liftScale = 1.08;
+  /// Press scales: rows/tiles, buttons, icon buttons — never with overshoot.
+  static const pressScale = .97, pressButton = .96, pressIcon = .92;
+  static final pressSpring = SpringDescription(
+    mass: 1,
+    stiffness: 700,
+    damping: 56,
+  );
+  static const bookLift = -10.0, liftScale = 1.08;
+  static const heartPop = .22, inkBounce = 1.08;
+  static const bookmarkPop = .22, chromeTravel = 90.0;
   static const dialogScale = .90, reorderScale = 1.06;
   // This token is a delta in MotionPager; .06 produces a final 0.94 scale.
   static const parallax = .025, departingScale = .06;
   static const pullThreshold = 88.0, rowExtent = 88.0, fullSwipe = .65;
-  static const navMinimizeTravel = 20.0, navExpandTravel = 12.0;
-  static const navMinExtent = 40.0, navPressExpansion = .09;
   static const navSurfacePressX = .018, navSurfacePressY = .075;
   static const navVelocityStretch = .025, navMaxStretch = .18;
   static bool reduced(BuildContext context) =>
@@ -78,23 +91,53 @@ abstract final class Motion {
     tolerance: tolerance,
     snapToEnd: true,
   );
-  static Future<void> haptic(
-    BuildContext context, {
-    bool confirm = false,
-    HapticKind kind = HapticKind.selection,
-  }) async {
+}
+
+/// App-level motion preferences, provided once near the root from the store.
+/// `lite` strips blur, shaders, elevation shadows and decorative loops on
+/// low-end devices; `haptics` is the user's independent haptics preference.
+class MotionScope extends InheritedWidget {
+  const MotionScope({
+    super.key,
+    this.lite = false,
+    this.haptics = true,
+    required super.child,
+  });
+  final bool lite, haptics;
+  static MotionScope? maybeOf(BuildContext context) =>
+      context.dependOnInheritedWidgetOfExactType<MotionScope>();
+  static bool liteOf(BuildContext context) => maybeOf(context)?.lite ?? false;
+  static bool hapticsOf(BuildContext context) =>
+      maybeOf(context)?.haptics ?? true;
+  @override
+  bool updateShouldNotify(MotionScope old) =>
+      old.lite != lite || old.haptics != haptics;
+}
+
+/// The app's only haptic vocabulary — five semantic moments. Everything else
+/// stays silent: frequent actions (taps, tabs, typing, navigation) never buzz.
+abstract final class Haptics {
+  static Future<void> checkbox(BuildContext context) =>
+      _fire(context, HapticKind.light);
+  static Future<void> pickUp(BuildContext context) =>
+      _fire(context, HapticKind.medium);
+  static Future<void> drop(BuildContext context) =>
+      _fire(context, HapticKind.light);
+  static Future<void> favorite(BuildContext context) =>
+      _fire(context, HapticKind.light);
+  static Future<void> error(BuildContext context) =>
+      _fire(context, HapticKind.error);
+
+  static Future<void> _fire(BuildContext context, HapticKind kind) async {
+    if (!MotionScope.hapticsOf(context)) return;
+    // Respect the system touch-feedback preference.
     if (MediaQuery.accessibleNavigationOf(context)) return;
     try {
-      final resolved = confirm ? HapticKind.light : kind;
-      switch (resolved) {
-        case HapticKind.selection:
-          await HapticFeedback.selectionClick();
+      switch (kind) {
         case HapticKind.light:
           await HapticFeedback.lightImpact();
         case HapticKind.medium:
           await HapticFeedback.mediumImpact();
-        case HapticKind.heavy:
-          await HapticFeedback.heavyImpact();
         case HapticKind.error:
           await HapticFeedback.vibrate();
           await Future<void>.delayed(const Duration(milliseconds: 56));
@@ -106,7 +149,7 @@ abstract final class Motion {
   }
 }
 
-enum HapticKind { selection, light, medium, heavy, error }
+enum HapticKind { light, medium, error }
 
 class MotionPagePhysics extends PageScrollPhysics {
   const MotionPagePhysics({super.parent});
@@ -230,7 +273,7 @@ class _PressScaleState extends State<PressScale>
         controller.value,
         value,
         controller.velocity,
-        widget.lift ? Motion.snappy : Motion.smooth,
+        widget.lift ? Motion.snappy : Motion.pressSpring,
       ),
     );
   }
@@ -264,11 +307,8 @@ class _PressScaleState extends State<PressScale>
     },
     onPointerUp: (e) {
       if (e.pointer == pointer) {
-        if (widget.child is CheckboxListTile ||
-            widget.child is SwitchListTile ||
-            widget.child is Checkbox ||
-            widget.child is Switch) {
-          Motion.haptic(context);
+        if (widget.child is CheckboxListTile || widget.child is Checkbox) {
+          Haptics.checkbox(context);
         }
         release();
       }
@@ -282,35 +322,36 @@ class _PressScaleState extends State<PressScale>
       builder: (context, child) {
         final value = Motion.reduced(context) ? 0.0 : controller.value;
         if (!widget.lift) {
+          final scale = widget.child is ButtonStyleButton
+              ? Motion.pressButton
+              : Motion.pressScale;
           return Transform.scale(
-            scale: 1 + (Motion.pressScale - 1) * value,
+            scale: 1 + (scale - 1) * value,
             child: child,
           );
         }
+        final shadow =
+            !MotionScope.liteOf(context) && !Motion.reduced(context);
         return Transform.translate(
           offset: Offset(0, Motion.bookLift * value),
-          child: Transform.rotate(
-            angle: -.03 * value,
-            alignment: Alignment.centerLeft,
-            child: Transform.scale(
-              scale: 1 + (Motion.liftScale - 1) * value,
-              child: DecoratedBox(
-                decoration: BoxDecoration(
-                  borderRadius: BorderRadius.circular(12),
-                  boxShadow: value > 0.001
-                      ? [
-                          BoxShadow(
-                            color: Colors.black.withValues(
-                              alpha: (.15 * value).clamp(0.0, 1.0),
-                            ),
-                            blurRadius: 10 * value,
-                            offset: Offset(0, 4 * value),
+          child: Transform.scale(
+            scale: 1 + (Motion.liftScale - 1) * value,
+            child: DecoratedBox(
+              decoration: BoxDecoration(
+                borderRadius: BorderRadius.circular(12),
+                boxShadow: shadow && value > 0.001
+                    ? [
+                        BoxShadow(
+                          color: Colors.black.withValues(
+                            alpha: (.15 * value).clamp(0.0, 1.0),
                           ),
-                        ]
-                      : null,
-                ),
-                child: child,
+                          blurRadius: 10 * value,
+                          offset: Offset(0, 4 * value),
+                        ),
+                      ]
+                    : null,
               ),
+              child: child,
             ),
           ),
         );
@@ -509,7 +550,7 @@ class _CheckStrikeState extends State<CheckStrike>
   void didUpdateWidget(CheckStrike old) {
     super.didUpdateWidget(old);
     if (widget.checked != old.checked) {
-      Motion.haptic(context);
+      Haptics.checkbox(context);
       progress.animateTo(
         widget.checked ? 1 : 0,
         duration: Motion.time(context, Motion.base),
@@ -669,7 +710,7 @@ class _LivingInkCheckboxState extends State<LivingInkCheckbox>
       if (!Motion.reduced(context)) {
         bounce.forward(from: 0.0);
       }
-      Motion.haptic(context, kind: HapticKind.light);
+      Haptics.checkbox(context);
     } else {
       stroke.animateTo(
         0,
@@ -965,7 +1006,7 @@ class _BookmarkMarkState extends State<BookmarkMark>
     builder: (context, _) => Transform.scale(
       scale: Motion.reduced(context)
           ? 1
-          : 1 + .22 * math.sin(ink.value * math.pi),
+          : 1 + Motion.bookmarkPop * math.sin(ink.value * math.pi),
       child: CustomPaint(
         size: const Size(24, 24),
         painter: _BookmarkInk(
@@ -1382,9 +1423,7 @@ class _SwipeActionsState extends State<SwipeActions>
                                 raw - raw.sign * width * Motion.fullSwipe,
                                 width,
                               );
-                    final now = raw.abs() >= width * Motion.fullSwipe;
-                    if (now && !armed) Motion.haptic(context);
-                    armed = now;
+                    armed = raw.abs() >= width * Motion.fullSwipe;
                   };
                   r.onEnd = (d) {
                     final v = d.velocity.pixelsPerSecond.dx;
@@ -1684,7 +1723,7 @@ class _NudgeState extends State<Nudge> with SingleTickerProviderStateMixin {
       started = true;
       if (widget.error != null && !Motion.reduced(context)) {
         animation.forward();
-        Motion.haptic(context, kind: HapticKind.error);
+        Haptics.error(context);
       }
     }
   }
@@ -1695,7 +1734,7 @@ class _NudgeState extends State<Nudge> with SingleTickerProviderStateMixin {
     if (widget.error != null &&
         widget.error != old.error &&
         !Motion.reduced(context)) {
-      Motion.haptic(context, kind: HapticKind.error);
+      Haptics.error(context);
       animation.forward(from: 0);
     }
   }

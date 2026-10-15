@@ -78,7 +78,6 @@ class _CreateBackupPageState extends State<CreateBackupPage> {
       }
       if (mounted) {
         packagingClock?.cancel();
-        if (ok) Motion.haptic(context, kind: HapticKind.heavy);
         setState(() {
           packagingItem = packagingTotal;
           saved = ok;

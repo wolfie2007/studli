@@ -193,7 +193,6 @@ class _ImportPageState extends State<ImportPage> {
         skipped = entries.where((e) => e.skipped).length,
         failed = entries.where((e) => e.error != null).length;
     if (mounted) {
-      if (saved > 0) Motion.haptic(context, kind: HapticKind.heavy);
       feedback(
         context,
         '$saved saved offline · $skipped duplicates skipped · $failed failed${cancel ? ' · Canceled remaining' : ''}.',
@@ -632,10 +631,7 @@ class _ImportPageState extends State<ImportPage> {
                                   trailing: e.choice == option.$1
                                       ? const SketchIcon(Sketch.check)
                                       : null,
-                                  onTap: () {
-                                    Motion.haptic(context);
-                                    Navigator.pop(context, option.$1);
-                                  },
+                                  onTap: () => Navigator.pop(context, option.$1),
                                 ),
                               ),
                             const SizedBox(height: 24),

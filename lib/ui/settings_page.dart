@@ -241,6 +241,27 @@ class _SettingsPageState extends State<SettingsPage> {
             (v) => store.setSetting('motion', v),
           ),
         ),
+        PressScale(
+          child: SwitchListTile(
+            contentPadding: const EdgeInsets.symmetric(horizontal: 24),
+            secondary: const SketchIcon(Sketch.check),
+            title: const Text('Haptics'),
+            subtitle: const Text('Small nudges for checkmarks and drags'),
+            value: store.settings['haptics'] != false,
+            onChanged: (v) => store.setSetting('haptics', v),
+          ),
+        ),
+        PressScale(
+          child: SwitchListTile(
+            contentPadding: const EdgeInsets.symmetric(horizontal: 24),
+            secondary: const SketchIcon(Sketch.marker),
+            title: const Text('Lighter effects'),
+            subtitle: const Text('Less blur and shadow on slower phones'),
+            value: store.settings['motionTier'] == 'lite',
+            onChanged: (v) =>
+                store.setSetting('motionTier', v ? 'lite' : 'full'),
+          ),
+        ),
         row(
           context,
           'Your name',
@@ -348,7 +369,6 @@ class _SettingsPageState extends State<SettingsPage> {
       ),
     );
     if (value == null || !context.mounted) return;
-    Motion.haptic(context);
     await save(value);
   }
 

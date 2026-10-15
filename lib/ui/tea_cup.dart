@@ -137,7 +137,6 @@ class _TeaCupState extends State<TeaCup>
     }
     _model.reactionStart = now;
     _model.frameMs = now;
-    Motion.haptic(context, kind: HapticKind.light);
     _model.notify();
   }
 

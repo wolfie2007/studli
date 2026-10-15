@@ -160,6 +160,8 @@ class _StudyLibraryAppState extends State<StudyLibraryApp> {
   LibraryIndexer get indexer => widget.indexer;
   late String theme;
   late String motion;
+  late bool haptics;
+  late bool lite;
   late final lightTheme = libraryTheme(Brightness.light);
   late final darkTheme = libraryTheme(Brightness.dark);
 
@@ -168,14 +170,24 @@ class _StudyLibraryAppState extends State<StudyLibraryApp> {
     super.initState();
     theme = store.theme;
     motion = store.motion;
+    haptics = store.settings['haptics'] != false;
+    lite = store.settings['motionTier'] == 'lite';
     store.addListener(settingsChanged);
   }
 
   void settingsChanged() {
-    if (mounted && (theme != store.theme || motion != store.motion)) {
+    final nextHaptics = store.settings['haptics'] != false;
+    final nextLite = store.settings['motionTier'] == 'lite';
+    if (mounted &&
+        (theme != store.theme ||
+            motion != store.motion ||
+            haptics != nextHaptics ||
+            lite != nextLite)) {
       setState(() {
         theme = store.theme;
         motion = store.motion;
+        haptics = nextHaptics;
+        lite = nextLite;
       });
     }
   }
@@ -188,6 +200,8 @@ class _StudyLibraryAppState extends State<StudyLibraryApp> {
       store.addListener(settingsChanged);
       theme = store.theme;
       motion = store.motion;
+      haptics = store.settings['haptics'] != false;
+      lite = store.settings['motionTier'] == 'lite';
     }
   }
 
@@ -211,27 +225,31 @@ class _StudyLibraryAppState extends State<StudyLibraryApp> {
         ? Duration.zero
         : Motion.slow,
     debugShowCheckedModeBanner: false,
-    builder: (context, child) => MediaQuery(
-      data: MediaQuery.of(context).copyWith(
-        disableAnimations:
-            MediaQuery.disableAnimationsOf(context) ||
-            store.motion == 'reduced',
-      ),
-      child: AnnotatedRegion<SystemUiOverlayStyle>(
-        value: SystemUiOverlayStyle(
-          statusBarColor: Colors.transparent,
-          statusBarIconBrightness:
-              Theme.of(context).brightness == Brightness.dark
-              ? Brightness.light
-              : Brightness.dark,
-          systemNavigationBarColor: Theme.of(context).colorScheme.surface,
-          systemNavigationBarIconBrightness:
-              Theme.of(context).brightness == Brightness.dark
-              ? Brightness.light
-              : Brightness.dark,
-          systemNavigationBarContrastEnforced: false,
+    builder: (context, child) => MotionScope(
+      lite: lite,
+      haptics: haptics,
+      child: MediaQuery(
+        data: MediaQuery.of(context).copyWith(
+          disableAnimations:
+              MediaQuery.disableAnimationsOf(context) ||
+              store.motion == 'reduced',
         ),
-        child: child!,
+        child: AnnotatedRegion<SystemUiOverlayStyle>(
+          value: SystemUiOverlayStyle(
+            statusBarColor: Colors.transparent,
+            statusBarIconBrightness:
+                Theme.of(context).brightness == Brightness.dark
+                ? Brightness.light
+                : Brightness.dark,
+            systemNavigationBarColor: Theme.of(context).colorScheme.surface,
+            systemNavigationBarIconBrightness:
+                Theme.of(context).brightness == Brightness.dark
+                ? Brightness.light
+                : Brightness.dark,
+            systemNavigationBarContrastEnforced: false,
+          ),
+          child: child!,
+        ),
       ),
     ),
     theme: lightTheme,

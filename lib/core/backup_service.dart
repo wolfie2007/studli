@@ -438,7 +438,7 @@ DataRow portableMaterial(DataRow material) => Map.fromEntries(
       .map((k) => MapEntry(k, material[k])),
 );
 DataRow portableSettings(DataRow settings) => {
-  for (final key in ['theme', 'motion', 'subjectSort'])
+  for (final key in ['theme', 'motion', 'motionTier', 'haptics', 'subjectSort'])
     if (settings.containsKey(key)) key: settings[key],
 };
 String payloadHash(DataRow data) {
@@ -723,7 +723,10 @@ void _validateRecords(Map records, Map manifest, Map entries, Map? full) {
     if (settings['theme'] != null &&
             !['system', 'light', 'dark'].contains(settings['theme']) ||
         settings['motion'] != null &&
-            !['system', 'full', 'reduced'].contains(settings['motion'])) {
+            !['system', 'full', 'reduced'].contains(settings['motion']) ||
+        settings['motionTier'] != null &&
+            !['full', 'lite'].contains(settings['motionTier']) ||
+        settings['haptics'] != null && settings['haptics'] is! bool) {
       throw const FormatException('Unsupported app settings.');
     }
   }

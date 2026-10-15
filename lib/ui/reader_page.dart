@@ -1055,7 +1055,6 @@ class _ReaderPageState extends State<ReaderPage>
         bottomNavigationBar: ReaderChrome(
           visible: chromeVisible || MediaQuery.accessibleNavigationOf(context),
           direction: 1,
-          delay: const Duration(milliseconds: 40),
           child: SafeArea(
             child: Padding(
               padding: const EdgeInsets.fromLTRB(20, 8, 20, 16),

@@ -830,14 +830,12 @@ class _BadgeIcon extends StatelessWidget {
           top: -4,
           end: -4,
           child: AnimatedScale(
-            scale: badge ? 1.0 : 0.0,
-            duration: badge
-                ? const Duration(milliseconds: 300)
-                : const Duration(milliseconds: 180),
-            curve: badge ? Curves.elasticOut : Curves.easeInBack,
+            scale: badge ? 1.0 : 0.9,
+            duration: badge ? Motion.badgeIn : Motion.badgeOut,
+            curve: Curves.easeOut,
             child: AnimatedOpacity(
               opacity: badge ? 1.0 : 0.0,
-              duration: const Duration(milliseconds: 150),
+              duration: badge ? Motion.badgeIn : Motion.badgeOut,
               child: Container(
                 width: 6,
                 height: 6,
@@ -886,12 +884,8 @@ class StudliNav extends StatelessWidget {
         excluding: !visible,
         child: AnimatedSlide(
           offset: visible ? Offset.zero : const Offset(0, 1.5),
-          duration: visible
-              ? const Duration(milliseconds: 380)
-              : const Duration(milliseconds: 260),
-          curve: visible
-              ? Curves.easeOutQuart
-              : Curves.easeInCubic,
+          duration: visible ? Motion.navIn : Motion.navOut,
+          curve: visible ? Curves.easeOutQuart : Curves.easeInCubic,
           child: SafeArea(
             top: false,
             child: GlassTabBar.bottom(
@@ -902,7 +896,10 @@ class StudliNav extends StatelessWidget {
               // Force premium path: Impeller 3D renderer with full Snell
               // refraction, Fresnel physics, rimShade, rimLight, edgeAbsorption.
               // On Standard the bar was just a BackdropFilter pill — no bending.
-              quality: GlassQuality.premium,
+              // Lite tier and reduced motion opt out of the 3D shader.
+              quality: MotionScope.liteOf(context) || Motion.reduced(context)
+                  ? GlassQuality.standard
+                  : GlassQuality.premium,
 
               // ── BAR CAPSULE GLASS ─────────────────────────────────────
               // iOS 27-calibrated settings. rimShade/rimLight are the visible
@@ -960,11 +957,6 @@ class StudliNav extends StatelessWidget {
               maskingQuality: MaskingQuality.high,
               interactionBehavior: GlassInteractionBehavior.full,
 
-              // ── GLOW ─────────────────────────────────────────────────
-              glowBlurRadius: 24,
-              glowSpreadRadius: 4,
-              glowOpacity: 0.5,
-
               tabs: _buildNavTabs(searchBadge),
             ),
           ),
@@ -973,7 +965,6 @@ class StudliNav extends StatelessWidget {
     );
   }
 }
-
 
 Future<T?> sheet<T>(BuildContext context, Widget child) async {
   final navigator = Navigator.of(context);

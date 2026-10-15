@@ -934,7 +934,7 @@ class _NoteEditorPageState extends State<NoteEditorPage>
                         ),
                       ),
                     if (attachments.length == 1)
-                      StaggerIn(index: 0, child: attachment(attachments.first))
+                      FadeIn(child: attachment(attachments.first))
                     else if (attachments.length > 1) ...[
                       SizedBox(
                         height:

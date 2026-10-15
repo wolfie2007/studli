@@ -302,10 +302,7 @@ class _ImportPageState extends State<ImportPage> {
                   ),
                 ),
               AnimatedSize(
-                duration: Motion.time(
-                  context,
-                  const Duration(milliseconds: 220),
-                ),
+                duration: Motion.time(context, Motion.base),
                 curve: Curves.easeOutCubic,
                 alignment: Alignment.topCenter,
                 child: !reviewing && entries.any((e) => e.duplicate != null)
@@ -500,7 +497,7 @@ class _ImportPageState extends State<ImportPage> {
                 const SizedBox(height: 12),
                 TweenAnimationBuilder<double>(
                   tween: Tween(end: saveTotal == 0 ? 0 : processed / saveTotal),
-                  duration: const Duration(milliseconds: 180),
+                  duration: Motion.fast,
                   curve: Curves.easeOutCubic,
                   builder: (context, value, _) =>
                       LinearProgressIndicator(value: value),
@@ -631,7 +628,8 @@ class _ImportPageState extends State<ImportPage> {
                                   trailing: e.choice == option.$1
                                       ? const SketchIcon(Sketch.check)
                                       : null,
-                                  onTap: () => Navigator.pop(context, option.$1),
+                                  onTap: () =>
+                                      Navigator.pop(context, option.$1),
                                 ),
                               ),
                             const SizedBox(height: 24),

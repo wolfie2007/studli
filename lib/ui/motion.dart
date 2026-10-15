@@ -68,8 +68,10 @@ abstract final class Motion {
   static const heartPop = .22, inkBounce = 1.08;
   static const bookmarkPop = .22, chromeTravel = 90.0;
   static const dialogScale = .90, reorderScale = 1.06;
-  // This token is a delta in MotionPager; .06 produces a final 0.94 scale.
-  static const parallax = .025, departingScale = .06;
+
+  /// Anchor page follows the finger at (1 - parallax) of the drag; opened
+  /// pages fall behind slightly less than the closed ones.
+  static const parallax = .025;
   static const navSurfacePressX = .018, navSurfacePressY = .075;
   static const navVelocityStretch = .025, navMaxStretch = .18;
   static bool reduced(BuildContext context) =>
@@ -665,13 +667,10 @@ class _LivingInkCheckboxState extends State<LivingInkCheckbox>
     with TickerProviderStateMixin {
   late final stroke = AnimationController(
     vsync: this,
-    duration: const Duration(milliseconds: 220),
+    duration: Motion.base,
     value: widget.checked ? 1 : 0,
   );
-  late final bounce = AnimationController(
-    vsync: this,
-    duration: const Duration(milliseconds: 320),
-  );
+  late final bounce = AnimationController(vsync: this, duration: Motion.base);
   late final Animation<double> bounceScale = TweenSequence<double>([
     TweenSequenceItem(
       tween: Tween<double>(
@@ -683,13 +682,13 @@ class _LivingInkCheckboxState extends State<LivingInkCheckbox>
     TweenSequenceItem(
       tween: Tween<double>(
         begin: 0.84,
-        end: 1.15,
-      ).chain(CurveTween(curve: Curves.easeOutBack)),
+        end: Motion.inkBounce,
+      ).chain(CurveTween(curve: Curves.easeOutCubic)),
       weight: 45,
     ),
     TweenSequenceItem(
       tween: Tween<double>(
-        begin: 1.15,
+        begin: Motion.inkBounce,
         end: 1.0,
       ).chain(CurveTween(curve: Curves.easeInCubic)),
       weight: 30,
@@ -703,7 +702,7 @@ class _LivingInkCheckboxState extends State<LivingInkCheckbox>
     if (widget.checked) {
       stroke.animateTo(
         1,
-        duration: Motion.time(context, const Duration(milliseconds: 220)),
+        duration: Motion.time(context, Motion.base),
         curve: Curves.easeOutBack,
       );
       if (!Motion.reduced(context)) {
@@ -713,7 +712,7 @@ class _LivingInkCheckboxState extends State<LivingInkCheckbox>
     } else {
       stroke.animateTo(
         0,
-        duration: Motion.time(context, const Duration(milliseconds: 160)),
+        duration: Motion.time(context, Motion.fast),
         curve: Curves.easeInQuad,
       );
       if (!Motion.reduced(context)) {
@@ -1104,24 +1103,18 @@ class ReaderChrome extends StatelessWidget {
   final bool visible;
   final double direction;
   final Widget child;
-  final Duration delay;
   const ReaderChrome({
     super.key,
     required this.visible,
     required this.direction,
     required this.child,
-    this.delay = Duration.zero,
   });
   @override
   Widget build(BuildContext context) {
-    final total = const Duration(milliseconds: 220) + delay;
-    final start = total.inMicroseconds == 0
-        ? 0.0
-        : delay.inMicroseconds / total.inMicroseconds;
     return TweenAnimationBuilder<double>(
       tween: Tween(end: visible ? 1 : 0),
-      duration: Motion.time(context, total),
-      curve: Interval(start, 1, curve: Curves.fastEaseInToSlowEaseOut),
+      duration: Motion.time(context, Motion.chrome),
+      curve: Curves.fastEaseInToSlowEaseOut,
       child: ExcludeSemantics(
         excluding: !visible,
         child: IgnorePointer(ignoring: !visible, child: child),
@@ -1131,7 +1124,9 @@ class ReaderChrome extends StatelessWidget {
         child: Transform.translate(
           offset: Offset(
             0,
-            Motion.reduced(context) ? 0 : direction * (1 - value) * 90,
+            Motion.reduced(context)
+                ? 0
+                : direction * (1 - value) * Motion.chromeTravel,
           ),
           child: child,
         ),
@@ -1161,8 +1156,8 @@ class ContainerRoute<T> extends PageRouteBuilder<T> {
     required this.sourceBounds,
     super.settings,
   }) : super(
-         transitionDuration: const Duration(milliseconds: 320),
-         reverseTransitionDuration: const Duration(milliseconds: 280),
+         transitionDuration: Motion.containerIn,
+         reverseTransitionDuration: Motion.containerOut,
          pageBuilder: (context, animation, secondaryAnimation) =>
              builder(context),
          transitionsBuilder: (context, animation, secondaryAnimation, child) =>
@@ -1801,17 +1796,7 @@ class _MotionPagerState extends State<MotionPager> {
                                                 : 1),
                                         0,
                                       ),
-                                      child: Transform.scale(
-                                        scale: reduced
-                                            ? 1
-                                            : 1 -
-                                                  Motion.departingScale *
-                                                      distance.abs().clamp(
-                                                        0,
-                                                        1,
-                                                      ),
-                                        child: child!,
-                                      ),
+                                      child: child!,
                                     ),
                                   ),
                                 ),

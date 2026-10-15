@@ -96,8 +96,9 @@ class _TeaCupState extends State<TeaCup>
       final box = context.findRenderObject();
       if (box is RenderBox && box.hasSize) {
         final screen = Offset.zero & MediaQuery.sizeOf(context);
-        final visible =
-            screen.overlaps(box.localToGlobal(Offset.zero) & box.size);
+        final visible = screen.overlaps(
+          box.localToGlobal(Offset.zero) & box.size,
+        );
         if (!visible && _clock.isAnimating) {
           _clock.stop();
         } else if (visible && !_clock.isAnimating && !_reduced) {
@@ -161,23 +162,169 @@ class _TeaCupState extends State<TeaCup>
       child: GestureDetector(
         behavior: HitTestBehavior.opaque,
         onTap: _tap,
-        child: RepaintBoundary(
-          child: CustomPaint(
-            size: _designSize,
-            painter: _TeaCupPainter(
-              model: _model,
-              ink: scheme.onSurface,
-              card: scheme.surface,
-              neutral: scheme.outline,
-              inner: Theme.of(context).brightness == Brightness.dark
-                  ? const Color(0xff0f0f0e)
-                  : const Color(0xffe3e1db),
+        child: Stack(
+          children: [
+            RepaintBoundary(
+              child: CustomPaint(
+                size: _designSize,
+                painter: _TeaEffectsPainter(
+                  model: _model,
+                  ink: scheme.onSurface,
+                ),
+              ),
             ),
-          ),
+            RepaintBoundary(
+              child: CustomPaint(
+                size: _designSize,
+                painter: _TeaCupPainter(
+                  model: _model,
+                  ink: scheme.onSurface,
+                  card: scheme.surface,
+                  neutral: scheme.outline,
+                  inner: Theme.of(context).brightness == Brightness.dark
+                      ? const Color(0xff0f0f0e)
+                      : const Color(0xffe3e1db),
+                ),
+              ),
+            ),
+          ],
         ),
       ),
     );
   }
+}
+
+void _applyDesignScale(Canvas canvas, Size size) {
+  final scale = math.min(size.width / 300, size.height / 260);
+  canvas
+    ..translate((size.width - 300 * scale) / 2, (size.height - 260 * scale) / 2)
+    ..scale(scale);
+}
+
+double _ease(double x) => 1 - math.pow(1 - x, 3).toDouble();
+
+/// Steam, heart and burst. Drawn under the cup in its own layer so the
+/// steam loop never forces the cup artwork to re-rasterize along with it.
+class _TeaEffectsPainter extends CustomPainter {
+  _TeaEffectsPainter({required this.model, required this.ink})
+    : super(repaint: model);
+
+  final _TeaModel model;
+  final Color ink;
+
+  double get frameMs => model.reduced ? 0 : model.frameMs;
+  double get steamTime => model.reduced ? 3000 : model.steamTime;
+  double get boost => model.reduced ? 0 : model.boost;
+  double get heartStart => model.reduced ? -10000 : model.heartStart;
+  double get burstStart => model.reduced ? -10000 : model.burstStart;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    _applyDesignScale(canvas, size);
+    _paintSteam(canvas);
+    _paintHeart(canvas);
+    _paintBurst(canvas);
+  }
+
+  void _paintSteam(Canvas canvas) {
+    const wisps = [
+      (x: 128.0, h: 96.0, a: 9.0, w: 4.4, per: 5200.0, ph: 0.0),
+      (x: 153.0, h: 110.0, a: 11.0, w: 5.0, per: 6300.0, ph: .37),
+      (x: 177.0, h: 92.0, a: 8.0, w: 4.0, per: 5700.0, ph: .7),
+    ];
+    for (final wisp in wisps) {
+      final u = ((steamTime / wisp.per) + wisp.ph) % 1;
+      final head = u * 1.3;
+      final s0 = math.max(0.0, head - .6);
+      final s1 = math.min(1.0, head);
+      if (s1 - s0 < .03) continue;
+      final points = <Offset>[];
+      for (var k = 0; k < 26; k++) {
+        final s = s0 + (s1 - s0) * k / 25;
+        points.add(
+          Offset(
+            wisp.x +
+                wisp.a *
+                    (1 + boost * .8) *
+                    (.25 + s) *
+                    math.sin(5 * s - steamTime * .0011 + wisp.ph * 6),
+            106 - s * wisp.h,
+          ),
+        );
+      }
+      canvas.drawPath(
+        _TeaGeometry.ribbon(
+          points,
+          (i, n) =>
+              wisp.w *
+              (1 + boost * .4) *
+              math.pow(math.sin(math.pi * (i + .5) / n), .8),
+          0,
+          0,
+        ),
+        Paint()..color = ink.withValues(alpha: math.sin(math.pi * u) * .9),
+      );
+    }
+  }
+
+  void _paintHeart(Canvas canvas) {
+    final elapsed = (frameMs - heartStart) / 2800;
+    if (elapsed < 0 || elapsed >= 1) return;
+    final progress = _ease(math.min(1, elapsed / .32));
+    final points = <Offset>[];
+    for (var k = 0; k <= 34; k++) {
+      final t = math.pi + progress * k / 34 * 2 * math.pi;
+      final x = 16 * math.pow(math.sin(t), 3);
+      final y =
+          -(13 * math.cos(t) -
+              5 * math.cos(2 * t) -
+              2 * math.cos(3 * t) -
+              math.cos(4 * t));
+      points.add(Offset(150 + x * 1.45, 66 - elapsed * 34 + y * 1.45));
+    }
+    canvas.drawPath(
+      _TeaGeometry.ribbon(
+        points,
+        (i, n) => 4 * _TeaGeometry.taper(i / (n - 1)),
+        3,
+        .5,
+      ),
+      Paint()
+        ..color = _coral.withValues(
+          alpha: elapsed > .75 ? 1 - (elapsed - .75) / .25 : 1,
+        ),
+    );
+  }
+
+  void _paintBurst(Canvas canvas) {
+    final q = (frameMs - burstStart) / 750;
+    if (q < 0 || q >= 1) return;
+    for (var i = 0; i < 9; i++) {
+      final angle = (-165 + i * 18.75) * math.pi / 180;
+      final r0 = 94 + (i % 2) * 4;
+      final r1 = r0 + 16;
+      final head = _ease(math.min(1, q / .55));
+      final tail = math.max(0.0, (q - .3) / .7);
+      final ra = r0 + (r1 - r0) * tail;
+      final rb = r0 + (r1 - r0) * head + 6 * q;
+      canvas.drawPath(
+        _TeaGeometry.ribbon(
+          [
+            Offset(150 + math.cos(angle) * ra, 160 + math.sin(angle) * ra),
+            Offset(150 + math.cos(angle) * rb, 160 + math.sin(angle) * rb),
+          ],
+          (_, _) => 3.6 * (1 - q * .5),
+          1,
+          0,
+        ),
+        Paint()..color = _coral,
+      );
+    }
+  }
+
+  @override
+  bool shouldRepaint(_TeaEffectsPainter old) =>
+      model != old.model || ink != old.ink;
 }
 
 class _TeaCupPainter extends CustomPainter {
@@ -193,13 +340,9 @@ class _TeaCupPainter extends CustomPainter {
   final Color ink, card, neutral, inner;
 
   double get frameMs => model.reduced ? 0 : model.frameMs;
-  double get steamTime => model.reduced ? 3000 : model.steamTime;
-  double get boost => model.reduced ? 0 : model.boost;
   _Reaction? get reaction => model.reduced ? null : model.reaction;
   double get reactionStart => model.reactionStart;
   double get rippleStart => model.reduced ? -10000 : model.rippleStart;
-  double get heartStart => model.reduced ? -10000 : model.heartStart;
-  double get burstStart => model.reduced ? -10000 : model.burstStart;
 
   static final _body = Path()
     ..moveTo(92, 124)
@@ -223,16 +366,7 @@ class _TeaCupPainter extends CustomPainter {
 
   @override
   void paint(Canvas canvas, Size size) {
-    final scale = math.min(size.width / 300, size.height / 260);
-    canvas
-      ..translate(
-        (size.width - 300 * scale) / 2,
-        (size.height - 260 * scale) / 2,
-      )
-      ..scale(scale);
-    _paintSteam(canvas);
-    _paintHeart(canvas);
-    _paintBurst(canvas);
+    _applyDesignScale(canvas, size);
     canvas.save();
     _transformCup(canvas);
     canvas.drawOval(
@@ -338,102 +472,6 @@ class _TeaCupPainter extends CustomPainter {
     }
   }
 
-  void _paintSteam(Canvas canvas) {
-    const wisps = [
-      (x: 128.0, h: 96.0, a: 9.0, w: 4.4, per: 5200.0, ph: 0.0),
-      (x: 153.0, h: 110.0, a: 11.0, w: 5.0, per: 6300.0, ph: .37),
-      (x: 177.0, h: 92.0, a: 8.0, w: 4.0, per: 5700.0, ph: .7),
-    ];
-    for (final wisp in wisps) {
-      final u = ((steamTime / wisp.per) + wisp.ph) % 1;
-      final head = u * 1.3;
-      final s0 = math.max(0.0, head - .6);
-      final s1 = math.min(1.0, head);
-      if (s1 - s0 < .03) continue;
-      final points = <Offset>[];
-      for (var k = 0; k < 26; k++) {
-        final s = s0 + (s1 - s0) * k / 25;
-        points.add(
-          Offset(
-            wisp.x +
-                wisp.a *
-                    (1 + boost * .8) *
-                    (.25 + s) *
-                    math.sin(5 * s - steamTime * .0011 + wisp.ph * 6),
-            106 - s * wisp.h,
-          ),
-        );
-      }
-      canvas.drawPath(
-        _TeaGeometry.ribbon(
-          points,
-          (i, n) =>
-              wisp.w *
-              (1 + boost * .4) *
-              math.pow(math.sin(math.pi * (i + .5) / n), .8),
-          0,
-          0,
-        ),
-        Paint()..color = ink.withValues(alpha: math.sin(math.pi * u) * .9),
-      );
-    }
-  }
-
-  void _paintHeart(Canvas canvas) {
-    final elapsed = (frameMs - heartStart) / 2800;
-    if (elapsed < 0 || elapsed >= 1) return;
-    final progress = _ease(math.min(1, elapsed / .32));
-    final points = <Offset>[];
-    for (var k = 0; k <= 34; k++) {
-      final t = math.pi + progress * k / 34 * 2 * math.pi;
-      final x = 16 * math.pow(math.sin(t), 3);
-      final y =
-          -(13 * math.cos(t) -
-              5 * math.cos(2 * t) -
-              2 * math.cos(3 * t) -
-              math.cos(4 * t));
-      points.add(Offset(150 + x * 1.45, 66 - elapsed * 34 + y * 1.45));
-    }
-    canvas.drawPath(
-      _TeaGeometry.ribbon(
-        points,
-        (i, n) => 4 * _TeaGeometry.taper(i / (n - 1)),
-        3,
-        .5,
-      ),
-      Paint()
-        ..color = _coral.withValues(
-          alpha: elapsed > .75 ? 1 - (elapsed - .75) / .25 : 1,
-        ),
-    );
-  }
-
-  void _paintBurst(Canvas canvas) {
-    final q = (frameMs - burstStart) / 750;
-    if (q < 0 || q >= 1) return;
-    for (var i = 0; i < 9; i++) {
-      final angle = (-165 + i * 18.75) * math.pi / 180;
-      final r0 = 94 + (i % 2) * 4;
-      final r1 = r0 + 16;
-      final head = _ease(math.min(1, q / .55));
-      final tail = math.max(0.0, (q - .3) / .7);
-      final ra = r0 + (r1 - r0) * tail;
-      final rb = r0 + (r1 - r0) * head + 6 * q;
-      canvas.drawPath(
-        _TeaGeometry.ribbon(
-          [
-            Offset(150 + math.cos(angle) * ra, 160 + math.sin(angle) * ra),
-            Offset(150 + math.cos(angle) * rb, 160 + math.sin(angle) * rb),
-          ],
-          (_, _) => 3.6 * (1 - q * .5),
-          1,
-          0,
-        ),
-        Paint()..color = _coral,
-      );
-    }
-  }
-
   void _paintRipple(Canvas canvas) {
     final raw = (frameMs - rippleStart) / 900;
     if (raw <= 0 || raw >= 1) return;
@@ -486,7 +524,6 @@ class _TeaCupPainter extends CustomPainter {
     return math.min(1.0, math.min(elapsed / 120, (duration - elapsed) / 120));
   }
 
-  static double _ease(double x) => 1 - math.pow(1 - x, 3).toDouble();
   static final _hello = _HopTweens(18, -3);
   static final _cheers = _HopTweens(26, 5);
   static final _sipY = _sequence(

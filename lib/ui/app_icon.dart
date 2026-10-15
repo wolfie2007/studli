@@ -3,6 +3,8 @@ import 'dart:math' as math;
 import 'package:flutter/material.dart';
 import 'package:flutter_svg/flutter_svg.dart';
 
+import 'motion.dart';
+
 enum AppIcons {
   about,
   add,
@@ -157,7 +159,7 @@ class _AppIconButtonState extends State<AppIconButton>
   bool _pressed = false;
   late final AnimationController _favorite = AnimationController(
     vsync: this,
-    duration: const Duration(milliseconds: 220),
+    duration: Motion.base,
   );
   late final AnimationController _delete = AnimationController(
     vsync: this,
@@ -239,7 +241,7 @@ class _AppIconButtonState extends State<AppIconButton>
         child: visual,
         builder: (context, child) {
           final t = _reduced ? 0.0 : _favorite.value;
-          final pop = t <= .5 ? 1 + .36 * t : 1.18 - .36 * (t - .5);
+          final pop = 1 + Motion.heartPop * math.sin(t * math.pi);
           return Transform.scale(scale: pop, child: child);
         },
       );
@@ -264,13 +266,13 @@ class _AppIconButtonState extends State<AppIconButton>
             child: ExcludeSemantics(
               child: Center(
                 child: AnimatedScale(
-                  scale: _reduced || !_pressed ? 1 : .86,
+                  scale: _reduced || !_pressed ? 1 : Motion.pressIcon,
                   duration: _reduced
                       ? Duration.zero
                       : _pressed
-                      ? const Duration(milliseconds: 90)
-                      : const Duration(milliseconds: 220),
-                  curve: _pressed ? Curves.easeOut : Curves.easeOutBack,
+                      ? Motion.instant
+                      : Motion.base,
+                  curve: Curves.easeOut,
                   child: visual,
                 ),
               ),

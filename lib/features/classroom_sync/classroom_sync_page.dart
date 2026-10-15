@@ -284,7 +284,7 @@ class _ClassroomSyncPageState extends State<ClassroomSyncPage> {
     }
     final plan = await controller.preview(linked);
     if (!mounted || plan == null) return;
-    final confirmed = await showDialog<bool>(
+    final confirmed = await studliDialog<bool>(
       context: context,
       builder: (context) => AlertDialog(
         title: Text('Download from ${linked.course.name}?'),
@@ -309,7 +309,7 @@ class _ClassroomSyncPageState extends State<ClassroomSyncPage> {
   }
 
   Future<void> reset(LinkedClassroomCourse linked) async {
-    final confirmed = await showDialog<bool>(
+    final confirmed = await studliDialog<bool>(
       context: context,
       builder: (context) => AlertDialog(
         title: const Text('Reset sync memory?'),
@@ -354,7 +354,7 @@ class _ClassroomSyncPageState extends State<ClassroomSyncPage> {
     );
     if (action == 'sync') await controller.syncAll();
     if (action == 'disconnect' && mounted) {
-      final confirmed = await showDialog<bool>(
+      final confirmed = await studliDialog<bool>(
         context: context,
         builder: (context) => AlertDialog(
           title: const Text('Disconnect Google Classroom?'),

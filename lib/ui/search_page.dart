@@ -850,7 +850,6 @@ class _SearchResultCardState extends State<SearchResultCard> {
     }
     if (offset < text.length) spans.add(TextSpan(text: text.substring(offset)));
     return HighlightSweep(
-      key: ValueKey('${widget.query}:$text'),
       matches: ranges,
       text: TextSpan(
         children: spans,

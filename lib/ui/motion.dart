@@ -455,49 +455,28 @@ class _StaggerInState extends State<StaggerIn>
 }
 
 /// Paints actual glyph selection rectangles, so large text and wrapping stay
-/// aligned. Text remains present and interactive throughout the marker sweep.
-class HighlightSweep extends StatefulWidget {
+/// aligned. Static: the marker sits behind the match from the first frame and
+/// never re-sweeps per keystroke or per row.
+class HighlightSweep extends StatelessWidget {
   final TextSpan text;
   final List<TextSelection> matches;
   const HighlightSweep({super.key, required this.text, required this.matches});
-  @override
-  State<HighlightSweep> createState() => _HighlightSweepState();
-}
-
-class _HighlightSweepState extends State<HighlightSweep>
-    with SingleTickerProviderStateMixin {
-  late final progress = AnimationController(vsync: this, duration: Motion.slow);
-  @override
-  void didChangeDependencies() {
-    super.didChangeDependencies();
-    if (Motion.reduced(context)) {
-      progress.value = 1;
-    } else {
-      progress.forward();
-    }
-  }
-
-  @override
-  void dispose() {
-    progress.dispose();
-    super.dispose();
-  }
 
   @override
   Widget build(BuildContext context) => LayoutBuilder(
     builder: (context, c) {
       final painter = TextPainter(
-        text: widget.text,
+        text: text,
         textDirection: Directionality.of(context),
         textScaler: MediaQuery.textScalerOf(context),
       )..layout(maxWidth: c.maxWidth);
       final boxes = [
-        for (final selection in widget.matches)
+        for (final selection in matches)
           ...painter.getBoxesForSelection(selection).map((e) => e.toRect()),
       ];
       return CustomPaint(
-        painter: _HighlightPainter(boxes, progress),
-        child: Text.rich(widget.text),
+        painter: _HighlightPainter(boxes),
+        child: Text.rich(text),
       );
     },
   );
@@ -505,21 +484,12 @@ class _HighlightSweepState extends State<HighlightSweep>
 
 class _HighlightPainter extends CustomPainter {
   final List<Rect> boxes;
-  final Animation<double> progress;
-  _HighlightPainter(this.boxes, this.progress) : super(repaint: progress);
+  _HighlightPainter(this.boxes);
   @override
   void paint(Canvas canvas, Size size) {
     for (final rect in boxes) {
       canvas.drawRRect(
-        RRect.fromRectAndRadius(
-          Rect.fromLTRB(
-            rect.left,
-            rect.top,
-            rect.left + rect.width * progress.value,
-            rect.bottom,
-          ),
-          const Radius.circular(3),
-        ),
+        RRect.fromRectAndRadius(rect, const Radius.circular(3)),
         Paint()..color = const Color(0xfffbece5),
       );
     }

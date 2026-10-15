@@ -28,8 +28,9 @@ abstract final class Motion {
   static const chrome = Duration(milliseconds: 200);
   static const navIn = Duration(milliseconds: 260);
   static const navOut = Duration(milliseconds: 250);
-  static const containerIn = Duration(milliseconds: 270);
-  static const containerOut = Duration(milliseconds: 240);
+  static const containerIn = Duration(milliseconds: 300);
+  static const containerOut = Duration(milliseconds: 220);
+  static const containerRadius = 12.0;
   static const badgeIn = Duration(milliseconds: 180);
   static const badgeOut = Duration(milliseconds: 140);
   static const easeOut = Cubic(.23, 1, .32, 1);
@@ -1156,27 +1157,30 @@ class _ContainerTransform extends StatelessWidget {
       child: child,
       builder: (context, child) {
         if (Motion.reduced(context)) return child!;
+        if (MotionScope.liteOf(context)) {
+          return Opacity(
+            opacity: Motion.easeOut.transform(
+              animation.value.clamp(0.0, 1.0),
+            ),
+            child: child,
+          );
+        }
         final overlay = Overlay.maybeOf(context)?.context.findRenderObject();
         final origin = overlay is RenderBox
             ? overlay.globalToLocal(sourceBounds.topLeft)
             : sourceBounds.topLeft;
         final localSource = origin & sourceBounds.size;
         final target = Offset.zero & constraints.biggest;
-        final t = Curves.easeOutCubic.transform(
+        final t = Motion.emphasized.transform(
           animation.value.clamp(0.0, 1.0),
         );
         final rect = Rect.lerp(localSource, target, t)!;
-        final radius = 14.0 * (1 - t);
-        final elevation = 16.0 * (1 - t);
+        final radius = Motion.containerRadius * (1 - t);
+        final elevation = 10.0 * (1 - t);
 
         return Stack(
           fit: StackFit.expand,
           children: [
-            ColoredBox(
-              color: Colors.black.withValues(
-                alpha: (t * 0.40).clamp(0.0, 0.40),
-              ),
-            ),
             Positioned.fromRect(
               rect: rect,
               child: Container(
@@ -1185,9 +1189,9 @@ class _ContainerTransform extends StatelessWidget {
                   boxShadow: [
                     if (elevation > 0.5)
                       BoxShadow(
-                        color: Colors.black.withValues(alpha: 0.14 * (1 - t)),
+                        color: Colors.black.withValues(alpha: .12 * (1 - t)),
                         blurRadius: elevation,
-                        offset: Offset(0, 6 * (1 - t)),
+                        offset: Offset(0, 4 * (1 - t)),
                       ),
                   ],
                 ),
@@ -1202,10 +1206,10 @@ class _ContainerTransform extends StatelessWidget {
                       minHeight: constraints.maxHeight,
                       maxHeight: constraints.maxHeight,
                       child: Opacity(
-                        opacity: Curves.easeOutCubic.transform(
-                          animation.value.clamp(0.0, 1.0),
+                        opacity: Motion.easeOut.transform(
+                          (t / .35).clamp(0.0, 1.0),
                         ),
-                        child: child,
+                        child: RepaintBoundary(child: child!),
                       ),
                     ),
                   ),

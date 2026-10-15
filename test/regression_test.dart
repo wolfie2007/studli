@@ -7,6 +7,7 @@ import 'package:study_library/core/library_store.dart';
 import 'package:study_library/core/models.dart';
 import 'package:study_library/ui/design.dart';
 import 'package:study_library/ui/note_editor.dart';
+import 'package:study_library/ui/reader_page.dart';
 import 'package:study_library/ui/search_page.dart';
 
 Future<void> _settle(WidgetTester tester) async {
@@ -197,6 +198,90 @@ void main() {
       await pending;
       expect(state.subjectId, isNull);
       await tester.pumpWidget(const SizedBox.shrink());
+    });
+  });
+
+  group('reader chrome overlay', () {
+    testWidgets('hiding the chrome lets the page reclaim the bars’ space', (
+      tester,
+    ) async {
+      late Directory directory;
+      late LibraryStore store;
+      late String subject;
+      await tester.runAsync(() async {
+        directory = await Directory.systemTemp.createTemp('studli-reader');
+        store = LibraryStore(directory, factory: databaseFactoryFfiNoIsolate);
+        await store.initialize();
+        subject = await store.saveSubject('Biology');
+      });
+      final indexer = LibraryIndexer(store)..paused = true;
+      tester.view.physicalSize = const Size(390, 844);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(() async {
+        indexer.close();
+        await tester.runAsync(() async {
+          await store.db.close();
+          await directory.delete(recursive: true);
+        });
+        tester.view.resetPhysicalSize();
+        tester.view.resetDevicePixelRatio();
+      });
+
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: libraryTheme(Brightness.light),
+          home: ReaderPage(
+            store: store,
+            indexer: indexer,
+            item: MaterialItem({
+              'id': 'missing-pdf',
+              'subjectId': subject,
+              'subjectName': 'Biology',
+              'title': 'Lecture 1',
+              'filename': 'lecture-1.pdf',
+              'type': 'pdf',
+              'fileId': 'missing-file',
+              'added': DateTime.now().millisecondsSinceEpoch,
+            }),
+          ),
+        ),
+      );
+      await _settle(tester);
+
+      final dynamic state = tester.state(find.byType(ReaderPage));
+      final surface = find.byType(ListView);
+      expect(find.byType(StudliFrost), findsOneWidget);
+      final dockHeight = tester.getSize(find.byType(StudliFrost)).height + 24;
+      var rect = tester.getRect(surface);
+      expect(rect.top, 56, reason: 'page clears the floating toolbar');
+      expect(
+        rect.bottom,
+        closeTo(844 - dockHeight, 1),
+        reason: 'page clears the measured dock, not a hardcoded height',
+      );
+
+      state.toggleChrome();
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 100));
+      rect = tester.getRect(surface);
+      expect(
+        rect.top,
+        inExclusiveRange(0, 56),
+        reason: 'the surface expands smoothly instead of jumping',
+      );
+      await tester.pumpAndSettle();
+      rect = tester.getRect(surface);
+      expect(rect.top, 0);
+      expect(rect.bottom, 844, reason: 'full-bleed reading once chrome hides');
+
+      state.toggleChrome();
+      await tester.pumpAndSettle();
+      expect(tester.getRect(surface).top, 56);
+      expect(tester.takeException(), isNull);
+      await tester.pumpWidget(const SizedBox.shrink());
+      await tester.runAsync(
+        () => Future<void>.delayed(const Duration(milliseconds: 80)),
+      );
     });
   });
 

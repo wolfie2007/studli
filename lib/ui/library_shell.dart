@@ -4,7 +4,6 @@ import 'dart:math' as math;
 import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart'
     show RenderSliverMultiBoxAdaptor, SliverMultiBoxAdaptorParentData;
-import 'package:liquid_glass_widgets/liquid_glass_widgets.dart';
 import '../core/library_store.dart';
 import '../core/models.dart';
 import '../core/indexer.dart';
@@ -52,18 +51,23 @@ class _LibraryShellState extends State<LibraryShell>
   ) {
     WidgetsBinding.instance.addPostFrameCallback((_) {
       final subjectId = libraryStack.subjectId;
+      final chrome = libraryChrome[libraryStack.currentPage];
+      final nextActions = chrome != null && chrome.selectionActive
+          ? chrome.actions
+          : null;
       if (!mounted ||
           (libraryHasSubject == hasSubject &&
               libraryDockVisible == dockVisible &&
+              libraryActions == nextActions &&
               savedSubjectId.value == subjectId)) {
         return;
       }
       setState(() {
         libraryHasSubject = hasSubject;
         libraryDockVisible = dockVisible;
-        final chrome = libraryChrome[libraryStack.currentPage];
-        libraryScroll = chrome?.$1;
-        librarySelectionActive = chrome?.$2 ?? false;
+        libraryScroll = chrome?.controller;
+        librarySelectionActive = chrome?.selectionActive ?? false;
+        libraryActions = nextActions;
         if (savedSubjectId.value != subjectId) {
           savedSubjectId.value = subjectId;
           savedSubjectScroll.value = 0;
@@ -76,19 +80,21 @@ class _LibraryShellState extends State<LibraryShell>
   bool libraryDockVisible = true;
   bool librarySelectionActive = false;
   ScrollController? libraryScroll;
-  final libraryChrome = <Route<dynamic>, (ScrollController, bool)>{};
+  StudliSelectionActions? libraryActions;
+  final libraryChrome = <Route<dynamic>, _LibraryChrome>{};
   final savedSubjectId = RestorableStringN(null);
   final savedSubjectScroll = RestorableDouble(0);
   void registerLibraryChrome(
     Route<dynamic> route,
     ScrollController? controller,
     bool selectionActive,
+    StudliSelectionActions? actions,
   ) {
     if (!mounted) return;
     if (controller == null) {
       libraryChrome.remove(route);
     } else {
-      if (libraryChrome[route]?.$1 != controller) {
+      if (libraryChrome[route]?.controller != controller) {
         controller.addListener(() {
           if (mounted &&
               route.settings.name == '/subject/${savedSubjectId.value}' &&
@@ -100,14 +106,23 @@ class _LibraryShellState extends State<LibraryShell>
           }
         });
       }
-      libraryChrome[route] = (controller, selectionActive);
+      libraryChrome[route] = _LibraryChrome(
+        controller,
+        selectionActive,
+        actions,
+      );
     }
     final chrome = libraryChrome[libraryStack.currentPage];
-    if (libraryScroll != chrome?.$1 ||
-        librarySelectionActive != (chrome?.$2 ?? false)) {
+    final nextActions = chrome != null && chrome.selectionActive
+        ? chrome.actions
+        : null;
+    if (libraryScroll != chrome?.controller ||
+        librarySelectionActive != (chrome?.selectionActive ?? false) ||
+        libraryActions != nextActions) {
       setState(() {
-        libraryScroll = chrome?.$1;
-        librarySelectionActive = chrome?.$2 ?? false;
+        libraryScroll = chrome?.controller;
+        librarySelectionActive = chrome?.selectionActive ?? false;
+        libraryActions = nextActions;
       });
     }
   }
@@ -535,6 +550,27 @@ class _LibraryShellState extends State<LibraryShell>
                       ],
                     ),
                   ),
+                  // Scrolling content dissolves into the chrome through a
+                  // paper fade before it reaches the bar, so nothing smears
+                  // against the glass. Sits behind the bar, moves with it.
+                  Positioned(
+                    left: 0,
+                    right: 0,
+                    bottom: MediaQuery.viewInsetsOf(context).bottom,
+                    child: IgnorePointer(
+                      child: AnimatedOpacity(
+                        opacity: tab != 0 || libraryDockVisible ? 1 : 0,
+                        duration: Motion.time(
+                          context,
+                          tab != 0 || libraryDockVisible
+                              ? Motion.navIn
+                              : Motion.navOut,
+                        ),
+                        curve: Curves.easeOut,
+                        child: const StudliBottomFade(),
+                      ),
+                    ),
+                  ),
                   // The nav bar floats above the system keyboard automatically:
                   // bottom offset = current keyboard inset (animates per-frame).
                   // When keyboard is closed viewInsetsOf.bottom == 0 and
@@ -544,15 +580,17 @@ class _LibraryShellState extends State<LibraryShell>
                     right: 0,
                     bottom: MediaQuery.viewInsetsOf(context).bottom,
                     child: StudliNav(
-                      visible:
-                          tab != 0 ||
-                          (libraryDockVisible && !librarySelectionActive),
+                      visible: tab != 0 || libraryDockVisible,
                       selected: tab,
                       onSelected: select,
-                      scrollController: tab == 0
-                          ? libraryScroll ?? homeScrollController
-                          : tabScrollControllers[tab],
                       searchBadge: widget.indexer.jobs.isNotEmpty,
+                      progress: pager,
+                      selection: librarySelectionActive
+                          ? libraryActions
+                          : null,
+                      onDragStart: beginNavDrag,
+                      onDragUpdate: updateNavDrag,
+                      onDragEnd: endNavDrag,
                     ),
                   ),
                 ],
@@ -563,6 +601,14 @@ class _LibraryShellState extends State<LibraryShell>
       ),
     );
   }
+}
+
+class _LibraryChrome {
+  _LibraryChrome(this.controller, this.selectionActive, this.actions);
+
+  final ScrollController controller;
+  final bool selectionActive;
+  final StudliSelectionActions? actions;
 }
 
 class _LibraryStackObserver extends NavigatorObserver {
@@ -619,7 +665,13 @@ class _LibraryStackObserver extends NavigatorObserver {
 }
 
 class _LibraryChromeScope extends InheritedWidget {
-  final void Function(Route<dynamic>, ScrollController?, bool) register;
+  final void Function(
+    Route<dynamic>,
+    ScrollController?,
+    bool,
+    StudliSelectionActions?,
+  )
+  register;
   const _LibraryChromeScope({required this.register, required super.child});
   static _LibraryChromeScope? of(BuildContext context) =>
       context.dependOnInheritedWidgetOfExactType<_LibraryChromeScope>();
@@ -1651,11 +1703,14 @@ class _MaterialsListState extends State<MaterialsList> {
     final route = chromeRoute;
     final controller = subjectScroll;
     if (scope == null || route == null || controller == null) return;
+    selectionCount.value = selected.length;
     final selecting = selected.isNotEmpty;
     if (reportedSelection == selecting) return;
     reportedSelection = selecting;
     WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (mounted) scope.register(route, controller, selecting);
+      if (mounted) {
+        scope.register(route, controller, selecting, selectionActions);
+      }
     });
   }
 
@@ -1676,6 +1731,13 @@ class _MaterialsListState extends State<MaterialsList> {
       widget.store.settings['sort:${widget.subject?.id}'] as String? ?? 'added';
   int limit = 60;
   final selected = <String>{};
+  final selectionCount = ValueNotifier<int>(0);
+  late final StudliSelectionActions selectionActions = StudliSelectionActions(
+    count: selectionCount,
+    onMove: () => bulk('move'),
+    onStar: () => bulk('star'),
+    onDelete: () => bulk('delete'),
+  );
   String favoritesQuery = '';
   @override
   void initState() {
@@ -1726,12 +1788,13 @@ class _MaterialsListState extends State<MaterialsList> {
   @override
   void dispose() {
     collapse.dispose();
+    selectionCount.dispose();
     if (subjectScroll != widget.scrollController) subjectScroll?.dispose();
     final scope = chrome;
     final route = chromeRoute;
     if (scope != null && route != null && subjectScroll != null) {
       WidgetsBinding.instance.addPostFrameCallback((_) {
-        scope.register(route, null, false);
+        scope.register(route, null, false, null);
       });
     }
     widget.store.subjectsNotifier.removeListener(changed);
@@ -1922,7 +1985,9 @@ class _MaterialsListState extends State<MaterialsList> {
           keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
           padding: EdgeInsets.only(
             bottom: widget.subject != null
-                ? (widget.onNavigate == null ? 24 : 112)
+                ? (widget.onNavigate == null
+                      ? 24
+                      : 112 + MediaQuery.paddingOf(context).bottom)
                 : 112 + MediaQuery.paddingOf(context).bottom,
           ),
           children: [
@@ -2121,20 +2186,38 @@ class _MaterialsListState extends State<MaterialsList> {
         appBar: AppBar(
           title: ValueListenableBuilder<double>(
             valueListenable: collapse,
-            builder: (context, t, _) => Stack(
-              alignment: Alignment.center,
-              children: [
-                Opacity(opacity: 1 - t, child: const Text('Subject')),
-                Opacity(
-                  opacity: t,
-                  child: Text(
-                    currentSubject!.name,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                  ),
-                ),
-              ],
-            ),
+            builder: (context, t, _) {
+              // Clean handoff: "Subject" fades in the first half of the
+              // collapse, the real name slides in during the second half.
+              // No overlap means no double-ghost at t ≈ .5.
+              final out = (1 - t / .5).clamp(0.0, 1.0);
+              final into = ((t - .5) / .5).clamp(0.0, 1.0);
+              return Stack(
+                alignment: Alignment.center,
+                children: [
+                  if (out > 0)
+                    Opacity(
+                      opacity: out,
+                      child: Transform.translate(
+                        offset: Offset(0, -6 * (1 - out)),
+                        child: const Text('Subject'),
+                      ),
+                    ),
+                  if (into > 0)
+                    Opacity(
+                      opacity: into,
+                      child: Transform.translate(
+                        offset: Offset(0, 6 * (1 - into)),
+                        child: Text(
+                          currentSubject!.name,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                        ),
+                      ),
+                    ),
+                ],
+              );
+            },
           ),
           leading: SketchButton(
             Sketch.back,
@@ -2175,90 +2258,10 @@ class _MaterialsListState extends State<MaterialsList> {
           },
           child: body,
         ),
-        bottomNavigationBar: selected.isNotEmpty
-            ? SafeArea(
-                child: Center(
-                  heightFactor: 1,
-                  child: Padding(
-                    padding: const EdgeInsets.fromLTRB(24, 8, 24, 16),
-                    child: ConstrainedBox(
-                      constraints: const BoxConstraints(maxWidth: 420),
-                      child: DecoratedBox(
-                        decoration: BoxDecoration(
-                          borderRadius: BorderRadius.circular(32),
-                          boxShadow: [
-                            BoxShadow(
-                              color: Colors.black.withValues(
-                                alpha:
-                                    Theme.of(context).brightness ==
-                                        Brightness.dark
-                                    ? .35
-                                    : .12,
-                              ),
-                              blurRadius: 18,
-                              offset: const Offset(0, 6),
-                              spreadRadius: -2,
-                            ),
-                          ],
-                        ),
-                        child: GlassContainer(
-                          useOwnLayer: true,
-                          shape: const LiquidRoundedSuperellipse(
-                            borderRadius: 32,
-                          ),
-                          settings: LiquidGlassSettings(
-                            thickness: 26,
-                            blur: 4,
-                            refractiveIndex: 1.25,
-                            chromaticAberration: 0.28,
-                            glassColor: Theme.of(context).colorScheme.surface
-                                .withValues(
-                                  alpha:
-                                      Theme.of(context).brightness ==
-                                          Brightness.dark
-                                      ? .82
-                                      : .90,
-                                ),
-                          ),
-                          child: Padding(
-                            padding: const EdgeInsets.symmetric(
-                              horizontal: 16,
-                              vertical: 6,
-                            ),
-                            child: Row(
-                              mainAxisAlignment: MainAxisAlignment.spaceEvenly,
-                              children: [
-                                PressScale(
-                                  child: TextButton.icon(
-                                    onPressed: () => bulk('move'),
-                                    icon: const SketchIcon(Sketch.move),
-                                    label: const Text('Move'),
-                                  ),
-                                ),
-                                PressScale(
-                                  child: TextButton.icon(
-                                    onPressed: () => bulk('star'),
-                                    icon: const SketchIcon(Sketch.heart),
-                                    label: const Text('Star'),
-                                  ),
-                                ),
-                                PressScale(
-                                  child: TextButton.icon(
-                                    onPressed: () => bulk('delete'),
-                                    icon: const SketchIcon(Sketch.trash),
-                                    label: const Text('Delete'),
-                                  ),
-                                ),
-                              ],
-                            ),
-                          ),
-                        ),
-                      ),
-                    ),
-                  ),
-                ),
-              )
-            : widget.onNavigate == null
+        // Selection actions live in the shell's floating bar: the tab bar
+        // morphs in place into Move / Star / Delete while a selection is
+        // active (see StudliNav.selection), so no second bar ever overlaps.
+        bottomNavigationBar: widget.onNavigate == null
             ? StudliNav(selected: 0, onSelected: navigate)
             : null,
       ),

@@ -8,7 +8,6 @@ import '../core/models.dart';
 import '../core/indexer.dart';
 import '../core/platform_bridge.dart';
 import 'design.dart';
-import 'package:liquid_glass_widgets/liquid_glass_widgets.dart';
 import 'import_page.dart';
 import 'note_editor.dart';
 import 'subject_forms.dart';
@@ -193,6 +192,18 @@ class _ReaderPageState extends State<ReaderPage>
   int passwordAttempts = 0;
   bool horizontalPages = false;
   bool chromeVisible = true;
+  final dockKey = GlobalKey();
+  double dockHeight = 0;
+  void measureDock() {
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      final box = dockKey.currentContext?.findRenderObject() as RenderBox?;
+      if (box == null || !box.hasSize) return;
+      if (box.size.height != dockHeight) {
+        setState(() => dockHeight = box.size.height);
+      }
+    });
+  }
   late final viewport = AnimationController.unbounded(vsync: this);
   Matrix4? viewportFrom, viewportTo;
   bool viewportPdf = false;
@@ -848,6 +859,10 @@ class _ReaderPageState extends State<ReaderPage>
           56.0,
           140.0,
         );
+    final chrome =
+        chromeVisible || MediaQuery.accessibleNavigationOf(context);
+    final statusTop = MediaQuery.paddingOf(context).top;
+    measureDock();
     return PopScope(
       canPop: true,
       onPopInvokedWithResult: (didPop, _) {
@@ -857,259 +872,305 @@ class _ReaderPageState extends State<ReaderPage>
         }
       },
       child: Scaffold(
-        appBar: PreferredSize(
-          preferredSize: Size.fromHeight(toolbarHeight),
-          child: ReaderChrome(
-            visible:
-                chromeVisible || MediaQuery.accessibleNavigationOf(context),
-            direction: -1,
-            child: AppBar(
-              toolbarHeight: toolbarHeight,
-              leading: SketchButton(
-                Sketch.back,
-                label: 'Back',
-                onPressed: back,
-              ),
-              title: Column(
-                children: [
-                  Text(
-                    item.title,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: Theme.of(
-                      context,
-                    ).textTheme.titleMedium?.copyWith(fontSize: 15),
-                  ),
-                  Text(
-                    '${item.subjectName} · ${item.type == 'image'
-                        ? 'Image'
-                        : total == 0
-                        ? 'PDF'
-                        : '$total ${total == 1 ? 'page' : 'pages'}'}',
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: Theme.of(context).textTheme.bodyMedium,
-                  ),
-                ],
-              ),
-              actions: [
-                if (item.type == 'pdf')
-                  AppIconButton(
-                    icon: horizontalPages ? AppIcons.arrowsV : AppIcons.arrowsH,
-                    semanticLabel: horizontalPages
-                        ? 'Scroll pages vertically'
-                        : 'Flip pages horizontally',
-                    onPressed: () {
-                      pdfGestureEpoch++;
-                      setState(() => horizontalPages = !horizontalPages);
-                      pdf.invalidate();
-                      WidgetsBinding.instance.addPostFrameCallback((_) {
-                        if (!mounted || !pdf.isReady) return;
-                        final matrix = pdf.calcMatrixForFit(pageNumber: page);
-                        if (matrix != null) {
-                          animateViewport(matrix, document: true);
-                        }
-                      });
-                    },
-                  ),
-                if (item.type == 'pdf')
-                  SketchButton(
-                    Sketch.search,
-                    label: 'Find in this PDF',
-                    onPressed: () => setState(() => showFind = !showFind),
-                  ),
-                SketchButton(
-                  Sketch.heart,
-                  label: item.favorite
-                      ? 'Remove from favorites'
-                      : 'Add to favorites',
-                  filled: item.favorite,
-                  onPressed: () =>
-                      toggleFavoriteWithUndo(context, widget.store, item),
-                ),
-                SketchButton(
-                  Sketch.more,
-                  label: 'File actions',
-                  onPressed: () => materialActions(
-                    context,
-                    widget.store,
-                    widget.indexer,
-                    item,
-                    onDeleted: back,
-                    onChrome: toggleChrome,
-                    onZoom: item.type != 'pdf'
-                        ? null
-                        : () {
-                            if (!pdf.isReady) return;
-                            final fit = fitZoom(page);
-                            animateViewport(
-                              pdf.currentZoom > fit * (1 + Motion.fitTolerance)
-                                  ? pdf.calcMatrixForFit(pageNumber: page)!
-                                  : pdf.calcMatrixFor(
-                                      pdf.centerPosition,
-                                      zoom:
-                                          pdf.currentZoom <=
-                                              fit * (1 + Motion.fitTolerance)
-                                          ? fit * 2
-                                          : fit,
-                                    ),
-                              document: true,
-                            );
-                          },
-                  ),
-                ),
-              ],
-            ),
-          ),
-        ),
         body: Stack(
           fit: StackFit.expand,
           children: [
-            checking
-                ? const Center(
-                    child: DelayedLoader(child: CircularProgressIndicator()),
-                  )
-                : missing
-                ? ListView(
-                    children: [
-                      EmptyState(
-                        title: 'This file is unavailable.',
-                        body:
-                            'Studli can no longer open ${item.filename}. Your other subjects and files are still here.',
-                        icon: Sketch.pdf,
-                        action: PressScale(
-                          child: FilledButton(
-                            onPressed: relink,
-                            child: const Text('Choose this file again'),
+            AnimatedPadding(
+              duration: Motion.time(context, Motion.chrome),
+              curve: Curves.fastEaseInToSlowEaseOut,
+              padding: EdgeInsets.only(
+                top: chrome ? statusTop + toolbarHeight : 0,
+                bottom: chrome ? dockHeight : 0,
+              ),
+              child: Stack(
+                fit: StackFit.expand,
+                children: [
+                  checking
+                      ? const Center(
+                          child: DelayedLoader(
+                            child: CircularProgressIndicator(),
                           ),
-                        ),
-                      ),
-                      PressScale(
-                        child: TextButton(
-                          onPressed: () => materialActions(
-                            context,
-                            widget.store,
-                            widget.indexer,
-                            item,
-                            onDeleted: back,
-                          ),
-                          child: const Text('Remove missing item'),
-                        ),
-                      ),
-                    ],
-                  )
-                : item.type == 'pdf'
-                ? Row(
-                    children: [
-                      Expanded(
-                        child: Column(
+                        )
+                      : missing
+                      ? ListView(
                           children: [
-                            if (showFind && !wide)
+                            EmptyState(
+                              title: 'This file is unavailable.',
+                              body:
+                                  'Studli can no longer open ${item.filename}. Your other subjects and files are still here.',
+                              icon: Sketch.pdf,
+                              action: PressScale(
+                                child: FilledButton(
+                                  onPressed: relink,
+                                  child: const Text('Choose this file again'),
+                                ),
+                              ),
+                            ),
+                            PressScale(
+                              child: TextButton(
+                                onPressed: () => materialActions(
+                                  context,
+                                  widget.store,
+                                  widget.indexer,
+                                  item,
+                                  onDeleted: back,
+                                ),
+                                child: const Text('Remove missing item'),
+                              ),
+                            ),
+                          ],
+                        )
+                      : item.type == 'pdf'
+                      ? Row(
+                          children: [
+                            Expanded(
+                              child: Column(
+                                children: [
+                                  if (showFind && !wide)
+                                    SizedBox(
+                                      height: 220,
+                                      child: Padding(
+                                        padding: const EdgeInsets.all(16),
+                                        child: tools(),
+                                      ),
+                                    ),
+                                  Expanded(child: pdfSurface()),
+                                ],
+                              ),
+                            ),
+                            if (wide)
                               SizedBox(
-                                height: 220,
+                                width: 250,
                                 child: Padding(
-                                  padding: const EdgeInsets.all(16),
+                                  padding: const EdgeInsets.all(20),
                                   child: tools(),
                                 ),
                               ),
-                            Expanded(child: pdfSurface()),
                           ],
+                        )
+                      : MotionImageViewer(
+                          store: widget.store,
+                          item: item,
+                          controller: imageTransform,
+                          onDismiss: back,
+                          onToggleChrome: toggleChrome,
+                          onInteraction: readingInteraction,
+                          onChanged: (next) {
+                            setState(() => item = next);
+                            widget.store.setSetting('resumeItem', next.id);
+                          },
                         ),
+                  if (!chromeVisible)
+                    Positioned(
+                      right: 8,
+                      bottom: 8 + MediaQuery.paddingOf(context).bottom,
+                      child: SketchButton(
+                        Sketch.more,
+                        label: chromeVisible
+                            ? 'Hide reader controls'
+                            : 'Show reader controls',
+                        onPressed: toggleChrome,
                       ),
-                      if (wide)
-                        SizedBox(
-                          width: 250,
-                          child: Padding(
-                            padding: const EdgeInsets.all(20),
-                            child: tools(),
-                          ),
-                        ),
-                    ],
-                  )
-                : MotionImageViewer(
-                    store: widget.store,
-                    item: item,
-                    controller: imageTransform,
-                    onDismiss: back,
-                    onToggleChrome: toggleChrome,
-                    onInteraction: readingInteraction,
-                    onChanged: (next) {
-                      setState(() => item = next);
-                      widget.store.setSetting('resumeItem', next.id);
-                    },
-                  ),
-            if (!chromeVisible)
-              Positioned(
-                right: 8,
-                bottom: 8,
-                child: SketchButton(
-                  Sketch.more,
-                  label: chromeVisible
-                      ? 'Hide reader controls'
-                      : 'Show reader controls',
-                  onPressed: toggleChrome,
+                    ),
+                ],
+              ),
+            ),
+            Positioned(
+              top: 0,
+              left: 0,
+              right: 0,
+              child: IgnorePointer(
+                child: AnimatedOpacity(
+                  opacity: chrome ? 1 : 0,
+                  duration: Motion.time(context, Motion.chrome),
+                  curve: Curves.fastEaseInToSlowEaseOut,
+                  child: _ReaderFade(solid: statusTop + toolbarHeight),
                 ),
               ),
-          ],
-        ),
-        bottomNavigationBar: ReaderChrome(
-          visible: chromeVisible || MediaQuery.accessibleNavigationOf(context),
-          direction: 1,
-          child: SafeArea(
-            child: Padding(
-              padding: const EdgeInsets.fromLTRB(20, 8, 20, 16),
-              child: DecoratedBox(
-                decoration: BoxDecoration(
-                  borderRadius: BorderRadius.circular(32),
-                  boxShadow: [
-                    BoxShadow(
-                      color: Colors.black.withValues(
-                        alpha: Theme.of(context).brightness == Brightness.dark
-                            ? .35
-                            : .12,
+            ),
+            Positioned(
+              top: 0,
+              left: 0,
+              right: 0,
+              child: ReaderChrome(
+                visible: chrome,
+                direction: -1,
+                child: AppBar(
+                  toolbarHeight: toolbarHeight,
+                  leading: SketchButton(
+                    Sketch.back,
+                    label: 'Back',
+                    onPressed: back,
+                  ),
+                  title: Column(
+                    children: [
+                      Text(
+                        item.title,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: Theme.of(
+                          context,
+                        ).textTheme.titleMedium?.copyWith(fontSize: 15),
                       ),
-                      blurRadius: 18,
-                      offset: const Offset(0, 6),
-                      spreadRadius: -2,
+                      Text(
+                        '${item.subjectName} · ${item.type == 'image'
+                            ? 'Image'
+                            : total == 0
+                            ? 'PDF'
+                            : '$total ${total == 1 ? 'page' : 'pages'}'}',
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: Theme.of(context).textTheme.bodyMedium,
+                      ),
+                    ],
+                  ),
+                  actions: [
+                    if (item.type == 'pdf')
+                      AppIconButton(
+                        icon: horizontalPages
+                            ? AppIcons.arrowsV
+                            : AppIcons.arrowsH,
+                        semanticLabel: horizontalPages
+                            ? 'Scroll pages vertically'
+                            : 'Flip pages horizontally',
+                        onPressed: () {
+                          pdfGestureEpoch++;
+                          setState(() => horizontalPages = !horizontalPages);
+                          pdf.invalidate();
+                          WidgetsBinding.instance.addPostFrameCallback((_) {
+                            if (!mounted || !pdf.isReady) return;
+                            final matrix = pdf.calcMatrixForFit(
+                              pageNumber: page,
+                            );
+                            if (matrix != null) {
+                              animateViewport(matrix, document: true);
+                            }
+                          });
+                        },
+                      ),
+                    if (item.type == 'pdf')
+                      SketchButton(
+                        Sketch.search,
+                        label: 'Find in this PDF',
+                        onPressed: () => setState(() => showFind = !showFind),
+                      ),
+                    SketchButton(
+                      Sketch.heart,
+                      label: item.favorite
+                          ? 'Remove from favorites'
+                          : 'Add to favorites',
+                      filled: item.favorite,
+                      onPressed: () =>
+                          toggleFavoriteWithUndo(context, widget.store, item),
+                    ),
+                    SketchButton(
+                      Sketch.more,
+                      label: 'File actions',
+                      onPressed: () => materialActions(
+                        context,
+                        widget.store,
+                        widget.indexer,
+                        item,
+                        onDeleted: back,
+                        onChrome: toggleChrome,
+                        onZoom: item.type != 'pdf'
+                            ? null
+                            : () {
+                                if (!pdf.isReady) return;
+                                final fit = fitZoom(page);
+                                animateViewport(
+                                  pdf.currentZoom > fit * (1 + Motion.fitTolerance)
+                                      ? pdf.calcMatrixForFit(pageNumber: page)!
+                                      : pdf.calcMatrixFor(
+                                          pdf.centerPosition,
+                                          zoom:
+                                              pdf.currentZoom <=
+                                                  fit * (1 + Motion.fitTolerance)
+                                              ? fit * 2
+                                              : fit,
+                                        ),
+                                  document: true,
+                                );
+                              },
+                      ),
                     ),
                   ],
                 ),
-                child: GlassContainer(
-                  useOwnLayer: true,
-                  shape: const LiquidRoundedSuperellipse(borderRadius: 32),
-                  settings: LiquidGlassSettings(
-                    thickness: 26,
-                    blur: 4,
-                    refractiveIndex: 1.25,
-                    chromaticAberration: 0.28,
-                    glassColor: Theme.of(context).colorScheme.surface
-                        .withValues(
-                          alpha: Theme.of(context).brightness == Brightness.dark
-                              ? .82
-                              : .90,
-                        ),
-                  ),
+              ),
+            ),
+            Positioned(
+              left: 0,
+              right: 0,
+              bottom: 0,
+              child: ReaderChrome(
+                visible: chrome,
+                direction: 1,
+                child: SafeArea(
+                  key: dockKey,
                   child: Padding(
-                    padding: const EdgeInsets.symmetric(
-                      horizontal: 8,
-                      vertical: 4,
-                    ),
-                    child: item.type == 'pdf'
-                        ? MediaQuery.textScalerOf(context).scale(13) > 20
-                              ? Column(
-                                  mainAxisSize: MainAxisSize.min,
-                                  children: [
-                                    Padding(
-                                      padding: const EdgeInsets.only(top: 8),
-                                      child: Text(
-                                        hasMatches
-                                            ? matchPosition
-                                            : 'Read at your pace',
-                                        textAlign: TextAlign.center,
-                                        style: const TextStyle(fontSize: 13),
-                                      ),
-                                    ),
-                                    Row(
+                    padding: const EdgeInsets.fromLTRB(20, 8, 20, 16),
+                    child: StudliFrost(
+                      radius: 32,
+                      child: Padding(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 8,
+                          vertical: 4,
+                        ),
+                        child: item.type == 'pdf'
+                            ? MediaQuery.textScalerOf(context).scale(13) > 20
+                                  ? Column(
+                                      mainAxisSize: MainAxisSize.min,
+                                      children: [
+                                        Padding(
+                                          padding: const EdgeInsets.only(
+                                            top: 8,
+                                          ),
+                                          child: Text(
+                                            hasMatches
+                                                ? matchPosition
+                                                : 'Read at your pace',
+                                            textAlign: TextAlign.center,
+                                            style: const TextStyle(
+                                              fontSize: 13,
+                                            ),
+                                          ),
+                                        ),
+                                        Row(
+                                          children: [
+                                            SketchButton(
+                                              Sketch.back,
+                                              label: 'Previous match',
+                                              onPressed: !hasMatches
+                                                  ? null
+                                                  : () => nextMatch(-1),
+                                            ),
+                                            Expanded(
+                                              child: PressScale(
+                                                child: TextButton(
+                                                  onPressed: total == 0
+                                                      ? null
+                                                      : jump,
+                                                  child: Text(
+                                                    total == 0
+                                                        ? 'Opening…'
+                                                        : '$page / $total',
+                                                    textAlign: TextAlign.center,
+                                                  ),
+                                                ),
+                                              ),
+                                            ),
+                                            SketchButton(
+                                              Sketch.arrow,
+                                              label: 'Next match',
+                                              onPressed: !hasMatches
+                                                  ? null
+                                                  : () => nextMatch(1),
+                                            ),
+                                          ],
+                                        ),
+                                      ],
+                                    )
+                                  : Row(
                                       children: [
                                         SketchButton(
                                           Sketch.back,
@@ -1119,17 +1180,13 @@ class _ReaderPageState extends State<ReaderPage>
                                               : () => nextMatch(-1),
                                         ),
                                         Expanded(
-                                          child: PressScale(
-                                            child: TextButton(
-                                              onPressed: total == 0
-                                                  ? null
-                                                  : jump,
-                                              child: Text(
-                                                total == 0
-                                                    ? 'Opening…'
-                                                    : '$page / $total',
-                                                textAlign: TextAlign.center,
-                                              ),
+                                          child: Text(
+                                            hasMatches
+                                                ? matchPosition
+                                                : 'Read at your pace',
+                                            textAlign: TextAlign.center,
+                                            style: const TextStyle(
+                                              fontSize: 13,
                                             ),
                                           ),
                                         ),
@@ -1140,106 +1197,109 @@ class _ReaderPageState extends State<ReaderPage>
                                               ? null
                                               : () => nextMatch(1),
                                         ),
-                                      ],
-                                    ),
-                                  ],
-                                )
-                              : Row(
-                                  children: [
-                                    SketchButton(
-                                      Sketch.back,
-                                      label: 'Previous match',
-                                      onPressed: !hasMatches
-                                          ? null
-                                          : () => nextMatch(-1),
-                                    ),
-                                    Expanded(
-                                      child: Text(
-                                        hasMatches
-                                            ? matchPosition
-                                            : 'Read at your pace',
-                                        textAlign: TextAlign.center,
-                                        style: const TextStyle(fontSize: 13),
-                                      ),
-                                    ),
-                                    SketchButton(
-                                      Sketch.arrow,
-                                      label: 'Next match',
-                                      onPressed: !hasMatches
-                                          ? null
-                                          : () => nextMatch(1),
-                                    ),
-                                    PressScale(
-                                      child: TextButton(
-                                        onPressed: total == 0 ? null : jump,
-                                        child: Text(
-                                          total == 0
-                                              ? 'Opening…'
-                                              : '$page / $total',
+                                        PressScale(
+                                          child: TextButton(
+                                            onPressed: total == 0
+                                                ? null
+                                                : jump,
+                                            child: Text(
+                                              total == 0
+                                                  ? 'Opening…'
+                                                  : '$page / $total',
+                                            ),
+                                          ),
                                         ),
+                                      ],
+                                    )
+                            : Wrap(
+                                alignment: WrapAlignment.center,
+                                crossAxisAlignment: WrapCrossAlignment.center,
+                                children: [
+                                  AppIconButton(
+                                    icon: AppIcons.minus,
+                                    semanticLabel: 'Zoom out',
+                                    onPressed: () => animateViewport(
+                                      Matrix4.diagonal3Values(
+                                        (imageTransform.value
+                                                    .getMaxScaleOnAxis() /
+                                                1.3)
+                                            .clamp(1, 6),
+                                        (imageTransform.value
+                                                    .getMaxScaleOnAxis() /
+                                                1.3)
+                                            .clamp(1, 6),
+                                        1,
                                       ),
                                     ),
-                                  ],
-                                )
-                        : Wrap(
-                            alignment: WrapAlignment.center,
-                            crossAxisAlignment: WrapCrossAlignment.center,
-                            children: [
-                              AppIconButton(
-                                icon: AppIcons.minus,
-                                semanticLabel: 'Zoom out',
-                                onPressed: () => animateViewport(
-                                  Matrix4.diagonal3Values(
-                                    (imageTransform.value.getMaxScaleOnAxis() /
-                                            1.3)
-                                        .clamp(1, 6),
-                                    (imageTransform.value.getMaxScaleOnAxis() /
-                                            1.3)
-                                        .clamp(1, 6),
-                                    1,
                                   ),
-                                ),
-                              ),
-                              ListenableBuilder(
-                                listenable: imageTransform,
-                                builder: (context, _) => Text(
-                                  '${(imageTransform.value.getMaxScaleOnAxis() * 100).round()}%',
-                                ),
-                              ),
-                              AppIconButton(
-                                icon: AppIcons.add,
-                                semanticLabel: 'Zoom in',
-                                onPressed: () => animateViewport(
-                                  Matrix4.diagonal3Values(
-                                    (imageTransform.value.getMaxScaleOnAxis() *
-                                            1.3)
-                                        .clamp(1, 6),
-                                    (imageTransform.value.getMaxScaleOnAxis() *
-                                            1.3)
-                                        .clamp(1, 6),
-                                    1,
+                                  ListenableBuilder(
+                                    listenable: imageTransform,
+                                    builder: (context, _) => Text(
+                                      '${(imageTransform.value.getMaxScaleOnAxis() * 100).round()}%',
+                                    ),
                                   ),
-                                ),
+                                  AppIconButton(
+                                    icon: AppIcons.add,
+                                    semanticLabel: 'Zoom in',
+                                    onPressed: () => animateViewport(
+                                      Matrix4.diagonal3Values(
+                                        (imageTransform.value
+                                                    .getMaxScaleOnAxis() *
+                                                1.3)
+                                            .clamp(1, 6),
+                                        (imageTransform.value
+                                                    .getMaxScaleOnAxis() *
+                                                1.3)
+                                            .clamp(1, 6),
+                                        1,
+                                      ),
+                                    ),
+                                  ),
+                                  PressScale(
+                                    child: TextButton(
+                                      onPressed: () =>
+                                          animateViewport(Matrix4.identity()),
+                                      child: const Text('Fit'),
+                                    ),
+                                  ),
+                                  PressScale(
+                                    child: TextButton(
+                                      onPressed: extracted,
+                                      child: const Text('View extracted text'),
+                                    ),
+                                  ),
+                                ],
                               ),
-                              PressScale(
-                                child: TextButton(
-                                  onPressed: () =>
-                                      animateViewport(Matrix4.identity()),
-                                  child: const Text('Fit'),
-                                ),
-                              ),
-                              PressScale(
-                                child: TextButton(
-                                  onPressed: extracted,
-                                  child: const Text('View extracted text'),
-                                ),
-                              ),
-                            ],
-                          ),
+                      ),
+                    ),
                   ),
                 ),
               ),
             ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class _ReaderFade extends StatelessWidget {
+  final double solid;
+  const _ReaderFade({required this.solid});
+  @override
+  Widget build(BuildContext context) {
+    const tail = 46.0;
+    final surface = Theme.of(context).colorScheme.surface;
+    return SizedBox(
+      height: solid + tail,
+      width: double.infinity,
+      child: DecoratedBox(
+        decoration: BoxDecoration(
+          gradient: LinearGradient(
+            begin: Alignment.topCenter,
+            end: Alignment.bottomCenter,
+            colors: [surface, surface, surface.withValues(alpha: 0)],
+            stops: [0, solid / (solid + tail), 1],
           ),
         ),
       ),

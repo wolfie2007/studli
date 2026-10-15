@@ -654,7 +654,12 @@ class SearchPageState extends State<SearchPage> {
             ),
           ),
       ],
-      SizedBox(height: 110 + MediaQuery.viewInsetsOf(context).bottom),
+      SizedBox(
+        height:
+            112 +
+            MediaQuery.paddingOf(context).bottom +
+            MediaQuery.viewInsetsOf(context).bottom,
+      ),
     ];
     final body = ListView.builder(
       controller: widget.scrollController,

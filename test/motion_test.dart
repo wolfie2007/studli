@@ -57,10 +57,23 @@ class _PagerFixtureState extends State<_PagerFixture>
       ),
       bottomNavigationBar: StudliNav(
         selected: selected,
+        progress: progress,
         onSelected: (i) {
           setState(() => selected = i);
           progress.animateWith(
             Motion.simulation(progress.value, i.toDouble(), progress.velocity),
+          );
+        },
+        onDragStart: () {
+          progress.stop();
+          lock.value = true;
+        },
+        onDragUpdate: (target) => progress.value = target,
+        onDragEnd: (target, velocity) {
+          lock.value = false;
+          setState(() => selected = target);
+          progress.animateWith(
+            Motion.simulation(progress.value, target.toDouble(), velocity),
           );
         },
       ),
@@ -144,6 +157,44 @@ void main() {
       await tester.pumpAndSettle();
       expect(key.currentState!.selected, 1);
       expect(find.bySemanticsLabel('Search'), findsWidgets);
+      await tester.pumpWidget(const SizedBox.shrink());
+    },
+  );
+  testWidgets(
+    'nav bar drag scrubs the shared pager and release projects the tab',
+    (tester) async {
+      tester.view.physicalSize = const Size(390, 844);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+      final key = GlobalKey<_PagerFixtureState>();
+      await tester.pumpWidget(_PagerFixture(key: key));
+      final bar = tester.getRect(find.byType(StudliNav));
+      // Cell 0 centre: side margin 20, indicator inset 3.5, four equal cells.
+      final start = Offset(bar.left + 66, bar.center.dy);
+      final pageZeroAtRest = tester.getTopLeft(find.text('root 0')).dx;
+      final gesture = await tester.startGesture(start);
+      await gesture.moveBy(const Offset(25, 0));
+      await tester.pump();
+      await gesture.moveBy(const Offset(18, 0));
+      await tester.pump();
+      expect(key.currentState!.lock.value, isTrue);
+      expect(key.currentState!.progress.value, greaterThan(.5));
+      expect(
+        tester.getTopLeft(find.text('root 0')).dx,
+        lessThan(pageZeroAtRest - 100),
+        reason: 'the pager must scrub live with the nav drag',
+      );
+      await tester.pump(const Duration(milliseconds: 500));
+      await gesture.up();
+      await tester.pumpAndSettle();
+      expect(key.currentState!.lock.value, isFalse);
+      expect(key.currentState!.selected, 1);
+      expect(key.currentState!.progress.value, closeTo(1, .01));
+      await tester.flingFrom(start, const Offset(120, 0), 1500);
+      await tester.pumpAndSettle();
+      expect(key.currentState!.selected, 3);
+      expect(tester.takeException(), isNull);
       await tester.pumpWidget(const SizedBox.shrink());
     },
   );
@@ -272,6 +323,100 @@ void main() {
       await tester.pumpAndSettle();
       expect(find.text('Open route'), findsOneWidget);
       expect(find.text('Destination'), findsNothing);
+      expect(tester.takeException(), isNull);
+    },
+  );
+  testWidgets(
+    'container route grows from the source bounds, settles full screen, and '
+    'shrinks back on pop',
+    (tester) async {
+      late ContainerRoute<void> route;
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: libraryTheme(Brightness.light),
+          home: Builder(
+            builder: (context) => Scaffold(
+              body: Center(
+                child: TextButton(
+                  onPressed: () {
+                    route = ContainerRoute<void>(
+                      sourceBounds: const Rect.fromLTWH(24, 200, 300, 80),
+                      builder: (_) => const Scaffold(
+                        body: Center(child: Text('Opened')),
+                      ),
+                    );
+                    Navigator.push(context, route);
+                  },
+                  child: const Text('Open'),
+                ),
+              ),
+            ),
+          ),
+        ),
+      );
+      await tester.tap(find.text('Open'));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 16));
+      expect(tester.getSize(find.byType(OverflowBox)).height, lessThan(200));
+      expect(
+        find.byWidgetPredicate(
+          (w) =>
+              w is ColoredBox &&
+              w.color.a > .01 &&
+              w.color.r == 0 &&
+              w.color.g == 0 &&
+              w.color.b == 0,
+        ),
+        findsNothing,
+      );
+      await tester.pumpAndSettle();
+      expect(
+        tester.getSize(find.byType(OverflowBox)),
+        const Size(800, 600),
+      );
+      tester.state<NavigatorState>(find.byType(Navigator)).pop();
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 180));
+      expect(tester.getSize(find.byType(OverflowBox)).height, lessThan(400));
+      await tester.pumpAndSettle();
+      expect(find.text('Opened'), findsNothing);
+      expect(tester.takeException(), isNull);
+    },
+  );
+  testWidgets(
+    'container route degrades to a plain fade in the lite tier',
+    (tester) async {
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: libraryTheme(Brightness.light),
+          builder: (context, child) => MotionScope(lite: true, child: child!),
+          home: Builder(
+            builder: (context) => Scaffold(
+              body: Center(
+                child: TextButton(
+                  onPressed: () {
+                    Navigator.push(
+                      context,
+                      ContainerRoute<void>(
+                        sourceBounds: const Rect.fromLTWH(24, 200, 300, 80),
+                        builder: (_) => const Scaffold(
+                          body: Center(child: Text('Opened')),
+                        ),
+                      ),
+                    );
+                  },
+                  child: const Text('Open'),
+                ),
+              ),
+            ),
+          ),
+        ),
+      );
+      await tester.tap(find.text('Open'));
+      await tester.pumpAndSettle();
+      expect(find.text('Opened'), findsOneWidget);
+      expect(find.byType(OverflowBox), findsNothing);
+      expect(find.byType(ClipRRect), findsNothing);
       expect(tester.takeException(), isNull);
     },
   );

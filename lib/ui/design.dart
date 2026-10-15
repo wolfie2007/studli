@@ -3,12 +3,13 @@ import 'package:flutter/material.dart';
 import 'dart:io';
 import 'package:flutter/services.dart';
 import 'package:flutter_svg/flutter_svg.dart';
+import 'package:google_sign_in/google_sign_in.dart';
 import '../core/library_store.dart';
 import 'app_icon.dart';
 import 'motion.dart';
-import 'package:liquid_glass_widgets/liquid_glass_widgets.dart';
 export 'motion.dart';
 export 'app_icon.dart';
+export 'nav_bar.dart';
 
 const paper = Color(0xfffffefc),
     ink = Color(0xff191817),
@@ -778,193 +779,10 @@ class SearchEntry extends StatelessWidget {
   );
 }
 
-/// The four nav items the bar always shows.
-List<GlassTab> _buildNavTabs(bool searchBadge) {
-  return [
-    GlassTab(
-      icon: AppIcon(AppIcons.library),
-      activeIcon: AppIcon(AppIcons.libraryActive),
-      semanticLabel: 'Library',
-    ),
-    GlassTab(
-      icon: _BadgeIcon(icon: AppIcons.search, badge: searchBadge),
-      activeIcon: _BadgeIcon(
-        icon: AppIcons.searchActive,
-        badge: searchBadge,
-        active: true,
-      ),
-      semanticLabel: 'Search',
-    ),
-    GlassTab(
-      icon: AppIcon(AppIcons.star),
-      activeIcon: AppIcon(AppIcons.starFilled),
-      semanticLabel: 'Favorites',
-    ),
-    GlassTab(
-      icon: AppIcon(AppIcons.settings),
-      activeIcon: AppIcon(AppIcons.settingsActive),
-      semanticLabel: 'Settings',
-    ),
-  ];
-}
+/// The tab bar itself lives in `nav_bar.dart` — `StudliNav`, `StudliFrost`
+/// and friends are exported from this library for the whole app.
 
-/// Search-tab icon with an optional notification dot.
-/// Uses AnimatedScale + AnimatedOpacity for a spring-quality entrance/exit.
-class _BadgeIcon extends StatelessWidget {
-  const _BadgeIcon({
-    required this.icon,
-    required this.badge,
-    this.active = false,
-  });
-  final AppIcons icon;
-  final bool badge;
-  final bool active;
 
-  @override
-  Widget build(BuildContext context) {
-    return Stack(
-      clipBehavior: Clip.none,
-      children: [
-        AppIcon(icon),
-        PositionedDirectional(
-          top: -4,
-          end: -4,
-          child: AnimatedScale(
-            scale: badge ? 1.0 : 0.9,
-            duration: badge ? Motion.badgeIn : Motion.badgeOut,
-            curve: Curves.easeOut,
-            child: AnimatedOpacity(
-              opacity: badge ? 1.0 : 0.0,
-              duration: badge ? Motion.badgeIn : Motion.badgeOut,
-              child: Container(
-                width: 6,
-                height: 6,
-                decoration: BoxDecoration(
-                  color: active
-                      ? const Color(0xFFFFFFFF)
-                      : Theme.of(context).colorScheme.error,
-                  shape: BoxShape.circle,
-                ),
-              ),
-            ),
-          ),
-        ),
-      ],
-    );
-  }
-}
-
-/// Shell-facing wrapper around [GlassTabBar.bottom].
-///
-/// Visibility is driven by [visible]; the bar slides off-screen when hidden.
-/// Keyboard handling is NOT done here — [library_shell.dart] positions this
-/// widget above the system keyboard via `MediaQuery.viewInsetsOf`, which means
-/// the bar glides above the keyboard as it opens/closes with zero extra code.
-class StudliNav extends StatelessWidget {
-  const StudliNav({
-    super.key,
-    required this.selected,
-    required this.onSelected,
-    this.scrollController,
-    this.searchBadge = false,
-    this.visible = true,
-  });
-
-  final int selected;
-  final ValueChanged<int> onSelected;
-  final ScrollController? scrollController;
-  final bool searchBadge;
-  final bool visible;
-
-  @override
-  Widget build(BuildContext context) {
-    return IgnorePointer(
-      ignoring: !visible,
-      child: ExcludeSemantics(
-        excluding: !visible,
-        child: AnimatedSlide(
-          offset: visible ? Offset.zero : const Offset(0, 1.5),
-          duration: visible ? Motion.navIn : Motion.navOut,
-          curve: visible ? Curves.easeOutQuart : Curves.easeInCubic,
-          child: SafeArea(
-            top: false,
-            child: GlassTabBar.bottom(
-              selectedIndex: selected.clamp(0, 3),
-              onTabSelected: onSelected,
-
-              // ── RENDERER ─────────────────────────────────────────────
-              // Force premium path: Impeller 3D renderer with full Snell
-              // refraction, Fresnel physics, rimShade, rimLight, edgeAbsorption.
-              // On Standard the bar was just a BackdropFilter pill — no bending.
-              // Lite tier and reduced motion opt out of the 3D shader.
-              quality: MotionScope.liteOf(context) || Motion.reduced(context)
-                  ? GlassQuality.standard
-                  : GlassQuality.premium,
-
-              // ── BAR CAPSULE GLASS ─────────────────────────────────────
-              // iOS 27-calibrated settings. rimShade/rimLight are the visible
-              // "light bending outline" on the capsule rim. fresnelStrength
-              // controls the physics-based edge glow. edgeAbsorption darkens
-              // the meniscus rim (Beer-Lambert, gives the 3D lens depth look).
-              settings: const LiquidGlassSettings(
-                glassColor: Color(0x26FFFFFF),
-                refractiveIndex: 1.24,
-                chromaticAberration: 0.02,
-                blur: 4,
-                thickness: 30,
-                rimShade: 0.85,
-                rimShadeEnds: 0.2,
-                rimLight: 0.7,
-                edgeAbsorption: 0.04,
-                fresnelStrength: 0.9,
-                lightIntensity: 0.25,
-                saturation: 1.8,
-              ),
-              // Blend adjacent glass layers organically (works with Impeller).
-              blendAmount: 20,
-              groupBackdrop: true,
-              // Bar tint reacts to content brightness behind it.
-              adaptiveBrightness: true,
-
-              // ── INDICATOR BLOB ────────────────────────────────────────
-              // Near-symmetric expansion so JellyClipper can stretch
-              // horizontally during fast swipes (iOS pill-stretch) and
-              // snap to a circle at rest.
-              indicatorExpansion: const EdgeInsets.symmetric(
-                horizontal: 8,
-                vertical: 7,
-              ),
-              // 0.28 — subtle capsule-warp at blob edges without distorting
-              // the jelly motion shape during fast slides.
-              indicatorPinchStrength: 0.28,
-              // Indicator has stronger lens depth than the bar.
-              indicatorSettings: const LiquidGlassSettings(
-                refractiveIndex: 1.28,
-                chromaticAberration: 0.05,
-                thickness: 28,
-                blur: 6,
-                rimShade: 1.0,
-                rimShadeEnds: 0.2,
-                rimLight: 0.9,
-                edgeAbsorption: 0.05,
-                fresnelStrength: 1.0,
-                lightIntensity: 0.15,
-              ),
-
-              // ── ICON & INTERACTION ────────────────────────────────────
-              magnification: 1.18,
-              pressScale: 1.05,
-              maskingQuality: MaskingQuality.high,
-              interactionBehavior: GlassInteractionBehavior.full,
-
-              tabs: _buildNavTabs(searchBadge),
-            ),
-          ),
-        ),
-      ),
-    );
-  }
-}
 
 Future<T?> sheet<T>(BuildContext context, Widget child) async {
   final navigator = Navigator.of(context);
@@ -1078,8 +896,25 @@ void feedback(BuildContext context, String message, {SnackBarAction? action}) =>
           dismissDirection: DismissDirection.horizontal,
         ),
       );
-String readableError(Object error) => error is PlatformException
-    ? error.message ?? 'This action could not finish.'
-    : error is FormatException
-    ? error.message
-    : 'This operation could not finish. Your saved library is retained. Try again.';
+String readableError(Object error) {
+  if (error is GoogleSignInException) {
+    return switch (error.code) {
+      GoogleSignInExceptionCode.canceled => 'Google sign-in was canceled.',
+      GoogleSignInExceptionCode.interrupted =>
+        'Google sign-in was interrupted. Try again.',
+      GoogleSignInExceptionCode.uiUnavailable =>
+        'Google sign-in could not open here. If this is a school account, connect from the profile where the account is signed in.',
+      GoogleSignInExceptionCode.userMismatch =>
+        'A different Google account was chosen. Try connecting again.',
+      GoogleSignInExceptionCode.clientConfigurationError ||
+      GoogleSignInExceptionCode.providerConfigurationError =>
+        'Google sign-in is not set up correctly right now.',
+      _ => 'Google sign-in could not finish. Try again.',
+    };
+  }
+  return error is PlatformException
+      ? error.message ?? 'This action could not finish.'
+      : error is FormatException
+      ? error.message
+      : 'This operation could not finish. Your saved library is retained. Try again.';
+}

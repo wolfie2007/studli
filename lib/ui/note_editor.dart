@@ -1,7 +1,6 @@
 import 'dart:async';
 import 'dart:convert';
 import 'package:flutter/material.dart';
-import 'package:liquid_glass_widgets/liquid_glass_widgets.dart';
 import '../core/library_store.dart';
 import '../core/models.dart';
 import '../core/platform_bridge.dart';
@@ -993,9 +992,10 @@ class _NoteEditorPageState extends State<NoteEditorPage>
                 ),
               ),
             ),
-      bottomNavigationBar: AnimatedPadding(
-        duration: Motion.time(context, const Duration(milliseconds: 250)),
-        curve: Curves.fastEaseInToSlowEaseOut,
+      // Keyboard tracking is per-frame and exact: plain Padding follows
+      // viewInsets 1:1, so the bar rides the keyboard with zero lag (the
+      // animated version chased a moving target and visibly trailed it).
+      bottomNavigationBar: Padding(
         padding: EdgeInsets.only(
           bottom: MediaQuery.viewInsetsOf(context).bottom,
         ),
@@ -1006,38 +1006,10 @@ class _NoteEditorPageState extends State<NoteEditorPage>
               padding: const EdgeInsets.fromLTRB(32, 8, 32, 16),
               child: ConstrainedBox(
                 constraints: const BoxConstraints(maxWidth: 500),
-                child: DecoratedBox(
-                  decoration: BoxDecoration(
-                    borderRadius: BorderRadius.circular(40),
-                    boxShadow: [
-                      BoxShadow(
-                        color: Colors.black.withValues(
-                          alpha: Theme.of(context).brightness == Brightness.dark
-                              ? .35
-                              : .12,
-                        ),
-                        blurRadius: 18,
-                        offset: const Offset(0, 6),
-                        spreadRadius: -2,
-                      ),
-                    ],
-                  ),
-                  child: GlassContainer(
-                    useOwnLayer: true,
-                    shape: const LiquidRoundedSuperellipse(borderRadius: 40),
-                    settings: LiquidGlassSettings(
-                      thickness: 26,
-                      blur: 4,
-                      refractiveIndex: 1.25,
-                      chromaticAberration: 0.28,
-                      glassColor: Theme.of(context).colorScheme.surface
-                          .withValues(
-                            alpha:
-                                Theme.of(context).brightness == Brightness.dark
-                                ? .80
-                                : .88,
-                          ),
-                    ),
+                child: SizedBox(
+                  height: 64,
+                  child: StudliFrost(
+                    radius: 40,
                     child: Padding(
                       padding: const EdgeInsets.symmetric(
                         horizontal: 12,

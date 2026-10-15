@@ -8,9 +8,11 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:sqflite_common_ffi/sqflite_ffi.dart';
 import 'package:study_library/core/library_store.dart';
 import 'package:study_library/core/indexer.dart';
+import 'package:study_library/core/models.dart';
 import 'package:study_library/main.dart';
 import 'package:study_library/ui/note_editor.dart';
 import 'package:study_library/ui/design.dart';
+import 'package:study_library/ui/reader_page.dart';
 import 'package:study_library/ui/search_page.dart';
 
 void main() {
@@ -304,6 +306,112 @@ void main() {
       );
     });
     await tester.pumpWidget(const SizedBox.shrink());
+    debugDisableShadows = true;
+  });
+  testWidgets('reader overlay chrome floats and the page reclaims space', (
+    tester,
+  ) async {
+    debugDisableShadows = false;
+    addTearDown(() => debugDisableShadows = true);
+    sqfliteFfiInit();
+    late Directory directory;
+    late LibraryStore store;
+    await tester.runAsync(() async {
+      directory = await Directory.systemTemp.createTemp('studli-reader-ui');
+      store = LibraryStore(directory, factory: databaseFactoryFfiNoIsolate);
+      await store.initialize();
+      final recorder = ui.PictureRecorder();
+      final canvas = Canvas(recorder);
+      canvas.drawRect(
+        const Rect.fromLTWH(0, 0, 1160, 1640),
+        Paint()..color = const Color(0xFFFFFFFF),
+      );
+      final line = Paint()..color = const Color(0xFFDDDAD2);
+      for (var i = 0; i < 24; i++) {
+        canvas.drawRRect(
+          RRect.fromRectAndRadius(
+            Rect.fromLTWH(120, 160.0 + i * 56, 920 - (i % 5) * 140, 18),
+            const Radius.circular(9),
+          ),
+          line,
+        );
+      }
+      final image = await recorder.endRecording().toImage(1160, 1640);
+      final data = await image.toByteData(format: ui.ImageByteFormat.png);
+      image.dispose();
+      await File(
+        store.fileFor('reader-page').path,
+      ).writeAsBytes(data!.buffer.asUint8List());
+    });
+    final indexer = LibraryIndexer(store)..paused = true;
+    tester.view.physicalSize = const Size(390, 844);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(() async {
+      indexer.close();
+      await tester.runAsync(() async {
+        await store.db.close();
+        await directory.delete(recursive: true);
+      });
+      tester.view.resetPhysicalSize();
+      tester.view.resetDevicePixelRatio();
+    });
+    final key = GlobalKey();
+    Future<void> settle() async {
+      for (var i = 0; i < 10; i++) {
+        await tester.runAsync(
+          () => Future<void>.delayed(const Duration(milliseconds: 60)),
+        );
+        await tester.pump(const Duration(milliseconds: 100));
+      }
+    }
+
+    Future<void> capture(String name) async {
+      await settle();
+      expect(tester.takeException(), isNull, reason: name);
+      await tester.runAsync(() async {
+        final boundary =
+            key.currentContext!.findRenderObject() as RenderRepaintBoundary;
+        final image = await boundary.toImage(pixelRatio: 1);
+        final bytes = await image.toByteData(format: ui.ImageByteFormat.png);
+        await Directory('docs/studli-previews').create(recursive: true);
+        await File(
+          'docs/studli-previews/$name.png',
+        ).writeAsBytes(bytes!.buffer.asUint8List());
+        image.dispose();
+      });
+    }
+
+    await tester.pumpWidget(
+      RepaintBoundary(
+        key: key,
+        child: MaterialApp(
+          debugShowCheckedModeBanner: false,
+          theme: libraryTheme(Brightness.light),
+          home: ReaderPage(
+            store: store,
+            indexer: indexer,
+            item: MaterialItem({
+              'id': 'reader-image',
+              'subjectId': 'subject',
+              'subjectName': 'Operating Systems',
+              'title': 'Memory management',
+              'filename': 'memory-management.png',
+              'type': 'image',
+              'fileId': 'reader-page',
+              'added': DateTime.now().millisecondsSinceEpoch,
+            }),
+          ),
+        ),
+      ),
+    );
+    await capture('reader-image');
+    final dynamic state = tester.state(find.byType(ReaderPage));
+    state.toggleChrome();
+    await capture('reader-image-chrome-hidden');
+    await tester.pumpWidget(const SizedBox.shrink());
+    await tester.runAsync(
+      () => Future<void>.delayed(const Duration(milliseconds: 80)),
+    );
     debugDisableShadows = true;
   });
   test('note formatting ranges follow insertion and deletion', () {

@@ -1,0 +1,803 @@
+import 'dart:math' as math;
+import 'dart:ui' as ui;
+
+import 'package:flutter/foundation.dart' show ValueListenable;
+import 'package:flutter/gestures.dart';
+import 'package:flutter/material.dart';
+import 'package:flutter/physics.dart';
+import 'package:flutter/scheduler.dart';
+
+import 'app_icon.dart';
+import 'design.dart' show Sketch, SketchIcon;
+import 'motion.dart';
+
+/// ─────────────────────────────────────────────────────────────────────────────
+/// Studli's floating chrome, rendered entirely in-app: no shader, no engine
+/// package. One frost recipe for the tab bar, the selection bar, and every
+/// other floating surface built on [StudliFrost].
+/// ─────────────────────────────────────────────────────────────────────────────
+
+const double _barHeight = 64;
+const double _barRadius = 32;
+const double _indicatorInset = 3.5;
+const double _sideMargin = 20;
+const double _maxBarWidth = 460;
+const double _bottomGap = 8;
+const double _blurSigma = 20;
+
+/// Continuous-corner (squircle) rounded rectangle — the iOS-like corner
+/// treatment, closed-form and allocation-cheap.
+Path _squircle(Rect rect, double radius) {
+  final d = math.min(radius * 1.28, math.min(rect.width, rect.height) / 2);
+  final c = d * .55;
+  final l = rect.left, t = rect.top, r = rect.right, b = rect.bottom;
+  return Path()
+    ..moveTo(l + d, t)
+    ..lineTo(r - d, t)
+    ..cubicTo(r - c, t, r, t + c, r, t + d)
+    ..lineTo(r, b - d)
+    ..cubicTo(r, b - c, r - c, b, r - d, b)
+    ..lineTo(l + d, b)
+    ..cubicTo(l + c, b, l, b - c, l, b - d)
+    ..lineTo(l, t + d)
+    ..cubicTo(l, t + c, l + c, t, l + d, t)
+    ..close();
+}
+
+class _SquircleClipper extends CustomClipper<Path> {
+  const _SquircleClipper(this.radius);
+  final double radius;
+  @override
+  Path getClip(Size size) => _squircle(Offset.zero & size, radius);
+  @override
+  bool shouldReclip(_SquircleClipper old) => old.radius != radius;
+}
+
+class _FrostShadowPainter extends CustomPainter {
+  _FrostShadowPainter({
+    required this.radius,
+    required this.color,
+    required this.sigma,
+    required this.dy,
+  });
+
+  final double radius;
+  final Color color;
+  final double sigma, dy;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    canvas.save();
+    canvas.translate(0, dy);
+    canvas.drawPath(
+      _squircle(Offset.zero & size, radius),
+      Paint()
+        ..color = color
+        ..maskFilter = ui.MaskFilter.blur(ui.BlurStyle.normal, sigma),
+    );
+    canvas.restore();
+  }
+
+  @override
+  bool shouldRepaint(_FrostShadowPainter old) =>
+      old.color != color ||
+      old.sigma != sigma ||
+      old.dy != dy ||
+      old.radius != radius;
+}
+
+class _RimPainter extends CustomPainter {
+  _RimPainter({required this.radius, required this.color});
+  final double radius;
+  final Color color;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    canvas.drawPath(
+      _squircle((Offset.zero & size).deflate(.5), radius),
+      Paint()
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = 1
+        ..shader = ui.Gradient.linear(
+          Offset.zero,
+          Offset(size.width, size.height),
+          [
+            color,
+            color.withValues(alpha: color.a * .12),
+          ],
+        ),
+    );
+  }
+
+  @override
+  bool shouldRepaint(_RimPainter old) =>
+      old.color != color || old.radius != radius;
+}
+
+/// The one frosted-glass recipe shared by every floating bar.
+///
+/// Layers, back to front: outside-only soft shadow → blurred backdrop with a
+/// paper-tinted fill → content → hairline "lit rim". Lite mode drops the blur
+/// and the shadow; the fill stays near-opaque so bars never turn into washed
+/// stains on low-end GPUs. The blur amount is deliberately modest — heavy
+/// refraction/reflection shaders are what made the old bar lag and smear.
+class StudliFrost extends StatelessWidget {
+  const StudliFrost({super.key, this.radius = _barRadius, this.child});
+
+  final double radius;
+  final Widget? child;
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    final dark = scheme.brightness == Brightness.dark;
+    final lite = MotionScope.liteOf(context);
+    final fill = scheme.surface.withValues(
+      alpha: lite ? .96 : (dark ? .80 : .72),
+    );
+    final rim = dark
+        ? Colors.white.withValues(alpha: .16)
+        : Colors.white.withValues(alpha: .60);
+    // Paths are built from the painted size (never from incoming constraints):
+    // the frost is intrinsic-height, so a loose-height slot would otherwise
+    // draw its shadow and rim around a phantom, full-screen capsule.
+    return CustomPaint(
+      painter: lite
+          ? null
+          : _FrostShadowPainter(
+              radius: radius,
+              color: Colors.black.withValues(alpha: dark ? .38 : .10),
+              sigma: dark ? 16 : 12,
+              dy: 10,
+            ),
+      child: ClipPath(
+        clipper: _SquircleClipper(radius),
+        child: Stack(
+          fit: StackFit.passthrough,
+          children: [
+            Positioned.fill(
+              child: lite
+                  ? ColoredBox(color: fill)
+                  : BackdropFilter(
+                      filter: ui.ImageFilter.blur(
+                        sigmaX: _blurSigma,
+                        sigmaY: _blurSigma,
+                      ),
+                      child: ColoredBox(color: fill),
+                    ),
+            ),
+            child ?? const SizedBox.shrink(),
+            Positioned.fill(
+              child: IgnorePointer(
+                child: CustomPaint(
+                  painter: _RimPainter(radius: radius - .5, color: rim),
+                ),
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+/// Page-owned actions the tab bar morphs into while a multi-selection is
+/// active. [count] drives the live count chip; the callbacks run the bulk
+/// operations owned by the subject page.
+class StudliSelectionActions {
+  const StudliSelectionActions({
+    required this.count,
+    required this.onMove,
+    required this.onStar,
+    required this.onDelete,
+  });
+
+  final ValueListenable<int> count;
+  final VoidCallback onMove, onStar, onDelete;
+}
+
+const _tabs = [
+  (icon: AppIcons.library, active: AppIcons.libraryActive, label: 'Library'),
+  (icon: AppIcons.search, active: AppIcons.searchActive, label: 'Search'),
+  (icon: AppIcons.star, active: AppIcons.starFilled, label: 'Favorites'),
+  (icon: AppIcons.settings, active: AppIcons.settingsActive, label: 'Settings'),
+];
+
+/// A minimal damped spring integrated with the analytic solution — exact for
+/// any frame delta, no substepping, settles deterministically.
+class _NavSpring {
+  _NavSpring(this.value);
+
+  double value;
+  double velocity = 0;
+
+  bool step(double dt, double target, SpringDescription spring) {
+    if ((value - target).abs() < .0004 && velocity.abs() < .02) {
+      value = target;
+      velocity = 0;
+      return false;
+    }
+    final sim = SpringSimulation(
+      spring,
+      value,
+      target,
+      velocity,
+      tolerance: Motion.tolerance,
+      snapToEnd: true,
+    );
+    value = sim.x(dt);
+    velocity = sim.dx(dt);
+    return true;
+  }
+}
+
+/// The custom lightweight tab bar.
+///
+/// - Position is a damped spring that follows [progress] (the shell pager) or
+///   [selected] when no pager is driving.
+/// - Horizontal drag scrubs the pager live through [onDragStart] /
+///   [onDragUpdate] / [onDragEnd]; release hands a projected target and the
+///   index velocity back so the pager settles with the same momentum.
+/// - When [selection] is non-null the bar content morphs in place into the
+///   selection actions — no second bar, no overlap.
+/// - Lite mode drops blur; reduced motion drops decorative springwork while
+///   keeping direct manipulation.
+class StudliNav extends StatefulWidget {
+  const StudliNav({
+    super.key,
+    required this.selected,
+    required this.onSelected,
+    this.searchBadge = false,
+    this.visible = true,
+    this.progress,
+    this.selection,
+    this.onDragStart,
+    this.onDragUpdate,
+    this.onDragEnd,
+  });
+
+  final int selected;
+  final ValueChanged<int> onSelected;
+  final bool searchBadge;
+  final bool visible;
+
+  /// The shell pager. When provided it is the single source of truth for the
+  /// indicator position: tab taps, page swipes and post-drag settles all move
+  /// the indicator through the same value.
+  final Animation<double>? progress;
+
+  /// Non-null while a multi-selection is active; the bar morphs into actions.
+  final StudliSelectionActions? selection;
+
+  final VoidCallback? onDragStart;
+  final ValueChanged<double>? onDragUpdate;
+  final void Function(int target, double velocity)? onDragEnd;
+
+  @override
+  State<StudliNav> createState() => _StudliNavState();
+}
+
+class _StudliNavState extends State<StudliNav>
+    with SingleTickerProviderStateMixin {
+  late final Ticker _ticker = createTicker(_tick);
+  final _frame = ValueNotifier<int>(0);
+
+  late final _pos = _NavSpring(widget.selected.toDouble());
+  final _press = _NavSpring(0);
+  final _pulse = _NavSpring(0);
+
+  double _pressTarget = 0;
+  double _targetPos = 0;
+  double _lastTick = 0;
+  double _vIndex = 0;
+  double _cellW = 90;
+
+  int? _pointer;
+  bool _drag = false;
+  double _downX = 0;
+  Duration _lastMove = Duration.zero;
+  VelocityTracker? _tracker;
+
+  @override
+  void initState() {
+    super.initState();
+    _targetPos = _pos.value;
+    widget.progress?.addListener(_onProgress);
+  }
+
+  @override
+  void didUpdateWidget(StudliNav old) {
+    super.didUpdateWidget(old);
+    if (old.progress != widget.progress) {
+      old.progress?.removeListener(_onProgress);
+      widget.progress?.addListener(_onProgress);
+    }
+    if (widget.progress == null && old.selected != widget.selected) {
+      _targetPos = widget.selected.toDouble();
+      _aim();
+    }
+  }
+
+  @override
+  void dispose() {
+    widget.progress?.removeListener(_onProgress);
+    _ticker.dispose();
+    _frame.dispose();
+    super.dispose();
+  }
+
+  bool get _reduced => Motion.reduced(context);
+
+  double get _rest => widget.progress?.value ?? _targetPos;
+
+  void _aim() {
+    if (_reduced) {
+      _pos
+        ..value = _rest
+        ..velocity = 0;
+      _frame.value++;
+    } else {
+      _wake();
+    }
+  }
+
+  void _onProgress() {
+    if (_drag) return;
+    _aim();
+  }
+
+  void _wake() {
+    if (_reduced) return;
+    if (!_ticker.isActive) {
+      _lastTick = 0;
+      _ticker.start();
+    }
+  }
+
+  void _tick(Duration elapsed) {
+    final t = elapsed.inMicroseconds / 1e6;
+    final dt = (t - _lastTick).clamp(0.0, 1 / 20);
+    _lastTick = t;
+    var alive = false;
+    if (!_drag) {
+      alive = _pos.step(dt, _rest, Motion.smooth) || alive;
+      _vIndex = _pos.velocity;
+    }
+    alive = _press.step(dt, _pressTarget, Motion.pressSpring) || alive;
+    alive = _pulse.step(dt, 0, Motion.gentle) || alive;
+    _frame.value++;
+    if (!alive && !_drag) _ticker.stop();
+  }
+
+  void _onDown(PointerDownEvent e) {
+    _pointer = e.pointer;
+    _downX = e.localPosition.dx;
+    _lastMove = e.timeStamp;
+    _drag = false;
+    _tracker = VelocityTracker.withKind(e.kind)
+      ..addPosition(e.timeStamp, e.localPosition);
+    _pressTarget = 1;
+    _wake();
+  }
+
+  void _onMove(PointerMoveEvent e) {
+    if (e.pointer != _pointer) return;
+    _tracker?.addPosition(e.timeStamp, e.localPosition);
+    if (!_drag) {
+      if ((e.localPosition.dx - _downX).abs() < kTouchSlop) return;
+      _drag = true;
+      _pressTarget = 0;
+      widget.onDragStart?.call();
+    }
+    final raw = (e.localPosition.dx - _indicatorInset) / _cellW;
+    final target = raw < 0
+        ? -Motion.rubberBand(-raw, .45)
+        : raw > 3
+        ? 3 + Motion.rubberBand(raw - 3, .45)
+        : raw;
+    final dt = (e.timeStamp - _lastMove).inMicroseconds / 1e6;
+    if (dt > .0005) _vIndex = (target - _pos.value) / dt;
+    _lastMove = e.timeStamp;
+    _pos.value = target;
+    _frame.value++;
+    widget.onDragUpdate?.call(target);
+  }
+
+  void _onUp(PointerUpEvent e) {
+    if (e.pointer != _pointer) return;
+    _pointer = null;
+    _pressTarget = 0;
+    if (!_drag) {
+      // Bins of [i, i+1) — a tap anywhere inside a cell selects that cell
+      // (round() would flip cell centers like 1.5 to the next tab).
+      final index = ((_downX - _indicatorInset) / _cellW)
+          .floor()
+          .clamp(0, 3);
+      if (!_reduced && index == widget.selected) {
+        _pulse.velocity = 2.4;
+      }
+      widget.onSelected(index);
+      _wake();
+      return;
+    }
+    _release();
+  }
+
+  void _onCancel(PointerCancelEvent e) {
+    if (e.pointer != _pointer) return;
+    _pointer = null;
+    _pressTarget = 0;
+    if (_drag) {
+      _vIndex = 0;
+      _release();
+    }
+  }
+
+  void _release() {
+    _drag = false;
+    final vPx = _tracker?.getVelocity().pixelsPerSecond.dx ?? 0;
+    if (vPx != 0) _vIndex = vPx / _cellW;
+    final projected = (_pos.value + _vIndex * Motion.projection)
+        .round()
+        .clamp(0, 3);
+    widget.onDragEnd?.call(projected, _vIndex);
+    _aim();
+    _wake();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final selection = widget.selection;
+    return IgnorePointer(
+      ignoring: !widget.visible,
+      child: ExcludeSemantics(
+        excluding: !widget.visible,
+        child: AnimatedSlide(
+          offset: widget.visible ? Offset.zero : const Offset(0, 2),
+          duration: Motion.time(
+            context,
+            widget.visible ? Motion.navIn : Motion.navOut,
+          ),
+          curve: widget.visible ? Curves.easeOutQuart : Curves.easeInCubic,
+          child: SafeArea(
+            top: false,
+            minimum: const EdgeInsets.only(bottom: _bottomGap),
+            child: AnimatedBuilder(
+              animation: _frame,
+              builder: (context, child) => Transform.scale(
+                scaleX: 1 - Motion.navSurfacePressX * _press.value,
+                scaleY: 1 - Motion.navSurfacePressY * _press.value,
+                child: child,
+              ),
+              child: Center(
+                heightFactor: 1,
+                child: ConstrainedBox(
+                  constraints: const BoxConstraints(maxWidth: _maxBarWidth),
+                  child: Padding(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: _sideMargin,
+                    ),
+                    child: SizedBox(
+                      height: _barHeight,
+                      child: StudliFrost(
+                        child: AnimatedSwitcher(
+                          duration: Motion.time(context, Motion.base),
+                          switchInCurve: Motion.easeOut,
+                          switchOutCurve: Motion.easeOut,
+                          transitionBuilder: (child, animation) =>
+                              FadeTransition(
+                                opacity: animation,
+                                child: SlideTransition(
+                                  position: Tween(
+                                    begin: const Offset(0, .16),
+                                    end: Offset.zero,
+                                  ).animate(animation),
+                                  child: child,
+                                ),
+                              ),
+                          child: selection == null
+                              ? KeyedSubtree(
+                                  key: const ValueKey('tabs'),
+                                  child: _tabsView(),
+                                )
+                              : KeyedSubtree(
+                                  key: const ValueKey('selection'),
+                                  child: _selectionView(selection),
+                                ),
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _tabsView() {
+    final scheme = Theme.of(context).colorScheme;
+    final dark = scheme.brightness == Brightness.dark;
+    return SizedBox(
+      width: double.infinity,
+      height: _barHeight,
+      child: LayoutBuilder(
+        builder: (context, constraints) {
+          _cellW = ((constraints.maxWidth - _indicatorInset * 2) / 4).clamp(
+            1.0,
+            double.infinity,
+          );
+          return Listener(
+            behavior: HitTestBehavior.opaque,
+            onPointerDown: _onDown,
+            onPointerMove: _onMove,
+            onPointerUp: _onUp,
+            onPointerCancel: _onCancel,
+            child: Stack(
+              fit: StackFit.expand,
+              children: [
+                CustomPaint(
+                  painter: _IndicatorPainter(
+                    pos: _pos,
+                    velocity: () => _vIndex,
+                    top: _indicatorInset,
+                    start: scheme.onSurface.withValues(alpha: dark ? .10 : .105),
+                    end: scheme.onSurface.withValues(alpha: dark ? .13 : .125),
+                    repaint: _frame,
+                  ),
+                ),
+                AnimatedBuilder(
+                  animation: _frame,
+                  builder: (context, _) => _icons(),
+                ),
+              ],
+            ),
+          );
+        },
+      ),
+    );
+  }
+
+  Widget _icons() {
+    final pos = _pos.value;
+    final pulse = _pulse.value.clamp(0.0, .2);
+    final reduced = _reduced;
+    return Row(
+      children: [
+        for (var i = 0; i < _tabs.length; i++)
+          Expanded(
+            child: Semantics(
+              button: true,
+              selected: i == widget.selected,
+              label: _tabs[i].label,
+              onTap: () => widget.onSelected(i),
+              child: ExcludeSemantics(
+                child: Center(
+                  child: _tabIcon(i, pos, pulse, reduced),
+                ),
+              ),
+            ),
+          ),
+      ],
+    );
+  }
+
+  Widget _tabIcon(int i, double pos, double pulse, bool reduced) {
+    final f = (1 - (pos - i).abs()).clamp(0.0, 1.0);
+    return Transform.scale(
+      scale: reduced ? 1.0 : 1 + .06 * f + pulse,
+      child: _NavBadge(
+        badge: i == 1 && widget.searchBadge,
+        active: f > .6,
+        child: Stack(
+          alignment: Alignment.center,
+          children: [
+            Opacity(
+              opacity: (1 - f / .55).clamp(0.0, 1.0),
+              child: AppIcon(_tabs[i].icon),
+            ),
+            Opacity(
+              opacity: ((f - .3) / .6).clamp(0.0, 1.0),
+              child: AppIcon(_tabs[i].active),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _selectionView(StudliSelectionActions actions) {
+    final scheme = Theme.of(context).colorScheme;
+    return SizedBox(
+      width: double.infinity,
+      height: _barHeight,
+      child: ValueListenableBuilder<int>(
+        valueListenable: actions.count,
+        builder: (context, count, _) => Row(
+          children: [
+            const SizedBox(width: 18),
+            Text(
+              '$count',
+              style: TextStyle(
+                fontSize: 15,
+                fontWeight: FontWeight.w600,
+                fontFeatures: const [ui.FontFeature.tabularFigures()],
+                color: scheme.onSurfaceVariant,
+              ),
+            ),
+            Expanded(
+              child: Row(
+                mainAxisAlignment: MainAxisAlignment.spaceEvenly,
+                children: [
+                  _SelectionAction(
+                    icon: Sketch.move,
+                    label: 'Move',
+                    onPressed: actions.onMove,
+                  ),
+                  _SelectionAction(
+                    icon: Sketch.heart,
+                    label: 'Star',
+                    onPressed: actions.onStar,
+                  ),
+                  _SelectionAction(
+                    icon: Sketch.trash,
+                    label: 'Delete',
+                    onPressed: actions.onDelete,
+                  ),
+                ],
+              ),
+            ),
+            const SizedBox(width: 8),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class _SelectionAction extends StatelessWidget {
+  const _SelectionAction({
+    required this.icon,
+    required this.label,
+    required this.onPressed,
+  });
+
+  final Sketch icon;
+  final String label;
+  final VoidCallback onPressed;
+
+  @override
+  Widget build(BuildContext context) {
+    return PressScale(
+      child: TextButton.icon(
+        onPressed: onPressed,
+        icon: SketchIcon(icon),
+        label: Text(label),
+      ),
+    );
+  }
+}
+
+class _IndicatorPainter extends CustomPainter {
+  _IndicatorPainter({
+    required this.pos,
+    required this.velocity,
+    required this.top,
+    required this.start,
+    required this.end,
+    required Listenable repaint,
+  }) : super(repaint: repaint);
+
+  final _NavSpring pos;
+  final double Function() velocity;
+  final double top;
+  final Color start, end;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final cell = (size.width - _indicatorInset * 2) / 4;
+    final stretch = (velocity().abs() * .05).clamp(0.0, Motion.navMaxStretch);
+    final width = cell * (1 + stretch);
+    final center = _indicatorInset + (pos.value.clamp(-.6, 3.6) + .5) * cell;
+    final height = size.height - top * 2;
+    final rect = Rect.fromCenter(
+      center: Offset(center, size.height / 2),
+      width: width,
+      height: height,
+    );
+    canvas.drawPath(
+      _squircle(rect, height / 2),
+      Paint()
+        ..shader = ui.Gradient.linear(
+          rect.topCenter,
+          rect.bottomCenter,
+          [start, end],
+        ),
+    );
+  }
+
+  @override
+  bool shouldRepaint(_IndicatorPainter old) =>
+      old.start != start || old.end != end || old.top != top;
+}
+
+/// Search-tab icon with an optional notification dot (AnimatedScale +
+/// AnimatedOpacity for a spring-quality entrance/exit).
+class _NavBadge extends StatelessWidget {
+  const _NavBadge({
+    required this.badge,
+    required this.active,
+    required this.child,
+  });
+
+  final bool badge;
+  final bool active;
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) {
+    return Stack(
+      clipBehavior: Clip.none,
+      children: [
+        child,
+        PositionedDirectional(
+          top: -4,
+          end: -4,
+          child: AnimatedScale(
+            scale: badge ? 1.0 : 0.9,
+            duration: badge ? Motion.badgeIn : Motion.badgeOut,
+            curve: Curves.easeOut,
+            child: AnimatedOpacity(
+              opacity: badge ? 1.0 : 0.0,
+              duration: badge ? Motion.badgeIn : Motion.badgeOut,
+              child: Container(
+                width: 6,
+                height: 6,
+                decoration: BoxDecoration(
+                  color: active
+                      ? const Color(0xFFFFFFFF)
+                      : Theme.of(context).colorScheme.error,
+                  shape: BoxShape.circle,
+                ),
+              ),
+            ),
+          ),
+        ),
+      ],
+    );
+  }
+}
+
+/// A soft paper fade that sits under the floating bars so scrolling content
+/// dissolves into the chrome instead of smearing against it. Full width;
+/// placed behind the bar in the shell stack, synced with the bar's visibility.
+class StudliBottomFade extends StatelessWidget {
+  const StudliBottomFade({super.key, this.height = 128});
+
+  final double height;
+
+  @override
+  Widget build(BuildContext context) {
+    final surface = Theme.of(context).colorScheme.surface;
+    return SizedBox(
+      height: height,
+      width: double.infinity,
+      child: DecoratedBox(
+        decoration: BoxDecoration(
+          gradient: LinearGradient(
+            begin: Alignment.topCenter,
+            end: Alignment.bottomCenter,
+            colors: [
+              surface.withValues(alpha: 0),
+              surface.withValues(alpha: .55),
+              surface.withValues(alpha: .96),
+            ],
+            stops: const [0, .45, 1],
+          ),
+        ),
+      ),
+    );
+  }
+}

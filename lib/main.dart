@@ -1,7 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
-import 'package:liquid_glass_widgets/liquid_glass_widgets.dart';
 import 'core/library_store.dart';
 import 'core/indexer.dart';
 import 'ui/design.dart';
@@ -10,7 +9,6 @@ bool _fontLicensesRegistered = false;
 
 void main() async {
   WidgetsFlutterBinding.ensureInitialized();
-  await LiquidGlassWidgets.initialize();
   if (!_fontLicensesRegistered) {
     _fontLicensesRegistered = true;
     LicenseRegistry.addLicense(() async* {
@@ -20,36 +18,7 @@ void main() async {
       ], await rootBundle.loadString('assets/fonts/NOTICE.txt'));
     });
   }
-  runApp(
-    LiquidGlassWidgets.wrap(
-      adaptiveQuality: true,
-      respectSystemAccessibility: true,
-      brightnessResolver: Theme.maybeBrightnessOf,
-      theme: GlassThemeData(
-        light: const GlassThemeVariant(
-          settings: GlassThemeSettings(
-            thickness: 22,
-            blur: 4,
-            refractiveIndex: 1.12,
-            chromaticAberration: 0.15,
-            glassColor: Color(0x26FFFFFF),
-          ),
-          quality: GlassQuality.premium,
-        ),
-        dark: const GlassThemeVariant(
-          settings: GlassThemeSettings(
-            thickness: 26,
-            blur: 6,
-            refractiveIndex: 1.12,
-            chromaticAberration: 0.15,
-            glassColor: Color(0x331C1B1A),
-          ),
-          quality: GlassQuality.premium,
-        ),
-      ),
-      child: const StudyLibraryBootstrap(),
-    ),
-  );
+  runApp(const StudyLibraryBootstrap());
 }
 
 /// Instant launch host: paints frame 0 in the system palette immediately

@@ -1,7 +1,7 @@
 # Studli — Master Project State & System Architecture
 
 **Last Updated:** 2026-10-15  
-**Status:** Library teacup re-placed, resized (+~30%) and made responsive; teacup reorder animation fixed (no more cup flying inside the drag proxy; cup hides on lift and seats on the new first book after drop). All 38 tests green; `flutter analyze` 0 issues. Verified on `emulator-5554`.  
+**Status:** Removed the grey dim scrim that tinted both pages mid tab-switch (the "text-selection-like" overlay reported by the owner); pages now keep their true paper color during MotionPager transitions. All 38 tests green; `flutter analyze` 0 issues.  
 **Target Platform:** Flutter (Android 14+ / iOS / Desktop)  
 **Package ID:** `app.studylibrary.study_library`  
 **Location:** `D:\APP`
@@ -378,3 +378,15 @@ adb -s emulator-5554 pull /sdcard/screen.png "D:\APP\screenshots\<screen_name>.p
   - Pointer-cancel/lifecycle/size-change paths (`cancelDrag`) restore the cup immediately.
 - **Quality gates:** `flutter analyze` → **0 issues**; `flutter test` → **38/38 passing** (previews regenerated via `visual_test.dart`). Debug APK rebuilt and installed on `emulator-5554`.
 - **On-device verification:** Pixel-scanned screenshots confirmed cup base overlapping the card's top stroke in the normal layout; mid-drag captures show the cup gone with no cup in the proxy; release-without-move opens the local menu with the cup returning after the settle; drop swaps the order with the cup fading in on the new first book. Temporary probe tests and screenshots were deleted after inspection. Deferred artwork (Screen 4, Screen 15, Screen 21) untouched.
+
+---
+
+### Session 14: Tab-Switch Grey Wash (Dim Scrim) Removal
+
+**Scope:** Remove the grey overlay the owner saw on the pages mid tab-switch — a tint "like a text-selection highlight" over the whole page, with the true paper color only visible in the thin seam between the two pages.
+
+- **Root cause:** `_MotionPagerState.build` wrapped each page in a `Stack` with an `IgnorePointer(ColoredBox(Colors.black.withValues(alpha: Motion.departingDim * distance.abs())))` layer (`lib/ui/motion.dart`). At rest the selected page has `distance ≈ 0` (no dim) and the hidden page `≈ ±1` (dimmed, offstage), so the scrim was invisible — but during a switch **both** visible pages sit around `distance 0.3–0.7`, so both received a ~5–11% black wash. Because each page is also scaled to `1 - 0.06·|distance|` (`departingScale`), a seam opens between them; through that seam the undimmed `Scaffold` background (`paper = 0xfffffefc`) showed, which is why the owner perceived the undimmed color only "in between both."
+- **Fix:** Removed the `IgnorePointer`/`ColoredBox` dim layer; the `Transform.scale` child is now `child!` directly. Pages keep their existing parallax + gentle scale depth cue but no longer change color during a transition. Deleted the now-unused `Motion.departingDim` constant (`.16`); `Motion.parallax` and `Motion.departingScale` remain in use. No other file changed.
+- **Quality gates:** `flutter analyze` → **0 issues**; `flutter test` → **38/38 passing**. Debug APK built (`build\app\outputs\flutter-apk\app-debug.apk`).
+- **On-device verification:** Not completed this session — `emulator-5554` disconnected during the matrix and the QA AVD did not come back online within the boot window. Static analysis, the full test suite, and the exact-diff review (only the intended scrim layer + one constant removed) passed; the change strictly deletes a translucent black overlay and cannot introduce a new color artifact. On-device confirmation of a settled and mid-swipe tab transition is still recommended when the emulator is available.
+- **Deferred items unchanged:** Screen 4 illustration, Screen 15 tea cup, Screen 21 wax seal — not touched.

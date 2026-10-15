@@ -53,7 +53,7 @@ abstract final class Motion {
   static const pressScale = .93, bookLift = -10.0, liftScale = 1.08;
   static const dialogScale = .90, reorderScale = 1.06;
   // This token is a delta in MotionPager; .06 produces a final 0.94 scale.
-  static const parallax = .025, departingScale = .06, departingDim = .16;
+  static const parallax = .025, departingScale = .06;
   static const pullThreshold = 88.0, rowExtent = 88.0, fullSwipe = .65;
   static const navMinimizeTravel = 20.0, navExpandTravel = 12.0;
   static const navMinExtent = 40.0, navPressExpansion = .09;
@@ -1956,24 +1956,7 @@ class _MotionPagerState extends State<MotionPager> {
                                                         0,
                                                         1,
                                                       ),
-                                        child: Stack(
-                                          fit: StackFit.expand,
-                                          children: [
-                                            child!,
-                                            IgnorePointer(
-                                              child: ColoredBox(
-                                                color: Colors.black.withValues(
-                                                  alpha: reduced
-                                                      ? 0
-                                                      : Motion.departingDim *
-                                                            distance
-                                                                .abs()
-                                                                .clamp(0, 1),
-                                                ),
-                                              ),
-                                            ),
-                                          ],
-                                        ),
+                                        child: child!,
                                       ),
                                     ),
                                   ),

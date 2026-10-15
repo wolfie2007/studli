@@ -8,8 +8,7 @@ class MaterialRow extends StatefulWidget {
   final SearchHit? hit;
   final VoidCallback onOpen, onFavorite, onMore;
   final ValueChanged<int>? onPage;
-  final bool selected, selectionMode, swipeEnabled;
-  final VoidCallback? onMove, onDelete;
+  final bool selected, selectionMode;
   final ValueChanged<Rect>? onOpenFrom;
   final VoidCallback? onSelect;
   const MaterialRow({
@@ -22,9 +21,6 @@ class MaterialRow extends StatefulWidget {
     this.onPage,
     this.selected = false,
     this.selectionMode = false,
-    this.swipeEnabled = false,
-    this.onMove,
-    this.onDelete,
     this.onOpenFrom,
     this.onSelect,
   });
@@ -91,22 +87,17 @@ class _MaterialRowState extends State<MaterialRow> {
                           crossAxisAlignment: CrossAxisAlignment.start,
                           children: [
                             Expanded(
-                              child: SharedElement(
-                                tag: 'material:${item.id}',
-                                child: Text(
-                                  item.title,
-                                  maxLines:
-                                      MediaQuery.textScalerOf(
-                                            context,
-                                          ).scale(16.5) >
-                                          24
-                                      ? null
-                                      : 2,
-                                  overflow: TextOverflow.ellipsis,
-                                  style: Theme.of(
-                                    context,
-                                  ).textTheme.titleMedium,
-                                ),
+                              child: Text(
+                                item.title,
+                                maxLines:
+                                    MediaQuery.textScalerOf(
+                                          context,
+                                        ).scale(16.5) >
+                                        24
+                                    ? null
+                                    : 2,
+                                overflow: TextOverflow.ellipsis,
+                                style: Theme.of(context).textTheme.titleMedium,
                               ),
                             ),
                             if (item.syncNew) ...[
@@ -252,13 +243,6 @@ class _MaterialRowState extends State<MaterialRow> {
         ),
       ],
     );
-    return widget.swipeEnabled && !widget.selectionMode
-        ? SwipeActions(
-            onFavorite: widget.onFavorite,
-            onMove: widget.onMove ?? widget.onMore,
-            onDelete: widget.onDelete ?? widget.onMore,
-            child: row,
-          )
-        : row;
+    return row;
   }
 }

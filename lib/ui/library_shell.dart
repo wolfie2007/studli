@@ -117,7 +117,6 @@ class _LibraryShellState extends State<LibraryShell>
   }
 
   int pagerEpoch = 0;
-  final pullProgress = ValueNotifier(0.0);
   final savedScroll = List.generate(4, (_) => RestorableDouble(0));
   late final tabScrollControllers = List.generate(4, (i) {
     final controller = ScrollController(
@@ -158,7 +157,6 @@ class _LibraryShellState extends State<LibraryShell>
   }
 
   ScrollController get homeScrollController => tabScrollControllers[0];
-  double pull = 0;
   late int tab = (widget.store.settings['lastTab'] as int? ?? 0).clamp(0, 3);
   bool importing = false;
   bool reminding = false;
@@ -266,7 +264,6 @@ class _LibraryShellState extends State<LibraryShell>
   void dispose() {
     pager.dispose();
     pagerLocked.dispose();
-    pullProgress.dispose();
     for (final controller in tabScrollControllers) {
       controller.dispose();
     }
@@ -441,25 +438,6 @@ class _LibraryShellState extends State<LibraryShell>
     }
   }
 
-  bool scroll(ScrollNotification n) {
-    if (n.metrics.axis != Axis.vertical || n.depth != 0) return false;
-    if (n is OverscrollNotification &&
-        tab == 0 &&
-        !libraryHasSubject &&
-        n.overscroll < 0 &&
-        n.dragDetails != null &&
-        n.metrics.pixels <= n.metrics.minScrollExtent) {
-      pull += -n.overscroll;
-      pullProgress.value = (pull / Motion.pullThreshold).clamp(0, 1);
-    }
-    if (n is ScrollEndNotification) {
-      if (pull >= Motion.pullThreshold) select(1);
-      pull = 0;
-      pullProgress.value = 0;
-    }
-    return false;
-  }
-
   Route<void> libraryRoute(RouteSettings settings) => MaterialPageRoute<void>(
     settings: settings,
     builder: (_) => settings.name?.startsWith('/subject/') == true
@@ -476,7 +454,6 @@ class _LibraryShellState extends State<LibraryShell>
             indexer: widget.indexer,
             onAdd: add,
             onNavigate: select,
-            pullProgress: pullProgress,
             scrollController: homeScrollController,
           ),
   );
@@ -507,58 +484,55 @@ class _LibraryShellState extends State<LibraryShell>
                 children: [
                   PagerLock(
                     locked: pagerLocked,
-                    child: NotificationListener<ScrollNotification>(
-                      onNotification: scroll,
-                      child: MotionPager(
-                        onDragging: (value) {
-                          pageDragging = value;
-                        },
-                        externalDriving: navDragging,
-                        interactionEpoch: pagerEpoch,
-                        progress: pager,
-                        selected: tab,
-                        onSelected: commit,
-                        children: [
-                          _LibraryChromeScope(
-                            register: registerLibraryChrome,
-                            child: Navigator(
-                              key: libraryNavigator,
-                              observers: [libraryStack],
-                              onGenerateRoute: libraryRoute,
-                              onGenerateInitialRoutes: (_, _) => [
-                                libraryRoute(const RouteSettings(name: '/')),
-                                if (savedSubjectId.value != null)
-                                  libraryRoute(
-                                    RouteSettings(
-                                      name: '/subject/${savedSubjectId.value}',
-                                    ),
+                    child: MotionPager(
+                      onDragging: (value) {
+                        pageDragging = value;
+                      },
+                      externalDriving: navDragging,
+                      interactionEpoch: pagerEpoch,
+                      progress: pager,
+                      selected: tab,
+                      onSelected: commit,
+                      children: [
+                        _LibraryChromeScope(
+                          register: registerLibraryChrome,
+                          child: Navigator(
+                            key: libraryNavigator,
+                            observers: [libraryStack],
+                            onGenerateRoute: libraryRoute,
+                            onGenerateInitialRoutes: (_, _) => [
+                              libraryRoute(const RouteSettings(name: '/')),
+                              if (savedSubjectId.value != null)
+                                libraryRoute(
+                                  RouteSettings(
+                                    name: '/subject/${savedSubjectId.value}',
                                   ),
-                              ],
-                            ),
+                                ),
+                            ],
                           ),
-                          SearchPage(
-                            key: searchKey,
-                            active: tab == 1,
-                            scrollController: tabScrollControllers[1],
-                            store: widget.store,
-                            indexer: widget.indexer,
-                          ),
-                          MaterialsList(
-                            store: widget.store,
-                            indexer: widget.indexer,
-                            favorites: true,
-                            scrollController: tabScrollControllers[2],
-                            onAdd: add,
-                            onNavigate: select,
-                          ),
-                          SettingsPage(
-                            active: tab == 3,
-                            scrollController: tabScrollControllers[3],
-                            store: widget.store,
-                            indexer: widget.indexer,
-                          ),
-                        ],
-                      ),
+                        ),
+                        SearchPage(
+                          key: searchKey,
+                          active: tab == 1,
+                          scrollController: tabScrollControllers[1],
+                          store: widget.store,
+                          indexer: widget.indexer,
+                        ),
+                        MaterialsList(
+                          store: widget.store,
+                          indexer: widget.indexer,
+                          favorites: true,
+                          scrollController: tabScrollControllers[2],
+                          onAdd: add,
+                          onNavigate: select,
+                        ),
+                        SettingsPage(
+                          active: tab == 3,
+                          scrollController: tabScrollControllers[3],
+                          store: widget.store,
+                          indexer: widget.indexer,
+                        ),
+                      ],
                     ),
                   ),
                   // The nav bar floats above the system keyboard automatically:
@@ -864,7 +838,6 @@ class LibraryHome extends StatefulWidget {
   final LibraryIndexer indexer;
   final Future<void> Function({String? subjectId}) onAdd;
   final ValueChanged<int>? onNavigate;
-  final ValueNotifier<double>? pullProgress;
   final ScrollController? scrollController;
   const LibraryHome({
     super.key,
@@ -872,7 +845,6 @@ class LibraryHome extends StatefulWidget {
     required this.indexer,
     required this.onAdd,
     this.onNavigate,
-    this.pullProgress,
     this.scrollController,
   });
   @override
@@ -881,7 +853,6 @@ class LibraryHome extends StatefulWidget {
 
 class _LibraryHomeState extends State<LibraryHome>
     with WidgetsBindingObserver, TickerProviderStateMixin {
-  static const _dropSettle = Duration(milliseconds: 250);
   final reorderKey = GlobalKey<SliverReorderableListState>();
   late final AnimationController cupFade = AnimationController(
     vsync: this,
@@ -1236,7 +1207,7 @@ class _LibraryHomeState extends State<LibraryHome>
             draggingSubjects = null;
           });
           if (takesShelf) cupFade.value = 0;
-          if (shouldOpen) restoreCup(_dropSettle);
+          if (shouldOpen) restoreCup(Motion.base);
           Haptics.drop(context);
           // No movement: releasing the lifted book opens its local menu.
           WidgetsBinding.instance.addPostFrameCallback((_) {
@@ -1295,13 +1266,7 @@ class _LibraryHomeState extends State<LibraryHome>
                 onPressed: () => editSubject(context, store),
               ),
             ),
-            PullReveal(
-              progress: widget.pullProgress,
-              child: SearchEntry(
-                'Search everything',
-                onTap: () => onNavigate?.call(1),
-              ),
-            ),
+            SearchEntry('Search everything', onTap: () => onNavigate?.call(1)),
             if (snapshot.hasError)
               EmptyState(
                 title: 'Your shelf needs another try.',
@@ -1703,7 +1668,6 @@ class _MaterialsListState extends State<MaterialsList> {
     limit: limit,
   );
   final collapse = ValueNotifier(0.0);
-  final coverPull = ValueNotifier(0.0);
   final appeared = <String>{};
   final removingFavorites = <String>{};
   late Subject? currentSubject = widget.subject;
@@ -1762,7 +1726,6 @@ class _MaterialsListState extends State<MaterialsList> {
   @override
   void dispose() {
     collapse.dispose();
-    coverPull.dispose();
     if (subjectScroll != widget.scrollController) subjectScroll?.dispose();
     final scope = chrome;
     final route = chromeRoute;
@@ -1963,32 +1926,23 @@ class _MaterialsListState extends State<MaterialsList> {
                 : 112 + MediaQuery.paddingOf(context).bottom,
           ),
           children: [
-            ValueListenableBuilder<double>(
-              valueListenable: coverPull,
-              builder: (context, overscroll, _) => AnimatedScale(
-                duration: Motion.time(context, Motion.base),
-                curve: Curves.easeOutCubic,
-                alignment: Alignment.topCenter,
-                scale: 1 + (overscroll / 600).clamp(0.0, .25),
-                child: PageHeading(
-                  selected.isNotEmpty
-                      ? '${selected.length} selected'
-                      : widget.favorites
-                      ? 'Favorites'
-                      : currentSubject?.name ?? 'Materials',
-                  subtitle: widget.favorites
-                      ? '${items.length} saved for quick access'
-                      : '${countLabel(currentSubject?.count ?? 0, 'item')}${(currentSubject?.noteCount ?? 0) > 0 ? ' · ${countLabel(currentSubject!.noteCount, 'note')}' : ''}',
-                  trailing: widget.favorites
-                      ? null
-                      : SketchButton(
-                          Sketch.add,
-                          label: 'Add material',
-                          onPressed: () =>
-                              widget.onAdd(subjectId: widget.subject?.id),
-                        ),
-                ),
-              ),
+            PageHeading(
+              selected.isNotEmpty
+                  ? '${selected.length} selected'
+                  : widget.favorites
+                  ? 'Favorites'
+                  : currentSubject?.name ?? 'Materials',
+              subtitle: widget.favorites
+                  ? '${items.length} saved for quick access'
+                  : '${countLabel(currentSubject?.count ?? 0, 'item')}${(currentSubject?.noteCount ?? 0) > 0 ? ' · ${countLabel(currentSubject!.noteCount, 'note')}' : ''}',
+              trailing: widget.favorites
+                  ? null
+                  : SketchButton(
+                      Sketch.add,
+                      label: 'Add material',
+                      onPressed: () =>
+                          widget.onAdd(subjectId: widget.subject?.id),
+                    ),
             ),
             if (widget.favorites)
               Padding(
@@ -2070,21 +2024,6 @@ class _MaterialsListState extends State<MaterialsList> {
                             item: item,
                           ),
                         ),
-                      ),
-                      swipeEnabled: widget.subject != null,
-                      onMove: () => materialActions(
-                        context,
-                        widget.store,
-                        widget.indexer,
-                        item,
-                        initialChoice: 'move',
-                      ),
-                      onDelete: () => materialActions(
-                        context,
-                        widget.store,
-                        widget.indexer,
-                        item,
-                        initialChoice: 'delete',
                       ),
                       selected: selected.contains(item.id),
                       selectionMode: selected.isNotEmpty,
@@ -2231,14 +2170,6 @@ class _MaterialsListState extends State<MaterialsList> {
           onNotification: (n) {
             if (n.metrics.axis == Axis.vertical && n.depth == 0) {
               collapse.value = (n.metrics.pixels / 120).clamp(0, 1);
-              if (n is OverscrollNotification && n.overscroll < 0) {
-                coverPull.value = (coverPull.value - n.overscroll).clamp(
-                  0,
-                  150,
-                );
-              } else if (n is ScrollEndNotification || n.metrics.pixels > 0) {
-                coverPull.value = 0;
-              }
             }
             return false;
           },

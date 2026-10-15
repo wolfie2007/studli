@@ -555,12 +555,9 @@ class _ReaderPageState extends State<ReaderPage>
           body: ListView(
             padding: const EdgeInsets.all(24),
             children: [
-              SharedElement(
-                tag: 'material:${item.id}',
-                child: Text(
-                  item.title,
-                  style: Theme.of(context).textTheme.headlineMedium,
-                ),
+              Text(
+                item.title,
+                style: Theme.of(context).textTheme.headlineMedium,
               ),
               const SizedBox(height: 8),
               Text('Saved screenshot · ${item.subjectName}'),
@@ -875,16 +872,13 @@ class _ReaderPageState extends State<ReaderPage>
               ),
               title: Column(
                 children: [
-                  SharedElement(
-                    tag: 'material:${item.id}',
-                    child: Text(
-                      item.title,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: Theme.of(
-                        context,
-                      ).textTheme.titleMedium?.copyWith(fontSize: 15),
-                    ),
+                  Text(
+                    item.title,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: Theme.of(
+                      context,
+                    ).textTheme.titleMedium?.copyWith(fontSize: 15),
                   ),
                   Text(
                     '${item.subjectName} · ${item.type == 'image'

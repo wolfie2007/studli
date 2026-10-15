@@ -56,6 +56,7 @@ abstract final class Motion {
   static const edge = 24.0, intent = 10.0, angle = .577350269;
   static const flick = 500.0, projection = .16;
   static const pageCommit = .3, fitTolerance = .02;
+
   /// Press scales: rows/tiles, buttons, icon buttons — never with overshoot.
   static const pressScale = .97, pressButton = .96, pressIcon = .92;
   static final pressSpring = SpringDescription(
@@ -69,7 +70,6 @@ abstract final class Motion {
   static const dialogScale = .90, reorderScale = 1.06;
   // This token is a delta in MotionPager; .06 produces a final 0.94 scale.
   static const parallax = .025, departingScale = .06;
-  static const pullThreshold = 88.0, rowExtent = 88.0, fullSwipe = .65;
   static const navSurfacePressX = .018, navSurfacePressY = .075;
   static const navVelocityStretch = .025, navMaxStretch = .18;
   static bool reduced(BuildContext context) =>
@@ -325,13 +325,9 @@ class _PressScaleState extends State<PressScale>
           final scale = widget.child is ButtonStyleButton
               ? Motion.pressButton
               : Motion.pressScale;
-          return Transform.scale(
-            scale: 1 + (scale - 1) * value,
-            child: child,
-          );
+          return Transform.scale(scale: 1 + (scale - 1) * value, child: child);
         }
-        final shadow =
-            !MotionScope.liteOf(context) && !Motion.reduced(context);
+        final shadow = !MotionScope.liteOf(context) && !Motion.reduced(context);
         return Transform.translate(
           offset: Offset(0, Motion.bookLift * value),
           child: Transform.scale(
@@ -678,21 +674,24 @@ class _LivingInkCheckboxState extends State<LivingInkCheckbox>
   );
   late final Animation<double> bounceScale = TweenSequence<double>([
     TweenSequenceItem(
-      tween: Tween<double>(begin: 1.0, end: 0.84).chain(
-        CurveTween(curve: Curves.easeOutCubic),
-      ),
+      tween: Tween<double>(
+        begin: 1.0,
+        end: 0.84,
+      ).chain(CurveTween(curve: Curves.easeOutCubic)),
       weight: 25,
     ),
     TweenSequenceItem(
-      tween: Tween<double>(begin: 0.84, end: 1.15).chain(
-        CurveTween(curve: Curves.easeOutBack),
-      ),
+      tween: Tween<double>(
+        begin: 0.84,
+        end: 1.15,
+      ).chain(CurveTween(curve: Curves.easeOutBack)),
       weight: 45,
     ),
     TweenSequenceItem(
-      tween: Tween<double>(begin: 1.15, end: 1.0).chain(
-        CurveTween(curve: Curves.easeInCubic),
-      ),
+      tween: Tween<double>(
+        begin: 1.15,
+        end: 1.0,
+      ).chain(CurveTween(curve: Curves.easeInCubic)),
       weight: 30,
     ),
   ]).animate(bounce);
@@ -776,7 +775,7 @@ class _LivingInkCheckPainter extends CustomPainter {
   final Color ink;
   final bool dark;
   _LivingInkCheckPainter(this.progress, this.ink, {this.dark = false})
-      : super(repaint: progress);
+    : super(repaint: progress);
 
   @override
   void paint(Canvas canvas, Size size) {
@@ -786,9 +785,7 @@ class _LivingInkCheckPainter extends CustomPainter {
     final t = progress.value.clamp(0.0, 1.0);
 
     // Subtle outline / border
-    final strokeColor = ink.withValues(
-      alpha: (.30 + .70 * t).clamp(0.0, 1.0),
-    );
+    final strokeColor = ink.withValues(alpha: (.30 + .70 * t).clamp(0.0, 1.0));
     canvas.drawRRect(
       box,
       Paint()
@@ -816,10 +813,7 @@ class _LivingInkCheckPainter extends CustomPainter {
       final metrics = check.computeMetrics().toList();
       final path = Path();
       for (final metric in metrics) {
-        path.addPath(
-          metric.extractPath(0, metric.length * t),
-          Offset.zero,
-        );
+        path.addPath(metric.extractPath(0, metric.length * t), Offset.zero);
       }
       canvas.drawPath(
         path,
@@ -1146,64 +1140,6 @@ class ReaderChrome extends StatelessWidget {
   }
 }
 
-class PullReveal extends StatefulWidget {
-  final ValueNotifier<double>? progress;
-  final Widget child;
-  const PullReveal({super.key, this.progress, required this.child});
-  @override
-  State<PullReveal> createState() => _PullRevealState();
-}
-
-class _PullRevealState extends State<PullReveal>
-    with SingleTickerProviderStateMixin {
-  late final spring = AnimationController.unbounded(vsync: this);
-  void changed() {
-    final value = widget.progress?.value ?? 0;
-    if (value == 0 && !Motion.reduced(context)) {
-      spring.animateWith(
-        Motion.simulation(spring.value, 0, spring.velocity, Motion.gentle),
-      );
-    } else {
-      spring.value = value;
-    }
-  }
-
-  @override
-  void initState() {
-    super.initState();
-    widget.progress?.addListener(changed);
-  }
-
-  @override
-  void didUpdateWidget(PullReveal old) {
-    super.didUpdateWidget(old);
-    if (old.progress != widget.progress) {
-      old.progress?.removeListener(changed);
-      widget.progress?.addListener(changed);
-    }
-  }
-
-  @override
-  void dispose() {
-    widget.progress?.removeListener(changed);
-    spring.dispose();
-    super.dispose();
-  }
-
-  @override
-  Widget build(BuildContext context) => AnimatedBuilder(
-    animation: spring,
-    child: widget.child,
-    builder: (context, child) => Transform.translate(
-      offset: Offset(0, Motion.reduced(context) ? 0 : -4 * spring.value),
-      child: Transform.scale(
-        scale: Motion.reduced(context) ? 1 : 1 + .018 * spring.value,
-        child: child,
-      ),
-    ),
-  );
-}
-
 class SharedElement extends StatelessWidget {
   final Object tag;
   final Widget child;
@@ -1261,7 +1197,9 @@ class _ContainerTransform extends StatelessWidget {
             : sourceBounds.topLeft;
         final localSource = origin & sourceBounds.size;
         final target = Offset.zero & constraints.biggest;
-        final t = Curves.easeOutCubic.transform(animation.value.clamp(0.0, 1.0));
+        final t = Curves.easeOutCubic.transform(
+          animation.value.clamp(0.0, 1.0),
+        );
         final rect = Rect.lerp(localSource, target, t)!;
         final radius = 14.0 * (1 - t);
         final elevation = 16.0 * (1 - t);
@@ -1365,129 +1303,6 @@ class PagerLock extends InheritedWidget {
       context.dependOnInheritedWidgetOfExactType<PagerLock>()?.locked;
   @override
   bool updateShouldNotify(PagerLock old) => old.locked != locked;
-}
-
-class SwipeActions extends StatefulWidget {
-  final Widget child;
-  final VoidCallback onFavorite, onMove, onDelete;
-  const SwipeActions({
-    super.key,
-    required this.child,
-    required this.onFavorite,
-    required this.onMove,
-    required this.onDelete,
-  });
-  @override
-  State<SwipeActions> createState() => _SwipeActionsState();
-}
-
-class _SwipeActionsState extends State<SwipeActions>
-    with SingleTickerProviderStateMixin {
-  late final x = AnimationController.unbounded(vsync: this);
-  double width = 1, raw = 0;
-  bool armed = false;
-  void settle(double target, double v) =>
-      x.animateWith(Motion.simulation(x.value, target, v, Motion.snappy));
-  void action(VoidCallback callback) {
-    callback();
-    settle(0, 0);
-  }
-
-  @override
-  void dispose() {
-    x.dispose();
-    super.dispose();
-  }
-
-  @override
-  Widget build(BuildContext context) => LayoutBuilder(
-    builder: (context, c) {
-      width = c.maxWidth;
-      return RawGestureDetector(
-        gestures: {
-          ContentDragRecognizer:
-              GestureRecognizerFactoryWithHandlers<ContentDragRecognizer>(
-                () => ContentDragRecognizer(debugOwner: this),
-                (r) {
-                  r.viewportWidth = MediaQuery.sizeOf(context).width;
-                  r.onStart = (_) {
-                    raw = x.value;
-                    x.stop();
-                  };
-                  r.onUpdate = (d) {
-                    raw += d.delta.dx;
-                    x.value = raw.abs() <= width * Motion.fullSwipe
-                        ? raw
-                        : raw.sign * width * Motion.fullSwipe +
-                              Motion.rubberBand(
-                                raw - raw.sign * width * Motion.fullSwipe,
-                                width,
-                              );
-                    armed = raw.abs() >= width * Motion.fullSwipe;
-                  };
-                  r.onEnd = (d) {
-                    final v = d.velocity.pixelsPerSecond.dx;
-                    if (armed) {
-                      action(raw > 0 ? widget.onFavorite : widget.onDelete);
-                    } else {
-                      final projected = x.value + v * Motion.projection;
-                      settle(
-                        projected.abs() > Motion.rowExtent * .5
-                            ? projected.sign * Motion.rowExtent * 2
-                            : 0,
-                        v,
-                      );
-                    }
-                    armed = false;
-                  };
-                  r.onCancel = () => settle(0, 0);
-                },
-              ),
-        },
-        child: AnimatedBuilder(
-          animation: x,
-          child: widget.child,
-          builder: (context, child) => ClipRect(
-            child: Stack(
-              alignment: Alignment.center,
-              children: [
-                Positioned.fill(
-                  child: Row(
-                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                    children: [
-                      TextButton(
-                        onPressed: () => action(widget.onFavorite),
-                        child: const Text('Favorite'),
-                      ),
-                      Row(
-                        children: [
-                          TextButton(
-                            onPressed: () => action(widget.onMove),
-                            child: const Text('Move'),
-                          ),
-                          TextButton(
-                            onPressed: () => action(widget.onDelete),
-                            child: const Text('Delete'),
-                          ),
-                        ],
-                      ),
-                    ],
-                  ),
-                ),
-                Transform.translate(
-                  offset: Offset(x.value, 0),
-                  child: Material(
-                    color: Theme.of(context).colorScheme.surface,
-                    child: child,
-                  ),
-                ),
-              ],
-            ),
-          ),
-        ),
-      );
-    },
-  );
 }
 
 /// Keyed measured layout: capture old positions, perform final layout, then
@@ -2017,7 +1832,8 @@ class _MotionPagerState extends State<MotionPager> {
 
 class FadeIn extends StatefulWidget {
   final Widget child;
-  const FadeIn({super.key, required this.child});
+  final Duration? duration;
+  const FadeIn({super.key, required this.child, this.duration});
   @override
   State<FadeIn> createState() => _FadeInState();
 }
@@ -2030,6 +1846,7 @@ class _FadeInState extends State<FadeIn> with SingleTickerProviderStateMixin {
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
+    animation.duration = Motion.time(context, widget.duration ?? Motion.base);
     if (Motion.reduced(context)) {
       animation.value = 1;
     } else {

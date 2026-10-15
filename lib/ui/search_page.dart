@@ -38,7 +38,6 @@ class SearchPageState extends State<SearchPage> {
   bool clearingRecent = false;
   int days = 0, epoch = 0, limit = 30, pending = 0;
   SearchResults results = const SearchResults([]);
-  final appeared = <String>{};
   String? error;
   List<String> recent = [];
   DateTimeRange? custom;
@@ -610,21 +609,13 @@ class SearchPageState extends State<SearchPage> {
               ),
             ),
           ),
-        FadeThrough(
-          identity: results.hits
-              .map((h) => '${h.item.id}:${h.snippet}')
-              .join('|'),
-          child: Column(
-            children: [
-              for (var i = 0; i < results.hits.length; i++)
-                StaggerIn(
-                  key: ValueKey(results.hits[i].item.id),
-                  index: i,
-                  delay: const Duration(milliseconds: 18),
-                  maxDelay: const Duration(milliseconds: 72),
-                  travel: 12,
-                  animate: i < 5 && appeared.add(results.hits[i].item.id),
-                  child: SearchResultCard(
+        if (results.hits.isNotEmpty)
+          FadeIn(
+            duration: Motion.instant,
+            child: Column(
+              children: [
+                for (var i = 0; i < results.hits.length; i++)
+                  SearchResultCard(
                     store: widget.store,
                     query: query.text,
                     key: ValueKey(results.hits[i].item.id),
@@ -649,10 +640,9 @@ class SearchPageState extends State<SearchPage> {
                       results.hits[i].item,
                     ),
                   ),
-                ),
-            ],
+              ],
+            ),
           ),
-        ),
         if (results.hits.length == limit)
           PressScale(
             child: TextButton(

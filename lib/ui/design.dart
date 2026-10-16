@@ -247,6 +247,7 @@ Duration motionTime(
 
 enum Sketch {
   book,
+  calendar,
   search,
   add,
   heart,
@@ -293,6 +294,7 @@ class SketchIcon extends StatelessWidget {
 
   AppIcons? get appIcon => switch (icon) {
     Sketch.book => AppIcons.library,
+    Sketch.calendar => AppIcons.calendar,
     Sketch.search => AppIcons.search,
     Sketch.add => AppIcons.add,
     Sketch.heart => filled ? AppIcons.starFilled : AppIcons.star,

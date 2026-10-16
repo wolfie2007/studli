@@ -11,6 +11,7 @@ import 'search_page.dart';
 import 'note_editor.dart';
 import 'subject_forms.dart';
 import '../features/classroom_sync/classroom_sync_page.dart';
+import '../features/timetable/timetable_pages.dart';
 
 class SettingsPage extends StatefulWidget {
   final LibraryStore store;
@@ -182,6 +183,17 @@ class _SettingsPageState extends State<SettingsPage> {
           store.settings['reminder'] as String? ?? 'Off',
           Sketch.reminder,
           () => reminders(context),
+        ),
+        const SectionLabel('Schedule'),
+        row(
+          context,
+          'Class schedule',
+          'Timetable, rooms and class reminders',
+          Sketch.calendar,
+          () => Navigator.push(
+            context,
+            MaterialPageRoute(builder: (_) => TimetablePage(store: store)),
+          ),
         ),
         const SectionLabel('Google Classroom'),
         row(

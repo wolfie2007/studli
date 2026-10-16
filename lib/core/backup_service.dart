@@ -74,6 +74,12 @@ class BackupService {
               'localId IN (SELECT id FROM materials WHERE deletedUntil IS NULL)',
         ),
         'subjectSort': store.settings['subjectSort'] ?? 'manual',
+        'timetable': {
+          'terms': await store.db.query('timetable_terms'),
+          'classes': await store.db.query('timetable_classes'),
+          'overrides': await store.db.query('timetable_overrides'),
+          'breaks': await store.db.query('timetable_breaks'),
+        },
       };
       final recordsFile = File(p.join(folder.path, 'records.json'));
       await recordsFile.writeAsString(jsonEncode(records), flush: true);
@@ -206,6 +212,10 @@ class BackupService {
           'pages',
           'tokens',
           'provenance',
+          'timetable_terms',
+          'timetable_classes',
+          'timetable_overrides',
+          'timetable_breaks',
         ]) {
           for (var offset = 0; ; offset += 500) {
             final rows = await store.db.query(
@@ -365,6 +375,64 @@ class BackupService {
           created++;
           onProgress?.call(created + skipped, recordMaterials.length);
         }
+        final timetable = preview.records['timetable'] as Map?;
+        if (timetable != null) {
+          final termMap = <String, String>{};
+          for (final raw in (timetable['terms'] as List? ?? [])) {
+            final term = Map<String, Object?>.from(raw as Map);
+            final source = term['id'] as String;
+            final id = replace ? source : uuid.v4();
+            termMap[source] = id;
+            term['id'] = id;
+            await tx.insert(
+              'timetable_terms',
+              term,
+              conflictAlgorithm: ConflictAlgorithm.replace,
+            );
+          }
+          final classMap = <String, String>{};
+          for (final raw in (timetable['classes'] as List? ?? [])) {
+            final entry = Map<String, Object?>.from(raw as Map);
+            final termId = termMap[entry['termId']];
+            if (termId == null) continue;
+            final source = entry['id'] as String;
+            final id = replace ? source : uuid.v4();
+            classMap[source] = id;
+            entry['id'] = id;
+            entry['termId'] = termId;
+            final subjectId = entry['subjectId'];
+            if (subjectId != null) entry['subjectId'] = subjectMap[subjectId];
+            await tx.insert(
+              'timetable_classes',
+              entry,
+              conflictAlgorithm: ConflictAlgorithm.replace,
+            );
+          }
+          for (final raw in (timetable['overrides'] as List? ?? [])) {
+            final override = Map<String, Object?>.from(raw as Map);
+            final classId = classMap[override['classId']];
+            if (classId == null) continue;
+            override['id'] = replace ? override['id'] : uuid.v4();
+            override['classId'] = classId;
+            await tx.insert(
+              'timetable_overrides',
+              override,
+              conflictAlgorithm: ConflictAlgorithm.replace,
+            );
+          }
+          for (final raw in (timetable['breaks'] as List? ?? [])) {
+            final rest = Map<String, Object?>.from(raw as Map);
+            final termId = termMap[rest['termId']];
+            if (termId == null) continue;
+            rest['id'] = replace ? rest['id'] : uuid.v4();
+            rest['termId'] = termId;
+            await tx.insert(
+              'timetable_breaks',
+              rest,
+              conflictAlgorithm: ConflictAlgorithm.replace,
+            );
+          }
+        }
         final profile = useProfile && preview.full
             ? Map<String, Object?>.from(
                 preview.profileSettings!['profile'] as Map,
@@ -438,7 +506,16 @@ DataRow portableMaterial(DataRow material) => Map.fromEntries(
       .map((k) => MapEntry(k, material[k])),
 );
 DataRow portableSettings(DataRow settings) => {
-  for (final key in ['theme', 'motion', 'motionTier', 'haptics', 'subjectSort'])
+  for (final key in [
+    'theme',
+    'motion',
+    'motionTier',
+    'haptics',
+    'subjectSort',
+    'timetableReminders',
+    'timetableLead',
+    'timetableStartPing',
+  ])
     if (settings.containsKey(key)) key: settings[key],
 };
 String payloadHash(DataRow data) {
@@ -710,6 +787,63 @@ void _validateRecords(Map records, Map manifest, Map entries, Map? full) {
       throw const FormatException('Invalid import provenance.');
     }
   }
+  final timetable = records['timetable'];
+  if (timetable != null) {
+    if (timetable is! Map) {
+      throw const FormatException('Invalid timetable data.');
+    }
+    final termIds = <String>{}, classIds = <String>{};
+    for (final raw in timetable['terms'] as List? ?? []) {
+      final t = raw as Map;
+      if (!opaqueId(t['id']) ||
+          !termIds.add(t['id'] as String) ||
+          t['active'] is! int) {
+        throw const FormatException('Invalid timetable term.');
+      }
+      requiredText(t['name'] as String, 'Term name', 60);
+    }
+    for (final raw in timetable['classes'] as List? ?? []) {
+      final c = raw as Map;
+      if (!opaqueId(c['id']) ||
+          !classIds.add(c['id'] as String) ||
+          !termIds.contains(c['termId']) ||
+          (c['subjectId'] != null && !subjectIds.contains(c['subjectId'])) ||
+          c['day'] is! int ||
+          (c['day'] as int) < 1 ||
+          (c['day'] as int) > 7 ||
+          c['startMin'] is! int ||
+          c['endMin'] is! int ||
+          (c['startMin'] as int) < 0 ||
+          (c['endMin'] as int) > 1440 ||
+          (c['startMin'] as int) >= (c['endMin'] as int) ||
+          !['lecture', 'lab', 'tutorial', 'other'].contains(c['kind']) ||
+          !['all', 'odd', 'even'].contains(c['weeks'])) {
+        throw const FormatException('Invalid timetable class.');
+      }
+      requiredText(c['title'] as String, 'Class name', 80);
+    }
+    for (final raw in timetable['overrides'] as List? ?? []) {
+      final o = raw as Map;
+      if (!opaqueId(o['id']) ||
+          !classIds.contains(o['classId']) ||
+          o['day'] is! int ||
+          (o['day'] as int) < 1 ||
+          (o['day'] as int) > 7 ||
+          !['cancel', 'move'].contains(o['action'])) {
+        throw const FormatException('Invalid timetable change.');
+      }
+    }
+    for (final raw in timetable['breaks'] as List? ?? []) {
+      final b = raw as Map;
+      if (!opaqueId(b['id']) ||
+          !termIds.contains(b['termId']) ||
+          b['fromDay'] is! int ||
+          b['toDay'] is! int ||
+          (b['toDay'] as int) < (b['fromDay'] as int)) {
+        throw const FormatException('Invalid timetable break.');
+      }
+    }
+  }
   if (full != null) {
     final profile = full['profile'] as Map;
     if (profile['name'] is! String || (profile['name'] as String).length > 60) {
@@ -726,7 +860,14 @@ void _validateRecords(Map records, Map manifest, Map entries, Map? full) {
             !['system', 'full', 'reduced'].contains(settings['motion']) ||
         settings['motionTier'] != null &&
             !['full', 'lite'].contains(settings['motionTier']) ||
-        settings['haptics'] != null && settings['haptics'] is! bool) {
+        settings['haptics'] != null && settings['haptics'] is! bool ||
+        settings['timetableReminders'] != null &&
+            settings['timetableReminders'] is! bool ||
+        settings['timetableStartPing'] != null &&
+            settings['timetableStartPing'] is! bool ||
+        settings['timetableLead'] != null &&
+            (settings['timetableLead'] is! int ||
+                !const [5, 10, 15, 30, 60].contains(settings['timetableLead']))) {
       throw const FormatException('Unsupported app settings.');
     }
   }

@@ -24,6 +24,8 @@ import 'note_editor.dart';
 import 'import_page.dart';
 import 'backup_pages.dart';
 import 'opening.dart';
+import '../features/timetable/timetable_pages.dart';
+import '../features/timetable/timetable_reminders.dart';
 
 const _shelfMaxWidth = 840.0;
 
@@ -186,6 +188,10 @@ class _LibraryShellState extends State<LibraryShell>
   void initState() {
     super.initState();
     widget.store.addListener(changed);
+    widget.store.timetableNotifier.addListener(syncReminders);
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) syncReminders();
+    });
     PlatformBridge.channel.setMethodCallHandler((call) async {
       if (call.method == 'shareReady') await shares();
       if (call.method == 'backupReminder') await openReminder();
@@ -289,6 +295,7 @@ class _LibraryShellState extends State<LibraryShell>
     savedSubjectId.dispose();
     savedSubjectScroll.dispose();
     widget.store.removeListener(changed);
+    widget.store.timetableNotifier.removeListener(syncReminders);
     PlatformBridge.channel.setMethodCallHandler(null);
     super.dispose();
   }
@@ -301,6 +308,11 @@ class _LibraryShellState extends State<LibraryShell>
         if (mounted) shares();
       });
     }
+  }
+
+  void syncReminders() {
+    if (!mounted) return;
+    unawaited(syncTimetableReminders(widget.store));
   }
 
   Future<void> shares() =>
@@ -1316,6 +1328,7 @@ class _LibraryHomeState extends State<LibraryHome>
               ),
             ),
             SearchEntry('Search everything', onTap: () => onNavigate?.call(1)),
+            TimetableStrip(store: store),
             if (snapshot.hasError)
               EmptyState(
                 title: 'Your shelf needs another try.',

@@ -36,6 +36,23 @@ class PlatformBridge {
       channel.invokeMethod('notificationSettings');
   static Future<bool> consumeBackupReminder() async =>
       await channel.invokeMethod<bool>('consumeBackupReminder') ?? false;
+  static Future<void> timetableReminders({
+    required bool enabled,
+    required int leadMinutes,
+    required List<Map<String, Object?>> reminders,
+  }) => channel.invokeMethod('timetableReminders', {
+    'enabled': enabled,
+    'lead': leadMinutes,
+    'reminders': reminders,
+  });
+  static Future<void> timetableTest() => channel.invokeMethod('timetableTest');
+  static Future<Map<String, dynamic>> timetablePermission() async =>
+      Map<String, dynamic>.from(
+        await channel.invokeMapMethod<String, dynamic>('timetablePermission') ??
+            {},
+      );
+  static Future<void> timetableExactAlarmSettings() =>
+      channel.invokeMethod('timetableExactAlarmSettings');
   static Future<void> clearIncoming(List<String> paths) =>
       channel.invokeMethod('clearIncoming', {'paths': paths});
   static Future<Map<String, dynamic>> saveReceipt() async =>

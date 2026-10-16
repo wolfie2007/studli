@@ -52,6 +52,24 @@ Future<void> _createClassroomTables(DatabaseExecutor d) async {
   );
 }
 
+Future<void> _createTimetableTables(DatabaseExecutor d) async {
+  await d.execute(
+    'CREATE TABLE IF NOT EXISTS timetable_terms(id TEXT PRIMARY KEY,name TEXT NOT NULL,startDay INTEGER,endDay INTEGER,active INTEGER NOT NULL DEFAULT 0,created INTEGER NOT NULL)',
+  );
+  await d.execute(
+    "CREATE TABLE IF NOT EXISTS timetable_classes(id TEXT PRIMARY KEY,termId TEXT NOT NULL REFERENCES timetable_terms(id) ON DELETE CASCADE,subjectId TEXT REFERENCES subjects(id) ON DELETE SET NULL,title TEXT NOT NULL,room TEXT NOT NULL DEFAULT '',teacher TEXT NOT NULL DEFAULT '',day INTEGER NOT NULL,startMin INTEGER NOT NULL,endMin INTEGER NOT NULL,kind TEXT NOT NULL DEFAULT 'lecture',weeks TEXT NOT NULL DEFAULT 'all',sort INTEGER NOT NULL DEFAULT 0)",
+  );
+  await d.execute(
+    'CREATE INDEX IF NOT EXISTS timetable_class_term ON timetable_classes(termId,day,startMin)',
+  );
+  await d.execute(
+    "CREATE TABLE IF NOT EXISTS timetable_overrides(id TEXT PRIMARY KEY,classId TEXT NOT NULL REFERENCES timetable_classes(id) ON DELETE CASCADE,day INTEGER NOT NULL,action TEXT NOT NULL,room TEXT,startMin INTEGER,endMin INTEGER,UNIQUE(classId,day))",
+  );
+  await d.execute(
+    "CREATE TABLE IF NOT EXISTS timetable_breaks(id TEXT PRIMARY KEY,termId TEXT NOT NULL REFERENCES timetable_terms(id) ON DELETE CASCADE,fromDay INTEGER NOT NULL,toDay INTEGER NOT NULL,label TEXT NOT NULL DEFAULT '')",
+  );
+}
+
 class LibraryStore extends ChangeNotifier {
   final Directory root;
   final DatabaseFactory factory;
@@ -77,6 +95,7 @@ class LibraryStore extends ChangeNotifier {
   String get motion => settings['motion'] as String? ?? 'system';
   File fileFor(String id) => File(p.join(generation.path, 'files', id));
   final ChangeNotifier subjectsNotifier = ChangeNotifier();
+  final ChangeNotifier timetableNotifier = ChangeNotifier();
   final Map<String, ChangeNotifier> _itemNotifiers = {};
 
   ChangeNotifier itemNotifier(String id) =>
@@ -90,9 +109,14 @@ class LibraryStore extends ChangeNotifier {
     subjectsNotifier.notifyListeners();
   }
 
+  void notifyTimetableChanged() {
+    timetableNotifier.notifyListeners();
+  }
+
   void changed() {
     notifyListeners();
     subjectsNotifier.notifyListeners();
+    timetableNotifier.notifyListeners();
   }
 
   Future<int> storageBytes() async {
@@ -167,8 +191,9 @@ class LibraryStore extends ChangeNotifier {
   Future<Database> openDatabaseAt(Directory directory) => factory.openDatabase(
     p.join(directory.path, 'library.db'),
     options: OpenDatabaseOptions(
-      version: 4,
+      version: 5,
       onUpgrade: (d, old, _) async {
+        if (old < 5) await _createTimetableTables(d);
         if (old < 4) await _createClassroomTables(d);
         if (old < 3) {
           await d.execute(
@@ -212,6 +237,7 @@ class LibraryStore extends ChangeNotifier {
           'CREATE TABLE provenance(sourceKey TEXT PRIMARY KEY,localId TEXT NOT NULL REFERENCES materials(id) ON DELETE CASCADE,payloadHash TEXT NOT NULL)',
         );
         await _createClassroomTables(d);
+        await _createTimetableTables(d);
       },
     ),
   );

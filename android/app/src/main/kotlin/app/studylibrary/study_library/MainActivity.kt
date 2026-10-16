@@ -2,6 +2,7 @@ package app.studylibrary.study_library
 
 import android.content.BroadcastReceiver
 import android.content.Context
+import android.app.AlarmManager
 import android.content.IntentFilter
 import android.os.PowerManager
 import android.content.ClipData
@@ -153,6 +154,45 @@ class MainActivity : FlutterActivity() {
                 "reminder" -> {
                     BackupReminder.schedule(this, call.argument<String>("rhythm") ?: "off")
                     result.success(null)
+                }
+                "timetableReminders" -> {
+                    val enabled = call.argument<Boolean>("enabled") == true
+                    val lead = call.argument<Int>("lead") ?: 15
+                    val reminders = call.argument<List<Map<String, Any>>>("reminders").orEmpty().mapNotNull { item ->
+                        val id = item["id"] as? String ?: return@mapNotNull null
+                        ClassReminder.Reminder(
+                            id = id,
+                            at = (item["at"] as? Number)?.toLong() ?: 0L,
+                            start = (item["start"] as? Number)?.toLong() ?: 0L,
+                            title = item["title"] as? String ?: "Class",
+                            room = item["room"] as? String ?: "",
+                            lead = (item["lead"] as? Number)?.toInt() ?: lead,
+                        )
+                    }
+                    worker.execute {
+                        ClassReminder.sync(this, enabled, lead, reminders)
+                        runOnUiThread { result.success(null) }
+                    }
+                }
+                "timetableTest" -> {
+                    ClassReminder.test(this)
+                    result.success(null)
+                }
+                "timetablePermission" -> result.success(
+                    mapOf(
+                        "notifications" to NotificationManagerCompat.from(this).areNotificationsEnabled(),
+                        "exactAlarm" to (Build.VERSION.SDK_INT < 31 || (getSystemService(AlarmManager::class.java)).canScheduleExactAlarms()),
+                    )
+                )
+                "timetableExactAlarmSettings" -> {
+                    if (Build.VERSION.SDK_INT >= 31) {
+                        try {
+                            startActivity(Intent(Settings.ACTION_REQUEST_SCHEDULE_EXACT_ALARM).setData(Uri.parse("package:$packageName")))
+                            result.success(true)
+                        } catch (_: Exception) {
+                            result.success(false)
+                        }
+                    } else result.success(true)
                 }
                 "notificationSettings" -> {
                     startActivity(Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).putExtra(Settings.EXTRA_APP_PACKAGE, packageName))

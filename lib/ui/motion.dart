@@ -31,6 +31,12 @@ abstract final class Motion {
   static const containerIn = Duration(milliseconds: 300);
   static const containerOut = Duration(milliseconds: 220);
   static const containerRadius = 12.0;
+
+  /// Container-route content ramp. Opening: solid once the paper has covered
+  /// this fraction of the grow, so no ghost fragment at t=0. Closing: still
+  /// solid until the paper has shrunk back to this fraction, so a pop shows
+  /// the page receding instead of an empty sheet for most of the shrink.
+  static const containerReveal = .35, containerConceal = .12;
   static const badgeIn = Duration(milliseconds: 180);
   static const badgeOut = Duration(milliseconds: 140);
   static const easeOut = Cubic(.23, 1, .32, 1);
@@ -70,9 +76,10 @@ abstract final class Motion {
   static const bookmarkPop = .22, chromeTravel = 90.0;
   static const dialogScale = .90, reorderScale = 1.06;
 
-  /// Anchor page follows the finger at (1 - parallax) of the drag; opened
-  /// pages fall behind slightly less than the closed ones.
-  static const parallax = .025;
+  /// Anchor page follows the finger at (1 - parallax); the page arriving
+  /// always travels the full width. 6% reads as physical paper depth without
+  /// looking like a zoom effect (2.5% was imperceptible on a phone).
+  static const parallax = .06;
   static const navSurfacePressX = .018, navSurfacePressY = .075;
   static const navVelocityStretch = .025, navMaxStretch = .18;
   static bool reduced(BuildContext context) =>
@@ -1177,6 +1184,9 @@ class _ContainerTransform extends StatelessWidget {
         final rect = Rect.lerp(localSource, target, t)!;
         final radius = Motion.containerRadius * (1 - t);
         final elevation = 10.0 * (1 - t);
+        final ramp = animation.status == AnimationStatus.reverse
+            ? Motion.containerConceal
+            : Motion.containerReveal;
 
         return Stack(
           fit: StackFit.expand,
@@ -1207,7 +1217,7 @@ class _ContainerTransform extends StatelessWidget {
                       maxHeight: constraints.maxHeight,
                       child: Opacity(
                         opacity: Motion.easeOut.transform(
-                          (t / .35).clamp(0.0, 1.0),
+                          (t / ramp).clamp(0.0, 1.0),
                         ),
                         child: RepaintBoundary(child: child!),
                       ),
@@ -1556,6 +1566,12 @@ class MotionPager extends StatefulWidget {
   final bool reserveEdges;
   final bool externalDriving;
   final int interactionEpoch;
+
+  /// Tab a deliberate programmatic jump started from (a nav tap or a link),
+  /// null while nothing is being driven. Jumps across more than one tab are
+  /// animated as a single page exchange - the page we leave travels out and
+  /// the page we land on travels in - so the tabs in between never sweep past.
+  final int? jumpFrom;
   const MotionPager({
     super.key,
     required this.progress,
@@ -1566,6 +1582,7 @@ class MotionPager extends StatefulWidget {
     this.reserveEdges = true,
     this.externalDriving = false,
     this.interactionEpoch = 0,
+    this.jumpFrom,
   });
   @override
   State<MotionPager> createState() => _MotionPagerState();
@@ -1581,6 +1598,7 @@ class _MotionPagerState extends State<MotionPager> {
   VelocityTracker? velocity;
   bool blocked = false;
   ValueNotifier<bool>? lock;
+  int? jumpFrom, jumpTo;
   int get last => widget.children.length - 1;
   void prewarm(int index) {
     for (var i = index - 1; i <= index + 1; i++) {
@@ -1603,7 +1621,20 @@ class _MotionPagerState extends State<MotionPager> {
       pointerStart = null;
       widget.onDragging?.call(false);
     }
+    if (old.selected != widget.selected && !dragging && !old.externalDriving) {
+      // Only a jump that starts from rest on the page we leave becomes a page
+      // exchange; interrupts, swipe releases and selected-tab retaps keep the
+      // captured pair (or fall back to the plain spring).
+      final atRest = (widget.progress.value - old.selected).abs() < .02;
+      final far =
+          widget.jumpFrom != null &&
+          atRest &&
+          (widget.selected - old.selected).abs() > 1;
+      jumpFrom = far ? widget.jumpFrom : null;
+      jumpTo = far ? widget.selected : null;
+    }
     if (widget.externalDriving) {
+      jumpFrom = jumpTo = null;
       warmed.addAll(List.generate(widget.children.length, (i) => i));
     }
     if (old.selected != widget.selected && !dragging) anchor = old.selected;
@@ -1613,6 +1644,7 @@ class _MotionPagerState extends State<MotionPager> {
   void begin() {
     if (blocked) return;
     dragging = true;
+    jumpFrom = jumpTo = null;
     anchor = widget.progress.value.round().clamp(0, last);
     raw = widget.progress.value;
     widget.progress.stop();
@@ -1741,9 +1773,30 @@ class _MotionPagerState extends State<MotionPager> {
                             ),
                           ),
                           builder: (context, child) {
-                            final distance = i - widget.progress.value;
                             final active = i == widget.selected;
                             final reduced = Motion.reduced(context);
+                            final span = jumpFrom == null
+                                ? 0
+                                : jumpTo! - jumpFrom!;
+                            double distance;
+                            if (span.abs() > 1 &&
+                                !dragging &&
+                                !widget.externalDriving) {
+                              // One page exchange: the tab we left slides out
+                              // and the tab we land on slides in from the side
+                              // we travelled towards. Everything between them
+                              // is off stage, so no carousel sweep.
+                              final u = ((widget.progress.value - jumpFrom!) /
+                                      span)
+                                  .clamp(0.0, 1.0);
+                              distance = i == jumpFrom
+                                  ? -span.sign * u
+                                  : i == jumpTo
+                                  ? span.sign * (1 - u)
+                                  : span.sign * 2.0;
+                            } else {
+                              distance = i - widget.progress.value;
+                            }
                             return Offstage(
                               offstage:
                                   distance.abs() > 1.01 ||

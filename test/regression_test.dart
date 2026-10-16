@@ -201,6 +201,61 @@ void main() {
     });
   });
 
+  group('search field layout', () {
+    testWidgets('typed text keeps its width beside the leading icon', (
+      tester,
+    ) async {
+      late Directory directory;
+      late LibraryStore store;
+      await tester.runAsync(() async {
+        directory = await Directory.systemTemp.createTemp('studli-field');
+        store = LibraryStore(directory, factory: databaseFactoryFfiNoIsolate);
+        await store.initialize();
+        await store.saveSubject('Biology');
+      });
+      final indexer = LibraryIndexer(store)..paused = true;
+      tester.view.physicalSize = const Size(390, 844);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(() async {
+        indexer.close();
+        await tester.runAsync(() async {
+          await store.db.close();
+          await directory.delete(recursive: true);
+        });
+        tester.view.resetPhysicalSize();
+        tester.view.resetDevicePixelRatio();
+      });
+
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: libraryTheme(Brightness.light),
+          home: Scaffold(body: SearchPage(store: store, indexer: indexer)),
+        ),
+      );
+      await _settle(tester);
+      await tester.enterText(find.byType(TextField).first, 'photosynthesis');
+      await tester.pump();
+
+      final field = tester.getRect(find.byType(TextField));
+      final input = tester.getRect(find.byType(EditableText));
+      final icon = tester.getRect(
+        find
+            .byWidgetPredicate(
+              (w) => w is AppIcon && w.icon == AppIcons.search,
+            )
+            .first,
+      );
+      expect(
+        input.width,
+        greaterThan(field.width * .5),
+        reason: 'the prefix icon must not swallow the input area',
+      );
+      expect(input.left, greaterThan(field.left + 30));
+      expect(icon.left, lessThan(input.left));
+      await tester.pumpWidget(const SizedBox.shrink());
+    });
+  });
+
   group('reader chrome overlay', () {
     testWidgets('hiding the chrome lets the page reclaim the bars’ space', (
       tester,

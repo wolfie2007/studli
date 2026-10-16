@@ -1,7 +1,7 @@
 # Studli — Master Project State & System Architecture
 
-**Last Updated:** 2026-10-15  
-**Status:** Floating-bar system rebuilt on one shared frost recipe — new `lib/ui/nav_bar.dart` (`StudliFrost` / `StudliNav` / `StudliSelectionActions` / `StudliBottomFade`) with drag-scrubbed pager, in-place selection morph, press squash and stretch; the legacy `liquid_glass_widgets` shader package is fully removed. Reader chrome is now a true overlay (floating bar + melt fade + measured frosted dock) so the page reclaims the full screen when chrome hides. 46 tests green; `flutter analyze` 0 issues. Preview captures pixel-verified; on-device pass pending (emulator owned by another session).  
+**Last Updated:** 2026-10-16  
+**Status:** Search field bug fixed at its root (a bare `AppIcon` in a min-constrained prefix slot stretched to the slot and squeezed the input to zero width — both `Find a subject`/`Search inside your files` fields now render a 20px glyph with a ~16px inset and live text). Tab pager now animates a cross-tab jump as a single page exchange (no carousel sweep), `Motion.parallax` is 6%, and `ContainerRoute` keeps its page solid through a pop (`containerReveal`/`containerConceal`). Search tab no longer auto-opens the keyboard. 51 tests green; `flutter analyze` 0 issues; on-device pass done on `emulator-5554` (3 evidence captures in `screenshots/qa-*`).  
 **Target Platform:** Flutter (Android 14+ / iOS / Desktop)  
 **Package ID:** `app.studylibrary.study_library`  
 **Location:** `D:\APP`
@@ -241,7 +241,7 @@ $env:Path = "D:\SDK\flutter\bin;D:\SDK\java\jdk-17.0.20.1+1\bin;D:\SDK\android\p
 # 1. Static Analysis (Must always return 0 issues)
 flutter analyze
 
-# 2. Automated Test Suite (currently 38 tests)
+# 2. Automated Test Suite (currently 51 tests)
 flutter test
 
 # 3. Build & Install on Running Emulator
@@ -467,4 +467,28 @@ adb -s emulator-5554 pull /sdcard/screen.png "D:\APP\screenshots\<screen_name>.p
 - **Quality gates:** `flutter analyze` → **0 issues**; `flutter test` → **46/46 passing**.
 - **Visual verification (previews, pixel-scanned):** `docs/studli-previews/favorites.png` nav is unchanged after the painter refactor — shadow above y758–771 (`#FEFEFC→#FAF9F7`), fill, indicator peak `#E0DFDD` at y803 (ink ≈ .11, matching the owner's `mrp1-home` measurement), shadow below y836–843. The reader dock now matches it exactly (shadow y758–771, frost fill `#FAF9F7`-over-white, content, shadow y828–843) and disappears completely (pure `#FFFEFC`) when the chrome hides, with only the ⋯ affordance at bottom-right.
 - **On-device verification:** Not performed — `adb devices` is empty (the Classroom-sync session shares `emulator-5554`) and the owner elected to defer the device pass for now, rather than boot a second AVD. Evidence at this point: preview captures + 46/46 tests + 0 analyzer issues. Motion smoothness still cannot be judged from stills, so a device/profile pass remains the open follow-up.
+- **Deferred items unchanged:** Screen 4 illustration, Screen 15 tea cup, Screen 21 wax seal — not touched.
+
+---
+
+### Session 19: Search Field Root Fix, Cross-Tab Page Exchange, Pop Ramp
+
+**Scope:** The owner's four approved items: fix the zero-width search-bar input, polish the Search tab, upgrade the cross-tab jump, and refine the container route's close. No palette/illustration changes; all motion still reads shared tokens and stays interruptible.
+
+- **Search field bug — root cause (two layers):**
+  - `SearchPage` and `AllSubjectsPage` used `prefixIcon: Center(child: AppIcon(AppIcons.search, size: 20))` with `prefixIconConstraints: BoxConstraints(minWidth: 40, minHeight: 40)`. A plain `Center` has no `widthFactor`, so it expanded to the constraint's max width; Flutter's `InputDecorator` then computes `inputWidth = max(0, maxWidth − accessoryInsets.horizontal)` → **0**, so the `TextField` had no room to paint anything (query text invisible, caret parked off-field).
+  - Fixing the wrapper alone was not enough: `RenderConstrainedBox` applies `additionalConstraints.enforce(parent)`, so the slot's `minWidth 48` forced `AppIcon`'s 20px `SizedBox` up to 48×48 and `SvgPicture(fit: contain)` scaled the magnifier into a ~34px blob. Fixed by a shrink-wrapping wrapper — `Center(widthFactor: 1, heightFactor: 1, child: AppIcon(..., size: 20))` — inside the 48 slot, which keeps the glyph at its 20px design size.
+  - Measured result on device and preview: field `x22..388`, icon ink `38..53` (20px glyph, **16px** inset from the border, vertically centred), hint/query text starting at `x75`. Only these two fields use a prefix icon (`SubjectSelector`'s `Find a subject` field has none); icon assets/sizing untouched.
+- **Search tab polish (`lib/ui/search_page.dart`, `lib/ui/library_shell.dart`):**
+  - Removed the auto-focus that opened the keyboard whenever the Search tab was selected (`select()`'s `value == 1` post-frame `focusSearch()` block). The keyboard now appears only on an explicit tap (the empty-state "edit search" affordance and the pushed subject-search route are unchanged).
+  - The clear (✕) button now rebuilds from `ValueListenableBuilder<TextEditingValue>` on the controller so it appears/disappears on the same frame as the text; the `AnimatedOpacity` wrapper over the recents list (dead once the branch became `if/else`) was deleted.
+  - A result's page-count query is memoized per card (`resolvePages()` in `initState`/`didUpdateWidget`, skipped entirely when `hit.pages.isEmpty`) instead of re-awaiting on every rebuild; per-page rows moved into `rows(context, data)` with a `typeLabel` getter.
+  - Grow origin now comes from the tapped element: `openFrom(BuildContext source, [int? page])` measures the tapped row's `RenderBox` (page rows via `Builder`) instead of always growing from the card rect; `Rect.fromLTWH(24, 100, 300, 88)` remains the fallback.
+- **Cross-tab jump = one page exchange (`lib/ui/motion.dart`, `lib/ui/library_shell.dart`):** `MotionPager` gained `int? jumpFrom`; the shell records the tab it is leaving (`jumpFrom = tab` in `select()`, cleared in `beginNavDrag()`). When a deliberate jump spans more than one tab from rest, the pager animates the leaving page out and the arriving page in — a single page exchange — while every tab in between is placed off stage, so no carousel sweep flashes past. Guards: the exchange is captured only when the gesture was at rest on the page it left (`(progress − old.selected).abs() < .02`), never while dragging or nav-scrubbing; a retap of the destination mid-flight keeps the pair (test-locked) and an interrupt to another tab re-bases to a clean adjacent slide.
+- **Parallax `.025 → .06`:** the leaving page follows the finger at 94% instead of 97.5% (2.5% was imperceptible on a phone); the arriving page still travels the full width.
+- **Pop ramp (`lib/ui/motion.dart`):** new tokens `containerReveal = .35` / `containerConceal = .12`; `_ContainerTransform` picks the conceal ramp while `animation.status == AnimationStatus.reverse`, so a pop keeps the page fully solid while the paper shrinks back and only fades through the last ~12% (≈26 ms) instead of showing an empty sheet for most of the close.
+- **Regression tests (+5 → 51):** `test/regression_test.dart` — `search field layout / typed text keeps its width beside the leading icon` (asserts `EditableText` width > 50% of the field, input left > field left + 30, icon left < input left; red with the old code: `Expected: a value greater than <173.0> Actual: <0.0>`). `test/motion_test.dart` — a jump across tabs exchanges two pages and never sweeps the ones between (root 0/root 3 visible, root 1/root 2 absent, separation `.93–1.0` page); retapping a tab mid-jump keeps the exchange and does not snap; interrupting a jump lands on the tapped tab without a middle page; a reduced-motion jump lands on the target with no sweep; plus a pop assertion added to the existing container-route test (`opacity == 1` at 200 ms; red with a single ramp: `0.8917…`).
+- **Quality gates:** `flutter analyze` → **0 issues**; `flutter test` → **51/51 passing**; previews regenerated (`docs/studli-previews/search.png`).
+- **On-device verification (`emulator-5554`, debug APK rebuilt + installed):** `screenshots/qa-search-typed.png` — query `binary` visible with caret, 20px magnifier at the left, ✕ at the right, results under it with the keyboard up; `screenshots/qa-allsubjects.png` — the `Find a subject` field renders its hint (impossible with a zero-width input) beside the 20px glyph; `screenshots/qa-jump-live.png` — a Library→Settings 3-tab jump settling on the target with no intermediate page on screen. A true mid-flight still could not be captured: the pager spring (stiffness 380 / damping 28) settles in ~400 ms while an emulator `screencap` costs ~200–300 ms, so captures landed either side of the exchange; the exchange geometry is covered by the widget tests instead. Temporary probe tests and scratch captures were deleted.
+- **Known limitation (deliberate):** interrupting an in-flight cross-tab jump with a *different* tab re-bases to the adjacent boundary instead of re-aiming the moving page (no cut, but the previously arriving page is replaced by the new destination's neighbour). Locked by the interrupt test; revisit only if the owner wants mid-flight re-aiming.
 - **Deferred items unchanged:** Screen 4 illustration, Screen 15 tea cup, Screen 21 wax seal — not touched.

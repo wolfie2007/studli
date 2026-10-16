@@ -379,7 +379,7 @@ class SearchPageState extends State<SearchPage> {
   Widget build(BuildContext context) {
     final children = <Widget>[
       Padding(
-        padding: const EdgeInsets.symmetric(horizontal: 22),
+        padding: const EdgeInsets.fromLTRB(22, 8, 22, 0),
         child: TextField(
           controller: query,
           focusNode: focus,
@@ -391,29 +391,41 @@ class SearchPageState extends State<SearchPage> {
           textInputAction: TextInputAction.search,
           decoration: InputDecoration(
             hintText: 'Search inside your files',
-            prefixIcon: const Center(child: AppIcon(AppIcons.search, size: 20)),
-            prefixIconConstraints: const BoxConstraints(
-              minWidth: 40,
-              minHeight: 40,
+            // shrink-wrapped: the 48 slot must not stretch the 20px glyph, and
+            // an unwrapped Center would grow to the field's full width and
+            // squeeze the input down to zero.
+            prefixIcon: Center(
+              widthFactor: 1,
+              heightFactor: 1,
+              child: const AppIcon(AppIcons.search, size: 20),
             ),
-            suffixIcon: AnimatedSwitcher(
-              duration: const Duration(milliseconds: 180),
-              transitionBuilder: (child, animation) => FadeTransition(
-                opacity: animation,
-                child: ScaleTransition(scale: animation, child: child),
+            prefixIconConstraints: const BoxConstraints(
+              minWidth: 48,
+              minHeight: 48,
+            ),
+            suffixIcon: ValueListenableBuilder<TextEditingValue>(
+              valueListenable: query,
+              builder: (context, value, _) => AnimatedSwitcher(
+                duration: const Duration(milliseconds: 180),
+                transitionBuilder: (child, animation) => FadeTransition(
+                  opacity: animation,
+                  child: ScaleTransition(scale: animation, child: child),
+                ),
+                child: value.text.isNotEmpty
+                    ? SketchButton(
+                        key: const ValueKey('search-clear-btn'),
+                        Sketch.close,
+                        label: 'Clear search',
+                        onPressed: () {
+                          query.clear();
+                          typed('');
+                          setState(() {});
+                        },
+                      )
+                    : const SizedBox.shrink(
+                        key: ValueKey('search-clear-empty'),
+                      ),
               ),
-              child: query.text.isNotEmpty
-                  ? SketchButton(
-                      key: const ValueKey('search-clear-btn'),
-                      Sketch.close,
-                      label: 'Clear search',
-                      onPressed: () {
-                        query.clear();
-                        typed('');
-                        setState(() {});
-                      },
-                    )
-                  : const SizedBox.shrink(key: ValueKey('search-clear-empty')),
             ),
             suffixIconConstraints: const BoxConstraints(
               minWidth: 48,
@@ -515,43 +527,33 @@ class SearchPageState extends State<SearchPage> {
             alignment: Alignment.topCenter,
             child: clearingRecent
                 ? const SizedBox(width: double.infinity)
-                : AnimatedOpacity(
-                    opacity: clearingRecent ? 0 : 1,
-                    duration: Motion.time(
-                      context,
-                      const Duration(milliseconds: 140),
-                    ),
-                    child: Column(
-                      children: [
-                        SectionLabel(
-                          'Recent searches',
-                          action: PressScale(
-                            child: TextButton(
-                              onPressed: clearRecent,
-                              child: const Text('Clear'),
-                            ),
+                : Column(
+                    children: [
+                      SectionLabel(
+                        'Recent searches',
+                        action: PressScale(
+                          child: TextButton(
+                            onPressed: clearRecent,
+                            child: const Text('Clear'),
                           ),
                         ),
-                        for (final text in recent.take(5))
-                          PressScale(
-                            child: ListTile(
-                              contentPadding: const EdgeInsets.symmetric(
-                                horizontal: 22,
-                              ),
-                              leading: const SketchIcon(
-                                Sketch.search,
-                                size: 20,
-                              ),
-                              title: Text(text),
-                              onTap: () {
-                                query.text = text;
-                                setState(() {});
-                                run();
-                              },
+                      ),
+                      for (final text in recent.take(5))
+                        PressScale(
+                          child: ListTile(
+                            contentPadding: const EdgeInsets.symmetric(
+                              horizontal: 22,
                             ),
+                            leading: const SketchIcon(Sketch.search, size: 20),
+                            title: Text(text),
+                            onTap: () {
+                              query.text = text;
+                              setState(() {});
+                              run();
+                            },
                           ),
-                      ],
-                    ),
+                        ),
+                    ],
                   ),
           )
         else
@@ -813,11 +815,46 @@ class SearchResultCard extends StatefulWidget {
 
 class _SearchResultCardState extends State<SearchResultCard> {
   bool expanded = false;
-  void openFrom([int? page]) {
-    final box = context.findRenderObject() as RenderBox;
+  Future<List<Map<String, Object?>>>? stored;
+
+  @override
+  void initState() {
+    super.initState();
+    resolvePages();
+  }
+
+  @override
+  void didUpdateWidget(SearchResultCard old) {
+    super.didUpdateWidget(old);
+    if (old.item.id != widget.item.id ||
+        old.hit?.pages.length != widget.hit?.pages.length) {
+      resolvePages();
+    }
+  }
+
+  /// Page text is only read when the hit really has matching pages; a
+  /// title-only hit paints its stored snippet and never touches the database.
+  /// Resolved once per hit so rebuilds (filters, expansion, indexing) cannot
+  /// re-query the same pages.
+  void resolvePages() {
+    final hit = widget.hit;
+    stored = hit == null || hit.pages.isEmpty
+        ? null
+        : widget.store.db.query(
+            'pages',
+            where: 'materialId=?',
+            whereArgs: [widget.item.id],
+          );
+  }
+
+  void openFrom(BuildContext source, [int? page]) {
+    final box = source.findRenderObject();
+    final rect = box is RenderBox && box.hasSize
+        ? box.localToGlobal(Offset.zero) & box.size
+        : null;
     if (widget.onOpenFrom != null) {
       widget.onOpenFrom!(
-        box.localToGlobal(Offset.zero) & box.size,
+        rect ?? const Rect.fromLTWH(24, 100, 300, 88),
         page == 0 ? null : page,
       );
     } else if (page == null || page == 0) {
@@ -868,128 +905,131 @@ class _SearchResultCardState extends State<SearchResultCard> {
     );
   }
 
+  String get typeLabel => widget.item.type == 'pdf'
+      ? 'PDF'
+      : widget.item.type == 'image'
+      ? 'Image'
+      : 'Note';
+
+  Widget rows(BuildContext context, List<Map<String, Object?>>? data) {
+    final hit = widget.hit!;
+    final pages = hit.pages.isEmpty
+        ? const <int>[0]
+        : hit.pages.take(expanded ? 900 : 2).toList();
+    return Column(
+      children: [
+        for (final page in pages)
+          Builder(
+            builder: (row) => PressScale(
+              child: InkWell(
+                onTap: () => openFrom(row, page),
+                child: Padding(
+                  padding: const EdgeInsets.symmetric(vertical: 17),
+                  child: Row(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Container(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 7,
+                          vertical: 5,
+                        ),
+                        decoration: BoxDecoration(
+                          color: Theme.of(
+                            context,
+                          ).colorScheme.surfaceContainerHighest,
+                          borderRadius: BorderRadius.circular(7),
+                        ),
+                        child: Text(
+                          page == 0 ? typeLabel : 'p. $page',
+                          style: const TextStyle(
+                            fontSize: 12,
+                            fontWeight: FontWeight.w700,
+                          ),
+                        ),
+                      ),
+                      const SizedBox(width: 11),
+                      Expanded(
+                        child: snippet(
+                          page == 0
+                              ? hit.snippet
+                              : snippetAround(
+                                  data
+                                              ?.where((r) => r['page'] == page)
+                                              .firstOrNull?['text']
+                                          as String? ??
+                                      hit.snippet,
+                                  [
+                                    ...words(widget.query),
+                                    if (hit.expanded != null) hit.expanded!,
+                                  ],
+                                ),
+                        ),
+                      ),
+                      const SizedBox(width: 10),
+                      const SketchIcon(Sketch.arrow, size: 20),
+                    ],
+                  ),
+                ),
+              ),
+            ),
+          ),
+        const Divider(),
+      ],
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final hit = widget.hit!;
-    final typeLabel = widget.item.type == 'pdf'
-        ? 'PDF'
-        : widget.item.type == 'image'
-        ? 'Image'
-        : 'Note';
     return Padding(
       padding: const EdgeInsets.fromLTRB(24, 18, 24, 0),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          PressScale(
-            child: InkWell(
-              onTap: openFrom,
-              onLongPress: widget.onMore,
-              child: Row(
-                children: [
-                  SketchIcon(
-                    widget.item.type == 'pdf'
-                        ? Sketch.pdf
-                        : widget.item.type == 'image'
-                        ? Sketch.image
-                        : Sketch.note,
-                    size: 24,
-                  ),
-                  const SizedBox(width: 10),
-                  Expanded(
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Text(
-                          widget.item.title,
-                          style: Theme.of(context).textTheme.titleMedium,
-                        ),
-                        const SizedBox(height: 5),
-                        Text(
-                          '${widget.item.subjectName} · ${hit.pages.isEmpty ? typeLabel : countLabel(hit.pages.length, 'matching page')}',
-                          style: Theme.of(context).textTheme.bodyMedium,
-                        ),
-                      ],
+          Builder(
+            builder: (row) => PressScale(
+              child: InkWell(
+                onTap: () => openFrom(row),
+                onLongPress: widget.onMore,
+                child: Row(
+                  children: [
+                    SketchIcon(
+                      widget.item.type == 'pdf'
+                          ? Sketch.pdf
+                          : widget.item.type == 'image'
+                          ? Sketch.image
+                          : Sketch.note,
+                      size: 24,
                     ),
-                  ),
-                ],
+                    const SizedBox(width: 10),
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            widget.item.title,
+                            style: Theme.of(context).textTheme.titleMedium,
+                          ),
+                          const SizedBox(height: 5),
+                          Text(
+                            '${widget.item.subjectName} · ${hit.pages.isEmpty ? typeLabel : countLabel(hit.pages.length, 'matching page')}',
+                            style: Theme.of(context).textTheme.bodyMedium,
+                          ),
+                        ],
+                      ),
+                    ),
+                  ],
+                ),
               ),
             ),
           ),
-          FutureBuilder<List<Map<String, Object?>>>(
-            future: widget.store.db.query(
-              'pages',
-              where: 'materialId=?',
-              whereArgs: [widget.item.id],
+          if (stored == null)
+            rows(context, null)
+          else
+            FutureBuilder<List<Map<String, Object?>>>(
+              future: stored,
+              builder: (context, snapshot) => rows(context, snapshot.data),
             ),
-            builder: (context, snapshot) {
-              final pages = hit.pages.isEmpty
-                  ? [0]
-                  : hit.pages.take(expanded ? 900 : 2);
-              return Column(
-                children: [
-                  for (final page in pages)
-                    PressScale(
-                      child: InkWell(
-                        onTap: () => openFrom(page),
-                        child: Padding(
-                          padding: const EdgeInsets.symmetric(vertical: 17),
-                          child: Row(
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            children: [
-                              Container(
-                                padding: const EdgeInsets.symmetric(
-                                  horizontal: 7,
-                                  vertical: 5,
-                                ),
-                                decoration: BoxDecoration(
-                                  color: Theme.of(
-                                    context,
-                                  ).colorScheme.surfaceContainerHighest,
-                                  borderRadius: BorderRadius.circular(7),
-                                ),
-                                child: Text(
-                                  page == 0 ? typeLabel : 'p. $page',
-                                  style: const TextStyle(
-                                    fontSize: 12,
-                                    fontWeight: FontWeight.w700,
-                                  ),
-                                ),
-                              ),
-                              const SizedBox(width: 11),
-                              Expanded(
-                                child: snippet(
-                                  page == 0
-                                      ? hit.snippet
-                                      : snippetAround(
-                                          snapshot.data
-                                                      ?.where(
-                                                        (r) =>
-                                                            r['page'] == page,
-                                                      )
-                                                      .firstOrNull?['text']
-                                                  as String? ??
-                                              hit.snippet,
-                                          [
-                                            ...words(widget.query),
-                                            if (hit.expanded != null)
-                                              hit.expanded!,
-                                          ],
-                                        ),
-                                ),
-                              ),
-                              const SizedBox(width: 10),
-                              const SketchIcon(Sketch.arrow, size: 20),
-                            ],
-                          ),
-                        ),
-                      ),
-                    ),
-                  const Divider(),
-                ],
-              );
-            },
-          ),
           if (hit.pages.length > 2)
             PressScale(
               child: TextButton(

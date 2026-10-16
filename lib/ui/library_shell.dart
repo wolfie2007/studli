@@ -44,6 +44,7 @@ class _LibraryShellState extends State<LibraryShell>
   final pagerLocked = ValueNotifier(false);
   bool navDragging = false;
   bool pageDragging = false;
+  int? jumpFrom;
   final libraryNavigator = GlobalKey<NavigatorState>();
   late final _LibraryStackObserver libraryStack = _LibraryStackObserver((
     hasSubject,
@@ -408,6 +409,9 @@ class _LibraryShellState extends State<LibraryShell>
       pagerEpoch++;
     });
     updatePagerLock();
+    // Deliberate jumps move two pages at most: the page we leave and the page
+    // we land on. Interrupting a settle mid-flight keeps the plain spring.
+    jumpFrom = tab;
     commit(value);
     if (Motion.reduced(context)) {
       pager.value = value.toDouble();
@@ -416,17 +420,11 @@ class _LibraryShellState extends State<LibraryShell>
         Motion.simulation(pager.value, value.toDouble(), pager.velocity),
       );
     }
-    if (value == 1) {
-      WidgetsBinding.instance.addPostFrameCallback((_) {
-        if (mounted && tab == 1 && ModalRoute.of(context)?.isCurrent == true) {
-          searchKey.currentState?.focusSearch();
-        }
-      });
-    }
   }
 
   void beginNavDrag() {
     FocusManager.instance.primaryFocus?.unfocus();
+    jumpFrom = null;
     pager.stop();
     pagerLocked.value = true;
     setState(() {
@@ -505,6 +503,7 @@ class _LibraryShellState extends State<LibraryShell>
                       },
                       externalDriving: navDragging,
                       interactionEpoch: pagerEpoch,
+                      jumpFrom: jumpFrom,
                       progress: pager,
                       selected: tab,
                       onSelected: commit,
@@ -585,9 +584,7 @@ class _LibraryShellState extends State<LibraryShell>
                       onSelected: select,
                       searchBadge: widget.indexer.jobs.isNotEmpty,
                       progress: pager,
-                      selection: librarySelectionActive
-                          ? libraryActions
-                          : null,
+                      selection: librarySelectionActive ? libraryActions : null,
                       onDragStart: beginNavDrag,
                       onDragUpdate: updateNavDrag,
                       onDragEnd: endNavDrag,
@@ -1503,10 +1500,16 @@ class _AllSubjectsPageState extends State<AllSubjectsPage> {
           child: TextField(
             decoration: const InputDecoration(
               hintText: 'Find a subject',
-              prefixIcon: Center(child: AppIcon(AppIcons.search, size: 20)),
+              // Center needs a width factor: without it the wrapper grows to
+              // the 48 slot, stretches the 20px glyph and zeroes the input.
+              prefixIcon: Center(
+                widthFactor: 1,
+                heightFactor: 1,
+                child: AppIcon(AppIcons.search, size: 20),
+              ),
               prefixIconConstraints: BoxConstraints(
-                minWidth: 40,
-                minHeight: 40,
+                minWidth: 48,
+                minHeight: 48,
               ),
             ),
             onChanged: (v) => setState(() => query = v),

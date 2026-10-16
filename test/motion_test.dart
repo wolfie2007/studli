@@ -14,6 +14,34 @@ class _PagerFixtureState extends State<_PagerFixture>
   late final progress = AnimationController.unbounded(vsync: this);
   final lock = ValueNotifier(false);
   int selected = 0;
+  int? jumpFrom;
+
+  /// Mirrors the shell: a deliberate jump records where it started so the
+  /// pager can exchange just the two pages involved.
+  void select(int i) {
+    if (i == selected) return;
+    setState(() {
+      jumpFrom = selected;
+      selected = i;
+    });
+    if (widget.reduced) {
+      progress.value = i.toDouble();
+    } else {
+      progress.animateWith(
+        Motion.simulation(progress.value, i.toDouble(), progress.velocity),
+      );
+    }
+  }
+
+  /// Mirrors a nav tap on the tab we are already settling towards: the shell
+  /// re-arms jumpFrom, re-commits the same tab and re-targets the spring.
+  void retap() {
+    setState(() => jumpFrom = selected);
+    progress.animateWith(
+      Motion.simulation(progress.value, selected.toDouble(), progress.velocity),
+    );
+  }
+
   @override
   void dispose() {
     progress.dispose();
@@ -34,6 +62,7 @@ class _PagerFixtureState extends State<_PagerFixture>
         child: MotionPager(
           progress: progress,
           selected: selected,
+          jumpFrom: jumpFrom,
           onSelected: (i) => setState(() => selected = i),
           children: List.generate(
             4,
@@ -262,6 +291,139 @@ void main() {
     },
   );
   testWidgets(
+    'a jump across tabs exchanges two pages and never sweeps the ones between',
+    (tester) async {
+      tester.view.physicalSize = const Size(390, 844);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+      final key = GlobalKey<_PagerFixtureState>();
+      await tester.pumpWidget(_PagerFixture(key: key));
+      final width = tester.getSize(find.byType(MotionPager)).width;
+      expect(find.text('root 0'), findsOneWidget);
+      expect(find.text('root 3'), findsNothing);
+
+      key.currentState!.select(3);
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 20));
+
+      // Only the page we left and the page we land on may be visible; the
+      // tabs in between used to fly past as the pager crossed them.
+      expect(
+        find.text('root 0'),
+        findsOneWidget,
+        reason: 'the page we left stays on screen while it travels out',
+      );
+      expect(
+        find.text('root 3'),
+        findsOneWidget,
+        reason: 'the page we land on travels in from the side we moved to',
+      );
+      expect(find.text('root 1'), findsNothing);
+      expect(find.text('root 2'), findsNothing);
+      expect(
+        key.currentState!.progress.value,
+        inExclusiveRange(0, 3),
+        reason: 'the jump still settles through the shared spring',
+      );
+
+      final leaving = tester.getTopLeft(find.text('root 0')).dx;
+      final arriving = tester.getTopLeft(find.text('root 3')).dx;
+      expect(leaving, lessThan(0), reason: 'the old page is leaving');
+      expect(
+        arriving,
+        greaterThan(0),
+        reason: 'the new page is still arriving',
+      );
+      expect(
+        arriving - leaving,
+        inInclusiveRange(width * .93, width * 1.001),
+        reason: 'the two pages stay one page apart instead of a carousel gap',
+      );
+
+      await tester.pumpAndSettle();
+      expect(key.currentState!.selected, 3);
+      expect(key.currentState!.progress.value, closeTo(3, .01));
+      expect(find.text('root 3'), findsOneWidget);
+      expect(find.text('root 0'), findsNothing);
+      expect(tester.takeException(), isNull);
+      await tester.pumpWidget(const SizedBox.shrink());
+    },
+  );
+  testWidgets('retapping a tab mid-jump keeps the exchange and does not snap', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(390, 844);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    final key = GlobalKey<_PagerFixtureState>();
+    await tester.pumpWidget(_PagerFixture(key: key));
+    key.currentState!.select(3);
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 20));
+    final leaving = tester.getTopLeft(find.text('root 0')).dx;
+    key.currentState!.retap();
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 20));
+    expect(find.text('root 1'), findsNothing);
+    expect(find.text('root 2'), findsNothing);
+    expect(
+      tester.getTopLeft(find.text('root 0')).dx,
+      lessThan(leaving),
+      reason: 'the outgoing page keeps travelling instead of snapping back',
+    );
+    await tester.pumpAndSettle();
+    expect(key.currentState!.selected, 3);
+    expect(key.currentState!.progress.value, closeTo(3, .01));
+    expect(find.text('root 3'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+  testWidgets(
+    'interrupting a jump lands on the tapped tab without a middle page',
+    (tester) async {
+      tester.view.physicalSize = const Size(390, 844);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+      final key = GlobalKey<_PagerFixtureState>();
+      await tester.pumpWidget(_PagerFixture(key: key));
+      key.currentState!.select(3);
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 20));
+      key.currentState!.select(1);
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 20));
+      expect(find.text('root 2'), findsNothing);
+      expect(find.text('root 3'), findsNothing);
+      expect(find.text('root 1'), findsOneWidget);
+      await tester.pumpAndSettle();
+      expect(key.currentState!.selected, 1);
+      expect(key.currentState!.progress.value, closeTo(1, .01));
+      expect(find.text('root 1'), findsOneWidget);
+      expect(tester.takeException(), isNull);
+      await tester.pumpWidget(const SizedBox.shrink());
+    },
+  );
+  testWidgets('a reduced-motion jump lands on the target with no sweep', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(390, 844);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    final key = GlobalKey<_PagerFixtureState>();
+    await tester.pumpWidget(_PagerFixture(key: key, reduced: true));
+    key.currentState!.select(3);
+    await tester.pump();
+    expect(key.currentState!.progress.value, 3);
+    expect(find.text('root 3'), findsOneWidget);
+    expect(find.text('root 1'), findsNothing);
+    expect(tester.takeException(), isNull);
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+  testWidgets(
     'predictive Back can repeatedly cancel then commit with the shared dock',
     (tester) async {
       late ContainerRoute<void> route;
@@ -311,10 +473,7 @@ void main() {
         await tester.pumpAndSettle();
         expect(route.isCurrent, isTrue);
         expect(route.popGestureInProgress, isFalse);
-        expect(
-          find.bySemanticsLabel('Settings').hitTestable(),
-          findsWidgets,
-        );
+        expect(find.bySemanticsLabel('Settings').hitTestable(), findsWidgets);
         expect(tester.takeException(), isNull);
       }
       route.handleStartBackGesture(progress: 1);
@@ -341,9 +500,8 @@ void main() {
                   onPressed: () {
                     route = ContainerRoute<void>(
                       sourceBounds: const Rect.fromLTWH(24, 200, 300, 80),
-                      builder: (_) => const Scaffold(
-                        body: Center(child: Text('Opened')),
-                      ),
+                      builder: (_) =>
+                          const Scaffold(body: Center(child: Text('Opened'))),
                     );
                     Navigator.push(context, route);
                   },
@@ -370,56 +528,66 @@ void main() {
         findsNothing,
       );
       await tester.pumpAndSettle();
-      expect(
-        tester.getSize(find.byType(OverflowBox)),
-        const Size(800, 600),
-      );
+      expect(tester.getSize(find.byType(OverflowBox)), const Size(800, 600));
       tester.state<NavigatorState>(find.byType(Navigator)).pop();
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 180));
       expect(tester.getSize(find.byType(OverflowBox)).height, lessThan(400));
+      await tester.pump(const Duration(milliseconds: 20));
+      expect(
+        tester
+            .widget<Opacity>(
+              find
+                  .ancestor(
+                    of: find.text('Opened'),
+                    matching: find.byType(Opacity),
+                  )
+                  .first,
+            )
+            .opacity,
+        1,
+        reason: 'a pop keeps the page solid until the sheet is nearly closed',
+      );
       await tester.pumpAndSettle();
       expect(find.text('Opened'), findsNothing);
       expect(tester.takeException(), isNull);
     },
   );
-  testWidgets(
-    'container route degrades to a plain fade in the lite tier',
-    (tester) async {
-      await tester.pumpWidget(
-        MaterialApp(
-          theme: libraryTheme(Brightness.light),
-          builder: (context, child) => MotionScope(lite: true, child: child!),
-          home: Builder(
-            builder: (context) => Scaffold(
-              body: Center(
-                child: TextButton(
-                  onPressed: () {
-                    Navigator.push(
-                      context,
-                      ContainerRoute<void>(
-                        sourceBounds: const Rect.fromLTWH(24, 200, 300, 80),
-                        builder: (_) => const Scaffold(
-                          body: Center(child: Text('Opened')),
-                        ),
-                      ),
-                    );
-                  },
-                  child: const Text('Open'),
-                ),
+  testWidgets('container route degrades to a plain fade in the lite tier', (
+    tester,
+  ) async {
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: libraryTheme(Brightness.light),
+        builder: (context, child) => MotionScope(lite: true, child: child!),
+        home: Builder(
+          builder: (context) => Scaffold(
+            body: Center(
+              child: TextButton(
+                onPressed: () {
+                  Navigator.push(
+                    context,
+                    ContainerRoute<void>(
+                      sourceBounds: const Rect.fromLTWH(24, 200, 300, 80),
+                      builder: (_) =>
+                          const Scaffold(body: Center(child: Text('Opened'))),
+                    ),
+                  );
+                },
+                child: const Text('Open'),
               ),
             ),
           ),
         ),
-      );
-      await tester.tap(find.text('Open'));
-      await tester.pumpAndSettle();
-      expect(find.text('Opened'), findsOneWidget);
-      expect(find.byType(OverflowBox), findsNothing);
-      expect(find.byType(ClipRRect), findsNothing);
-      expect(tester.takeException(), isNull);
-    },
-  );
+      ),
+    );
+    await tester.tap(find.text('Open'));
+    await tester.pumpAndSettle();
+    expect(find.text('Opened'), findsOneWidget);
+    expect(find.byType(OverflowBox), findsNothing);
+    expect(find.byType(ClipRRect), findsNothing);
+    expect(tester.takeException(), isNull);
+  });
   testWidgets(
     'sheet can reverse during entrance and dialog keeps visible dismiss controls',
     (tester) async {

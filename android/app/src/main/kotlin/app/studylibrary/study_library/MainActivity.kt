@@ -59,7 +59,25 @@ class MainActivity : FlutterActivity() {
         saveSource = savedInstanceState?.getString("studliSaveSource")?.let { path ->
             try { internalFile(path) } catch (_: Exception) { null }
         }
-        if (savedInstanceState == null) receiveShare(intent)
+        if (savedInstanceState == null) {
+            receiveShare(intent)
+            handleDeepLink(intent)
+        }
+    }
+
+    private var initialDeepLink: String? = null
+
+    private fun handleDeepLink(intent: Intent?) {
+        val data = intent?.data ?: return
+        if (intent.action == Intent.ACTION_VIEW && data.scheme == "studli") {
+            val uriStr = data.toString()
+            val ch = channel
+            if (ch != null) {
+                runOnUiThread { ch.invokeMethod("deepLink", uriStr) }
+            } else {
+                initialDeepLink = uriStr
+            }
+        }
     }
 
     override fun onFlutterUiDisplayed() {
@@ -131,6 +149,11 @@ class MainActivity : FlutterActivity() {
                     runOnUiThread { result.success(payload) }
                 }
                 "saveReceipt" -> result.success(mapOf("name" to preferences.getString("savedName", "Backup"), "location" to preferences.getString("savedLocation", "Your chosen location")))
+                "consumeInitialDeepLink" -> {
+                    val link = initialDeepLink
+                    initialDeepLink = null
+                    result.success(link)
+                }
                 "consumeBackupReminder" -> {
                     val backup = intent?.getBooleanExtra("backupReminder", false) == true
                     intent?.removeExtra("backupReminder")
@@ -275,7 +298,7 @@ class MainActivity : FlutterActivity() {
     }
 
     override fun onNewIntent(intent: Intent) {
-        super.onNewIntent(intent); setIntent(intent); receiveShare(intent)
+        super.onNewIntent(intent); setIntent(intent); receiveShare(intent); handleDeepLink(intent)
         if (intent.getBooleanExtra("backupReminder", false)) channel?.invokeMethod("backupReminder", null)
     }
 

@@ -9,6 +9,7 @@ import '../core/backup_service.dart';
 import '../core/platform_bridge.dart';
 import 'design.dart';
 import 'import_page.dart';
+import '../services/widget_sync.dart';
 
 class CreateBackupPage extends StatefulWidget {
   final LibraryStore store;
@@ -505,6 +506,7 @@ class _RestoreBackupPageState extends State<RestoreBackupPage> {
         },
       );
       if (mounted) setState(() => result = restored);
+      unawaited(WidgetSync.flush());
     } catch (e) {
       if (mounted) setState(() => error = readableError(e));
     } finally {

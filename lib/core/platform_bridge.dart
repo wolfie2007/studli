@@ -36,6 +36,8 @@ class PlatformBridge {
       channel.invokeMethod('notificationSettings');
   static Future<bool> consumeBackupReminder() async =>
       await channel.invokeMethod<bool>('consumeBackupReminder') ?? false;
+  static Future<String?> consumeInitialDeepLink() async =>
+      await channel.invokeMethod<String>('consumeInitialDeepLink');
   static Future<void> timetableReminders({
     required bool enabled,
     required int leadMinutes,

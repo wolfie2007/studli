@@ -26,6 +26,8 @@ import 'backup_pages.dart';
 import 'opening.dart';
 import '../features/timetable/timetable_pages.dart';
 import '../features/timetable/timetable_reminders.dart';
+import '../services/deep_link_router.dart';
+import '../services/widget_sync.dart';
 
 const _shelfMaxWidth = 840.0;
 
@@ -38,7 +40,7 @@ class LibraryShell extends StatefulWidget {
 }
 
 class _LibraryShellState extends State<LibraryShell>
-    with TickerProviderStateMixin, RestorationMixin {
+    with TickerProviderStateMixin, RestorationMixin, WidgetsBindingObserver {
   late final pager = AnimationController.unbounded(
     vsync: this,
     value: tab.toDouble(),
@@ -187,7 +189,12 @@ class _LibraryShellState extends State<LibraryShell>
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
+    WidgetSync.bind(widget.store);
     widget.store.addListener(changed);
+    widget.store.addListener(_onDataChanged);
+    widget.store.subjectsNotifier.addListener(_onDataChanged);
+    widget.store.timetableNotifier.addListener(_onDataChanged);
     widget.store.timetableNotifier.addListener(syncReminders);
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (mounted) syncReminders();
@@ -196,12 +203,20 @@ class _LibraryShellState extends State<LibraryShell>
       if (call.method == 'shareReady') await shares();
       if (call.method == 'backupReminder') await openReminder();
       if (call.method == 'platformNotice') await platformNotice();
+      if (call.method == 'deepLink' && call.arguments is String) {
+        await _processDeepLink(call.arguments as String);
+      }
     });
     shares();
     platformNotice();
     WidgetsBinding.instance.addPostFrameCallback((_) async {
       if (!mounted) return;
       widget.indexer.releaseStartup();
+      WidgetSync.request(delay: const Duration(seconds: 3));
+      final initialLink = await PlatformBridge.consumeInitialDeepLink();
+      if (initialLink != null && mounted) {
+        await _processDeepLink(initialLink);
+      }
       await shares();
       if (mounted &&
           pending.isEmpty &&
@@ -295,9 +310,41 @@ class _LibraryShellState extends State<LibraryShell>
     savedSubjectId.dispose();
     savedSubjectScroll.dispose();
     widget.store.removeListener(changed);
+    widget.store.removeListener(_onDataChanged);
+    widget.store.subjectsNotifier.removeListener(_onDataChanged);
+    widget.store.timetableNotifier.removeListener(_onDataChanged);
     widget.store.timetableNotifier.removeListener(syncReminders);
     PlatformBridge.channel.setMethodCallHandler(null);
+    WidgetsBinding.instance.removeObserver(this);
     super.dispose();
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.paused) {
+      WidgetSync.flush();
+    }
+  }
+
+  void _onDataChanged() {
+    WidgetSync.request();
+  }
+
+  Future<void> _processDeepLink(String url) async {
+    await DeepLinkRouter.handle(
+      context,
+      uriString: url,
+      store: widget.store,
+      indexer: widget.indexer,
+      onSelectTab: select,
+      onOpenImport: add,
+      onOpenSubject: openSubject,
+    );
+  }
+
+  void openSubject(String subjectId) {
+    select(0);
+    libraryNavigator.currentState?.pushNamed('/subject/$subjectId');
   }
 
   void changed() {

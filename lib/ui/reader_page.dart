@@ -13,6 +13,7 @@ import 'note_editor.dart';
 import 'subject_forms.dart';
 import 'search_page.dart';
 import 'motion_image_viewer.dart';
+import '../services/widget_sync.dart';
 
 class _PasswordDialog extends StatefulWidget {
   final bool retry;
@@ -407,6 +408,7 @@ class _ReaderPageState extends State<ReaderPage>
     viewport.dispose();
     find.dispose();
     if (item.type == 'pdf') unawaited(persistPage());
+    WidgetSync.request(delay: const Duration(seconds: 2));
     super.dispose();
   }
 

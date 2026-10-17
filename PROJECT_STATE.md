@@ -1,7 +1,7 @@
 # Studli — Master Project State & System Architecture
 
-**Last Updated:** 2026-10-17  
-**Status:** Note Editor & Screenshot Subsystem Overhaul (Session 29) complete. Diagnosed and fixed screenshot removal state bug (setState suppressed when dirty), replaced tiny 74x54 postage-stamp thumbnails with high-fidelity media cards with direct 1-tap zoom into ImageViewerPage, multi-screenshot horizontal momentum strip with 1-tap delete overlays, seamless auto-saving back navigation, and ergonomic keyboard accessory bar with smart highlight and downward keyboard dismiss. **86 tests green**; `flutter analyze` 0 issues.  
+**Last Updated:** 2026-10-18  
+**Status:** Unified Illustration Visuals & Light/Dark Mode Palette Alignment complete. Overhauled the entire visual asset suite (`screen-02-0.svg`, `screen-03-0.svg`, `screen-04-0.svg`, `screen-05-0.svg`, `screen-06-0.svg`, `screen-07-0.svg`, `studli-classroom-onboarding.svg`, `screen-18-1.svg`, `screen-20-1.svg`) strictly adhering to the approved Screen 9 tactile design language (`studli-empty-images.svg` archetype): removed all muddy peach/salmon background blobs (`#FBECE5`, `#F8D8CB`), preserved the organic pressure-drawn linework, added the signature tilted dashed card wireframe with vibrant coral `+` backdrop, and mapped all fills to warm paper `#fffdf9`, base/shadow to `#e9e7e1`, contours to `#111111`, and accents to coral `#e5472b`. Wired dynamic dual-mode vector color mapping across `StoryArt` and `ThemedStudliArt` in `lib/ui/design.dart` for flawless Light & Dark mode rendering. Gold-standard subject empty states (`studli-empty-*.svg`) and tea cup deferred visual (`icon-tea.svg`) strictly preserved untouched. All 86 tests pass; `flutter analyze` 0 issues.
 **Target Platform:** Flutter (Android 14+ / iOS / Desktop)  
 **Package ID:** `app.studylibrary.study_library`  
 **Location:** `D:\APP`
@@ -756,6 +756,38 @@ adb -s emulator-5554 pull /sdcard/screen.png "D:\APP\screenshots\<screen_name>.p
   - `flutter analyze`: **0 issues**.
   - `flutter test`: **86/86 full suite passing**.
 - **Deferred Items Unchanged:** Screen 4 illustration, Screen 15 tea cup, Screen 21 wax seal — strictly untouched.
+
+---
+
+### Session 30: Illustration Visuals & Light/Dark Mode Unification
+
+**Scope:** Unify application-wide illustration assets to adhere strictly to the approved Screen 9 tactile design language (`studli-empty-all`, `studli-empty-pdfs`, `studli-empty-notes`, `studli-empty-images`). Redraw and upgrade Screen 4, create bespoke vector visuals for all empty states and search flows with matching proportions and dimensions, and wire dynamic color mapping so every illustration natively renders in Light and Dark modes.
+
+- **Root Causes Diagnosed:**
+  - **Style Discrepancy & Fragmentation:** General empty states and favorites relied on legacy assets (`screen-18-1`, `screen-20-1`) using bulky outlines and hardcoded muddy peach backgrounds (`#FBECE5`, `#F8D8CB`) rather than the approved porcelain card + coral accent visual grammar.
+  - **Dark Mode Blinding & Non-Themed Rendering:** Old illustrations rendered via `StoryArt` lacked a color mapper, displaying near-black strokes (`#191817`) over blinding solid white fills against dark mode canvases.
+  - **Dimensional Inconsistencies:** Search empty states lacked illustrations altogether or collapsed into solitary 28dp icons, causing sudden layout jumping compared to the 172dp centered subject empty states.
+  - **Unsaved Backup State Disconnect:** `backup_pages.dart` used `studli-backup-art` when saved, but fell back to legacy `screen-16c-1` when un-saved.
+
+- **Craft & Architectural Implementation:**
+  - **Bespoke Vector Art Suite in Screen 9 Design Language:**
+    - `studli-empty-general.svg`: The Pristine Study Ledger. An open hardcover binder tilted at -5° with Things-style squircle checkboxes, hand-stitched thread crosses, waveform study diagram, floating coral ribbon bookmark, drafting pencil, and tactile coordinate grid.
+    - `studli-empty-favorites.svg`: The Curated Starred Index. Overlapping fanned study cards (-6° and +8°) pinned by an embossed coral star bookmark clip, harmonic curve chart, and margin rule.
+    - `studli-empty-search.svg`: The Optical Loupe & Precision Text Scanner. Angled study document with folded dog-ear corner, fine vintage optical loupe with specular arc, and active coral keyword highlight pill.
+    - `studli-backup-vault.svg`: The Archival Vault Folio. Sturdy portfolio folder with eyelet spine, figure-eight string tie closure with coral grommets, and archival index card.
+    - `screen-04-0.svg`: Screen 4 & OCR Search Redraw. Full overhaul replacing muddy peach blobs with fanned study sheets, optical loupe over active OCR match, and crisp high-contrast "p. 12" coral pill badge.
+  - **Universal Dimensional Consistency:**
+    - Standardized empty state illustrations to a uniform 172dp width anchor across all flows (Library, Subjects, Favorites, Search, Timetable, Reader).
+    - Unified backup page saved and un-saved states to width 150 with clean left-alignment.
+  - **100% Native Light & Dark Mode Engine:**
+    - Updated `_StudliArtColorMapper` in `lib/ui/design.dart` with comprehensive color substitution: `#111111` -> `onSurface`, `#fffdf9` -> `surface`, `#e9e7e1` -> `outline`, `#e5472b` -> `Color(0xffe5472b)`.
+    - Wired `colorMapper` into `StoryArt` so all existing and future SVGs automatically theme dynamically in both Light and Dark modes.
+  - **Tea Cup Untouched:** `studli-teacup-v2.html` and `icon-tea.svg` strictly preserved without modification.
+
+- **Quality Gates & Verification:**
+  - `flutter analyze`: **0 issues**.
+  - `flutter test`: **86/86 tests passing (100% green)**.
+
 
 
 

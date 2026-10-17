@@ -143,7 +143,10 @@ class _CreateBackupPageState extends State<CreateBackupPage> {
                   child: ThemedStudliArt('studli-backup-art', width: 150),
                 )
               else
-                const Center(child: StoryArt('screen-16c-1', height: 180)),
+                const Align(
+                  alignment: Alignment.centerLeft,
+                  child: ThemedStudliArt('studli-backup-art', width: 150),
+                ),
               const SizedBox(height: 24),
               if (saved) ...[
                 const Align(alignment: Alignment.centerLeft, child: _WaxSeal()),

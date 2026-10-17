@@ -95,7 +95,7 @@ class _TimetablePageState extends State<TimetablePage> {
         'Your week, at a glance.',
         subtitle: 'Bring your class timetable in once',
       ),
-      const Center(child: StoryArt('screen-18-1', height: 150)),
+      const Center(child: ThemedStudliArt('screen-18-1', height: 160)),
       const Padding(
         padding: EdgeInsets.fromLTRB(24, 8, 24, 24),
         child: Text(

@@ -447,11 +447,17 @@ class _StoryArtState extends State<StoryArt>
 
   @override
   Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
     final art = ExcludeSemantics(
       child: SvgPicture.asset(
         'assets/studli/${widget.asset}.svg',
         height: widget.height,
         fit: BoxFit.contain,
+        colorMapper: _StudliArtColorMapper(
+          inkColor: scheme.onSurface,
+          surfaceColor: scheme.surface,
+          neutralColor: scheme.outline,
+        ),
       ),
     );
     if (!doodles) return art;
@@ -548,10 +554,10 @@ class _StudliArtColorMapper extends ColorMapper {
     String attributeName,
     Color color,
   ) => switch (color.toARGB32()) {
-    0xff111111 => inkColor,
-    0xfffffdf9 => surfaceColor,
-    0xffe9e7e1 => neutralColor,
-    0xffe5472b => const Color(0xffe5472b),
+    0xff111111 || 0xff191817 => inkColor,
+    0xfffffdf9 || 0xffffffff || 0xfffffefa => surfaceColor,
+    0xffe9e7e1 || 0xfff8d8cb || 0xffe2e8f0 => neutralColor,
+    0xffe5472b || 0xffeb603c => const Color(0xffe5472b),
     _ => color,
   };
 }
@@ -592,7 +598,8 @@ class ThemedStudliArt extends StatelessWidget {
 class StudyArt extends StatelessWidget {
   const StudyArt({super.key});
   @override
-  Widget build(BuildContext context) => const StoryArt('screen-18-1');
+  Widget build(BuildContext context) =>
+      const ThemedStudliArt('screen-18-1', height: 180);
 }
 
 class PageHeading extends StatelessWidget {
@@ -717,9 +724,17 @@ class EmptyState extends StatelessWidget {
         if (art != null)
           Center(child: art!)
         else if (icon == Sketch.book)
-          const Center(child: StoryArt('screen-18-1', height: 195))
+          const Center(
+            child: ThemedStudliArt('screen-18-1', height: 180),
+          )
         else if (icon == Sketch.heart)
-          const Center(child: StoryArt('screen-20-1', height: 195))
+          const Center(
+            child: ThemedStudliArt('screen-20-1', height: 180),
+          )
+        else if (icon == Sketch.search)
+          const Center(
+            child: ThemedStudliArt('screen-04-0', height: 180),
+          )
         else
           Padding(
             padding: const EdgeInsets.only(bottom: 24),

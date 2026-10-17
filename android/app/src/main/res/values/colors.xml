@@ -1,1 +1,27 @@
-<resources><color name="launch_paper">#FFFEFC</color></resources>
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="launch_paper">#FFFEFC</color>
+
+    <!-- Studli Light Design Tokens -->
+    <color name="widget_surface">#FFFEFC</color>
+    <color name="widget_surface_tile">#F7F6F2</color>
+    <color name="widget_surface_tile_border">#E9E7E1</color>
+    <color name="widget_ink">#191817</color>
+    <color name="widget_ink_muted">#77746F</color>
+    <color name="widget_accent">#EB603C</color>
+    <color name="widget_accent_tint">#FBECE5</color>
+    <color name="widget_ring_track">#E8E6E1</color>
+    <color name="widget_ripple">#14000000</color>
+
+    <!-- Book colors -->
+    <color name="widget_book_white">#FFFEFA</color>
+    <color name="widget_book_charcoal">#191817</color>
+    <color name="widget_book_orange">#EB603C</color>
+
+    <!-- Aliases for widgets -->
+    <color name="widget_background">#FFFEFC</color>
+    <color name="widget_tile">#F7F6F2</color>
+    <color name="widget_border">#E9E7E1</color>
+    <color name="widget_muted">#77746F</color>
+    <color name="widget_ink_inverse">#FFFEFC</color>
+</resources>

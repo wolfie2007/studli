@@ -1,1 +1,27 @@
-<resources><color name="launch_paper">#201F1D</color></resources>
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="launch_paper">#161616</color>
+
+    <!-- Studli Dark Design Tokens -->
+    <color name="widget_surface">#161616</color>
+    <color name="widget_surface_tile">#232321</color>
+    <color name="widget_surface_tile_border">#2E2E2B</color>
+    <color name="widget_ink">#F4F2EC</color>
+    <color name="widget_ink_muted">#A5A39C</color>
+    <color name="widget_accent">#FF6A3F</color>
+    <color name="widget_accent_tint">#30221E</color>
+    <color name="widget_ring_track">#2E2E2B</color>
+    <color name="widget_ripple">#26FFFFFF</color>
+
+    <!-- Book colors in dark mode -->
+    <color name="widget_book_white">#F4F2EC</color>
+    <color name="widget_book_charcoal">#232321</color>
+    <color name="widget_book_orange">#FF6A3F</color>
+
+    <!-- Aliases for widgets in dark mode -->
+    <color name="widget_background">#161616</color>
+    <color name="widget_tile">#232321</color>
+    <color name="widget_border">#2E2E2B</color>
+    <color name="widget_muted">#A5A39C</color>
+    <color name="widget_ink_inverse">#161616</color>
+</resources>

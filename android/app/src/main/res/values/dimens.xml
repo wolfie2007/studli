@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <dimen name="widget_outer_radius">28dp</dimen>
+    <dimen name="widget_inner_radius">20dp</dimen>
+    <dimen name="widget_tile_radius">16dp</dimen>
+    <dimen name="widget_pill_radius">28dp</dimen>
+    <dimen name="widget_padding">16dp</dimen>
+    <dimen name="widget_touch_target">48dp</dimen>
+
+    <dimen name="widget_numeral_size">40sp</dimen>
+    <dimen name="widget_numeral_size_wide">32sp</dimen>
+    <dimen name="widget_title_size">16sp</dimen>
+    <dimen name="widget_body_size">13sp</dimen>
+    <dimen name="widget_label_size">12sp</dimen>
+    <dimen name="widget_meta_size">11sp</dimen>
+</resources>

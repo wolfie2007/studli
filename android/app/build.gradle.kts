@@ -76,4 +76,5 @@ flutter {
 
 dependencies {
     implementation("androidx.core:core-ktx:1.17.0")
+    testImplementation("junit:junit:4.13.2")
 }

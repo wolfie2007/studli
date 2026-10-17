@@ -1,0 +1,52 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">Studli</string>
+
+    <!-- Widget Labels & Descriptions -->
+    <string name="widget_exam_label">Exam Countdown</string>
+    <string name="widget_exam_desc">Days until your next exam, with countdown and upcoming dates.</string>
+
+    <string name="widget_class_label">Next Class</string>
+    <string name="widget_class_desc">Your upcoming lecture or lab, time remaining and classroom.</string>
+
+    <string name="widget_reading_label">Continue Reading</string>
+    <string name="widget_reading_desc">Jump straight back into your latest slides or document.</string>
+
+    <string name="widget_search_label">Search &amp; Quick Add</string>
+    <string name="widget_search_desc">Search your library, create a new note, or add study files.</string>
+
+    <string name="widget_favorites_label">Favorites Shelf</string>
+    <string name="widget_favorites_desc">Your starred subjects stacked on your desk.</string>
+
+    <!-- Fallback Text Labels -->
+    <string name="widget_exam">Exam</string>
+    <string name="widget_day">day</string>
+    <string name="widget_days">days</string>
+    <string name="widget_today">Today</string>
+    <string name="widget_next_class">Next class</string>
+    <string name="widget_now">Now</string>
+    <string name="widget_then">Then</string>
+    <string name="widget_tomorrow">Tomorrow</string>
+    <string name="widget_min">min</string>
+    <string name="widget_hour">hour</string>
+    <string name="widget_hours">hours</string>
+    <string name="widget_last_class_today">Last class today</string>
+    <string name="widget_done_for_today">Done for today</string>
+    <string name="widget_next_30">Next 30 days</string>
+    <string name="widget_no_other_exams">No other exams in the next 30 days</string>
+    <string name="widget_no_exams">No exams yet</string>
+    <string name="widget_no_exams_hint">Tap to add a date</string>
+    <string name="widget_no_timetable">Import your timetable</string>
+    <string name="widget_no_timetable_hint">Tap to add your classes</string>
+    <string name="widget_nothing_opened">Nothing opened yet</string>
+    <string name="widget_nothing_opened_hint">Open a deck to continue here</string>
+    <string name="widget_file_unavailable">File unavailable</string>
+    <string name="widget_file_unavailable_hint">Tap to open your Library</string>
+    <string name="widget_no_favorites">No favorites yet</string>
+    <string name="widget_no_favorites_hint">Star a subject to put it here</string>
+    <string name="widget_search_everything">Search everything</string>
+    <string name="widget_search">Search</string>
+    <string name="widget_new_note">New note</string>
+    <string name="widget_add_files">Add files</string>
+    <string name="widget_library">Library</string>
+</resources>

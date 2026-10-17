@@ -23,7 +23,7 @@
 
 ## 2. Data Models Mapping
 
-### Exams
+### Exams (Widget 1)
 - Stored in SQLite table `exams` via `ExamRepository`:
   - `id` (UUID text)
   - `subjectId` (text nullable references subjects)
@@ -31,37 +31,97 @@
   - `date` (local `yyyy-MM-dd`)
   - `time` (local `HH:mm`, optional)
   - `room` (text, optional)
-- UI: Tap opens `studli://app/exam/{id}`. Empty tap opens `studli://app/exam/new` (opens Add Exam bottom sheet).
+- UI: Tap opens `studli://app/exam/{id}`. Empty tap opens `studli://app/timetable`.
 
-### Classes / Timetable
+### Classes / Timetable (Widget 2)
 - Stored in `timetable_terms`, `timetable_classes`, `timetable_overrides`, `timetable_breaks`.
 - Weekly repeating pattern (`weekday` 1 to 7, Monday = 1).
 - Times in `HH:mm` format derived from `startMin` and `endMin`.
 - UI: Tap opens `studli://app/subject/{subjectId}`. Empty tap opens `studli://app/timetable/import`.
 
-### Continue Reading
+### Continue Reading (Widget 3)
 - Stored in `materials` table (`id`, `fileId`, `subjectId`, `title`, `page`, `total`, `opened`).
 - Top 3 most recently opened items sorted by `opened DESC`.
 - Book colors: `paper` (`white`), `ink` (`charcoal`), `orange`.
-- UI: Tap opens `studli://app/file/{fileId}?page={page}`.
+- UI: Tap opens `studli://app/file/{fileId}?page={page}`. Empty tap opens `studli://app/library`.
 
-### Favorites Shelf
-- Subjects with favorited items or starred subjects.
-- Top 4 items in user's order.
-- UI: Tap book opens `studli://app/subject/{id}`. Empty tap opens `studli://app/library`.
-
-### Search & Quick Add
+### Search & Quick Add (Widget 4)
 - Fully static.
-- Tap search pill: `studli://app/search?focus=1`.
+- Tap search pill: `studli://app/search`.
 - Tap New note: `studli://app/note/new`.
 - Tap Add files: `studli://app/import`.
 - Tap Library: `studli://app/library`.
 
+### Favorites Shelf (Widget 5)
+- Subjects with favorited items or starred subjects.
+- Top 4 items in user's order.
+- UI: Tap book opens `studli://app/subject/{id}`. Empty tap opens `studli://app/library`.
+
 ---
 
-## 3. Native Architecture
+## 3. Widget Catalog & Implementation
 
-- **No Flutter Engine:** Widgets are built entirely using Android `RemoteViews` XML and Kotlin `AppWidgetProvider`.
-- **Pure Logic:** `WidgetLogic.kt` computes all dates, days left, class states, ring percentages, and bookmarks with zero Android framework dependencies (100% JVM unit testable).
+### 1. Exam Countdown (`ExamCountdownProvider`)
+- **Sizes**: 2x2 square and 4x2 wide (responsive breakpoint at width >= 250dp).
+- **Layouts**: `widget_exam_2x2.xml`, `widget_exam_4x2.xml`, `widget_exam_empty.xml`, `widget_exam_loading.xml`.
+- **Renderer**: `ExamCountdownRenderer.kt`.
+- **Features**:
+  - Urgent accent highlight when <= 3 days remaining.
+  - "Today" accent banner when daysLeft == 0.
+  - Dot timeline with custom left margins dynamically placed on API 31+.
+  - Secondary exam list (up to 3 additional upcoming exams) in 4x2 layout.
+
+### 2. Next Class (`NextClassProvider`)
+- **Sizes**: 4x2 fixed.
+- **Layouts**: `widget_class_4x2.xml`, `widget_class_empty.xml`, `widget_class_loading.xml`.
+- **Renderer**: `NextClassRenderer.kt`.
+- **Features**:
+  - State machine: `ClassState.Upcoming`, `ClassState.InProgress`, `ClassState.DoneForToday`, `ClassState.NoTimetable`.
+  - Progress ring: Circular layer-list drawable filling during final 60 minutes before class and during lecture.
+  - Done for today checkmark state with Next Day class preview.
+
+### 3. Continue Reading (`ContinueReadingProvider`)
+- **Sizes**: 4x1 and 4x2 responsive (breakpoint at height >= 110dp).
+- **Layouts**: `widget_reading_4x1.xml`, `widget_reading_4x2.xml`, `widget_reading_empty.xml`, `widget_reading_loading.xml`.
+- **Renderer**: `ContinueReadingRenderer.kt`.
+- **Features**:
+  - Physical book spine cards with paper white, charcoal, and warm terracotta orange finishes.
+  - Hanging bookmark ribbon dynamically aligned to `(page / total)` progress on API 31+.
+  - Displays primary and secondary recent reading materials.
+
+### 4. Search & Quick Add (`SearchQuickAddProvider`)
+- **Sizes**: 4x1 pill, 4x2 expanded with 3 bottom tiles, narrow 2x1/3x1 pill.
+- **Layouts**: `widget_search_4x1.xml`, `widget_search_4x2.xml`, `widget_search_narrow.xml`, `widget_search_loading.xml`.
+- **Renderer**: `SearchQuickAddRenderer.kt`.
+- **Features**:
+  - Floating pill surface matching Studli porcelain white paper background.
+  - Instant one-tap deep links to Search, Note Editor, File Import, and Library.
+
+### 5. Favorites Shelf (`FavoritesShelfProvider`)
+- **Sizes**: 4x2 fixed desk shelf.
+- **Layouts**: `widget_favorites_4x2.xml`, `widget_favorites_empty.xml`, `widget_favorites_loading.xml`.
+- **Renderer**: `FavoritesShelfRenderer.kt`.
+- **Features**:
+  - Tactile physical stack of 3 books with alternating spines and item counts.
+  - Analog tea mug illustration on the shelf surface.
+  - Deep link directly into favorited subject or document collection.
+
+---
+
+## 4. Native Architecture & Battery Healing
+
+- **Zero Flutter Engine in Background:** Widgets are built 100% using Android `RemoteViews` XML and Kotlin `AppWidgetProvider`. No Flutter engine is ever spawned by widget providers.
+- **Pure JVM Logic:** `WidgetLogic.kt` computes all dates, days left, class states, ring percentages, and bookmarks with zero Android framework dependencies (100% JVM unit testable).
 - **Single Boundary Alarm:** `BoundaryScheduler` arms at most one inexact alarm (`AlarmManager.setAndAllowWhileIdle`, RTC type) for the next transition (next midnight + 5s, class window 5-min step, or class end).
-- **OEM Battery Healing:** Self-healing render-time clock calculations ensure days left and classes are always recalculated when inflated or updated.
+- **Self-Healing Design:** Render-time clock calculations ensure days left and classes are always recalculated when inflated or updated, preventing stale states even if OEM aggressive battery management delays a background alarm.
+- **Safe Deep Linking:** All `PendingIntent`s use `FLAG_IMMUTABLE or FLAG_UPDATE_CURRENT` with unique data URIs, routing cleanly into `MainActivity` with `singleTop` launch mode.
+
+---
+
+## 5. Verification & Test Matrix
+
+- **Kotlin Unit Tests (`WidgetLogicTest.kt`)**: 11/11 passing (`:app:testDebugUnitTest`).
+- **Flutter Widget Snapshot Tests (`widget_snapshot_test.dart`)**: 6/6 passing.
+- **Full Flutter Test Suite**: 82/82 tests passing (`flutter test`).
+- **Static Analysis**: 0 analyzer warnings / issues (`flutter analyze`).
+- **APK Overhead**: < 300 KB added (clean vector drawables and static font weights only; no third-party native libraries).

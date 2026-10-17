@@ -1,7 +1,7 @@
 # Studli — Master Project State & System Architecture
 
 **Last Updated:** 2026-10-17  
-**Status:** Cold launch opening animation & first-run onboarding handoff complete. Timetable feature complete through Phase 3. **76 tests green**; `flutter analyze` 0 issues. Verified with automated regression suite.  
+**Status:** Android Native Home Screen Widgets (all 5 widgets M0-M8) complete. Cold launch opening animation & first-run onboarding handoff complete. Timetable feature complete. **82 tests green**; `flutter analyze` 0 issues. Verified with automated regression suite and JUnit tests.  
 **Target Platform:** Flutter (Android 14+ / iOS / Desktop)  
 **Package ID:** `app.studylibrary.study_library`  
 **Location:** `D:\APP`
@@ -557,4 +557,29 @@ adb -s emulator-5554 pull /sdcard/screen.png "D:\APP\screenshots\<screen_name>.p
   - `flutter analyze` → **0 issues**.
   - `flutter test` → **76/76 passing** (70 prior + 6 cold launch tests).
 - **Deferred items unchanged:** Screen 4 illustration, Screen 15 tea cup, Screen 21 wax seal — not touched.
+ 
+---
+
+### Session 23: Android Native Home Screen Widgets (M0–M8 Complete)
+
+**Scope:** Implement 5 native Android home screen widgets for Studli strictly adhering to top 0.1% mobile interaction design, zero background Flutter engine overhead, and atomic state synchronization per the integration guide.
+
+- **Widgets Implemented:**
+  1. **Exam Countdown (`ExamCountdownProvider`):** Responsive 2x2 and 4x2 layouts; urgent accent highlight on $\le 3$ days; dynamic dot timeline track; secondary upcoming exam listings.
+  2. **Next Class (`NextClassProvider`):** 4x2 layout; circular layer-list ring progress updating dynamically in the final 60 minutes and during lectures; done-for-today checkmark and next-day preview.
+  3. **Continue Reading (`ContinueReadingProvider`):** Responsive 4x1 and 4x2 layouts; tactile book spines (paper, charcoal, warm orange); hanging bookmark ribbon dynamically positioned on API 31+.
+  4. **Search & Quick Add (`SearchQuickAddProvider`):** 4x1 pill, 4x2 expanded with 3 action tiles, and narrow pill; instant deep links to Search, Note Editor, File Import, and Library.
+  5. **Favorites Shelf (`FavoritesShelfProvider`):** 4x2 desk shelf; physical 3-book stack with alternating spines and item counts; analog tea mug illustration.
+- **Architectural Implementation:**
+  - **Zero Background Flutter Engine:** Native `RemoteViews` XML layouts + Kotlin `AppWidgetProvider`. No Jetpack Glance or Compose; no Flutter engine spawned from background widgets.
+  - **Snapshot Synchronization:** Dart `WidgetSnapshotBuilder` writes clean JSON snapshot `widget_snapshot_v1` into SharedPreferences `HomeWidgetPreferences`. Hooked at all lifecycle points: database mutations, lifecycle changes (`paused`/`resumed`), import/restore.
+  - **Self-Healing Boundary Scheduler:** `BoundaryScheduler` arms at most one inexact alarm (`AlarmManager.setAndAllowWhileIdle`, RTC type) for the next transition (midnight + 5s, class window 5-min step, or class end). Clock recalculations at render-time prevent stale displays even under aggressive OEM battery managers.
+  - **Safe Deep Linking:** `DeepLinkRouter` handles cold and warm starts via `studli://app/<route>` with `FLAG_IMMUTABLE` and unique URIs, targeting `MainActivity` with `singleTop` launch mode.
+- **Quality Gates & Tests:**
+  - `.\gradlew.bat :app:testDebugUnitTest`: **11/11 Kotlin JUnit tests green** (`WidgetLogicTest.kt`).
+  - `flutter test test/widget_snapshot_test.dart`: **6/6 Dart snapshot tests green**.
+  - `flutter test`: **82/82 full suite passing** (76 prior + 6 snapshot tests).
+  - `flutter analyze`: **0 issues**.
+  - Target size budget: added $< 300\text{ KB}$ overhead with vector XML drawables and subset Satoshi font weights.
+- **Deferred Items Unchanged:** Screen 4 illustration, Screen 15 tea cup, Screen 21 wax seal — strictly untouched.
 

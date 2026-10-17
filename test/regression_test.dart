@@ -1,3 +1,4 @@
+import 'dart:convert';
 import 'dart:io';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -376,5 +377,87 @@ void main() {
       expect(find.text('3 words'), findsOneWidget);
       await tester.pumpWidget(const SizedBox.shrink());
     });
+
+    testWidgets(
+      'note editor renders screenshot attachment and removes it immediately on tap',
+      (tester) async {
+        late Directory directory;
+        late LibraryStore store;
+        late String subject;
+        late MaterialItem noteItem;
+
+        await tester.runAsync(() async {
+          directory = await Directory.systemTemp.createTemp('note_attach_test');
+          store = LibraryStore(directory, factory: databaseFactoryFfiNoIsolate);
+          await store.initialize();
+          subject = await store.saveSubject('Physics');
+
+          final imgFile = File('${directory.path}/test_board.png');
+          await imgFile.writeAsBytes(const [
+            0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a,
+            0x00, 0x00, 0x00, 0x0d, 0x49, 0x48, 0x44, 0x52,
+            0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x01,
+            0x08, 0x06, 0x00, 0x00, 0x00, 0x1f, 0x15, 0xc4,
+            0x89, 0x00, 0x00, 0x00, 0x0a, 0x49, 0x44, 0x41,
+            0x54, 0x78, 0x9c, 0x63, 0x00, 0x01, 0x00, 0x00,
+            0x05, 0x00, 0x01, 0x0d, 0x0a, 0x2d, 0xb4, 0x00,
+            0x00, 0x00, 0x00, 0x49, 0x45, 0x4e, 0x44, 0xae,
+            0x42, 0x60, 0x82,
+          ]);
+          final imgId = (await store.importFile(
+            IncomingFile(
+              path: imgFile.path,
+              name: 'diagram.png',
+              size: await imgFile.length(),
+              type: 'image',
+            ),
+            subjectId: subject,
+            title: 'Diagram',
+          ))!;
+          final img = (await store.item(imgId))!;
+          final noteId = await store.saveNote(
+            subjectId: subject,
+            title: 'Wave Equations',
+            body: 'Check the attached graph.',
+            document: jsonEncode({
+              'spans': [],
+              'attachments': [
+                {'hash': img.hash, 'name': 'Diagram'},
+              ],
+            }),
+          );
+          noteItem = (await store.item(noteId))!;
+        });
+
+        tester.view.physicalSize = const Size(390, 844);
+        tester.view.devicePixelRatio = 1;
+        addTearDown(() async {
+          await tester.runAsync(() async {
+            await store.db.close();
+            await directory.delete(recursive: true);
+          });
+          tester.view.resetPhysicalSize();
+          tester.view.resetDevicePixelRatio();
+        });
+
+        await tester.pumpWidget(
+          MaterialApp(
+            theme: libraryTheme(Brightness.light),
+            home: NoteEditorPage(store: store, item: noteItem),
+          ),
+        );
+        await _settle(tester);
+
+        expect(find.text('Diagram'), findsOneWidget);
+        expect(find.byTooltip('Remove from note'), findsOneWidget);
+
+        await tester.tap(find.byTooltip('Remove from note'));
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 200));
+
+        expect(find.text('Diagram'), findsNothing);
+        await tester.pumpWidget(const SizedBox.shrink());
+      },
+    );
   });
 }

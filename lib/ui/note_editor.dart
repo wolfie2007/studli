@@ -133,6 +133,7 @@ class _NoteEditorPageState extends State<NoteEditorPage>
   final attachments = <Map<String, dynamic>>[];
   final attachmentPager = PageController();
   int attachmentPage = 0;
+  bool _showTypographyBar = false;
   String? subject, error;
   Timer? debounce;
   bool busy = false, dirty = false, allowPop = false, loaded = false;
@@ -180,6 +181,18 @@ class _NoteEditorPageState extends State<NoteEditorPage>
     setState(() => editingChecklist = true);
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (mounted) bodyFocus.requestFocus();
+    });
+  }
+
+  void editChecklistAt(int offset) {
+    setState(() => editingChecklist = true);
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) {
+        bodyFocus.requestFocus();
+        body.selection = TextSelection.collapsed(
+          offset: offset.clamp(0, body.text.length),
+        );
+      }
     });
   }
 
@@ -383,53 +396,26 @@ class _NoteEditorPageState extends State<NoteEditorPage>
 
   Future<void> back() async {
     if (busy) return;
-    if (!dirty) {
-      await leave();
-      return;
+    if (dirty) {
+      await persistDraft();
+      if (subject != null &&
+          (body.text.trim().isNotEmpty || attachments.isNotEmpty)) {
+        try {
+          await widget.store.saveNote(
+            id: widget.item?.id,
+            subjectId: subject!,
+            title: title.text.trim().isEmpty ? 'Untitled note' : title.text,
+            body: body.text.trim().isEmpty ? 'Attached study images.' : body.text,
+            document: document,
+            details: widget.item?.details ?? '',
+          );
+          dirty = false;
+        } catch (_) {
+          // If auto-save encounters an issue, draft is safely persisted.
+        }
+      }
     }
-    final choice = await studliDialog<String>(
-      context: context,
-      builder: (context) => AlertDialog(
-        title: const Text('Keep your changes?'),
-        content: const Text('This note has edits that have not been saved.'),
-        actions: [
-          PressScale(
-            child: TextButton(
-              onPressed: () => Navigator.pop(context, 'discard'),
-              child: const Text('Discard changes'),
-            ),
-          ),
-          PressScale(
-            child: TextButton(
-              onPressed: () => Navigator.pop(context, 'draft'),
-              child: const Text('Keep draft'),
-            ),
-          ),
-          PressScale(
-            child: FilledButton(
-              onPressed: () => Navigator.pop(context, 'save'),
-              child: const Text('Save note'),
-            ),
-          ),
-        ],
-      ),
-    );
-    if (choice == 'save') {
-      await save();
-      return;
-    }
-    if (choice == 'draft') await persistDraft();
-    if (choice == 'discard') {
-      debounce?.cancel();
-      await widget.store.lock.synchronized(
-        () => widget.store.db.delete(
-          'meta',
-          where: 'key=?',
-          whereArgs: [draftKey],
-        ),
-      );
-    }
-    if (choice == 'draft' || choice == 'discard') await leave();
+    await leave();
   }
 
   Future<void> leave() async {
@@ -563,6 +549,7 @@ class _NoteEditorPageState extends State<NoteEditorPage>
           sheetHeader(context, 'Text style'),
           Wrap(
             spacing: 12,
+            runSpacing: 8,
             children: [
               for (final e in [
                 ('bold', 'B'),
@@ -586,6 +573,10 @@ class _NoteEditorPageState extends State<NoteEditorPage>
       ),
     );
     if (choice == null) return;
+    applyStyle(choice);
+  }
+
+  void applyStyle(String choice) {
     switch (choice) {
       case 'bullets':
         prefix('• ');
@@ -676,7 +667,10 @@ class _NoteEditorPageState extends State<NoteEditorPage>
           );
           final item = id == null ? null : await widget.store.item(id);
           if (item != null) {
-            attachments.add({'hash': item.hash, 'name': item.title});
+            setState(() {
+              attachments.add({'hash': item.hash, 'name': item.title});
+              dirty = true;
+            });
             edited();
             await persistDraft();
           }
@@ -717,6 +711,36 @@ class _NoteEditorPageState extends State<NoteEditorPage>
     return item;
   }
 
+  void removeAttachment(Map<String, dynamic> a) {
+    final targetHash = a['hash'] as String?;
+    setState(() {
+      attachments.removeWhere((item) => item['hash'] == targetHash);
+      if (targetHash != null) _attachmentItemCache.remove(targetHash);
+      if (attachmentPage >= attachments.length && attachmentPage > 0) {
+        attachmentPage = attachments.length - 1;
+      }
+      dirty = true;
+    });
+    edited();
+    persistDraft();
+  }
+
+  Future<void> openAttachment(MaterialItem item) async {
+    final peers = <MaterialItem>[];
+    for (final attachment in attachments) {
+      final peer = await attachmentItem(attachment);
+      if (peer != null) peers.add(peer);
+    }
+    if (!mounted) return;
+    await Navigator.push(
+      context,
+      MaterialPageRoute(
+        builder: (context) =>
+            ImageViewerPage(store: widget.store, item: item, peers: peers),
+      ),
+    );
+  }
+
   Future<void> attachmentActions(Map<String, dynamic> a) async {
     final item = await attachmentItem(a);
     if (!mounted) return;
@@ -728,7 +752,7 @@ class _NoteEditorPageState extends State<NoteEditorPage>
           sheetHeader(context, a['name'] as String),
           for (final e in [
             ('open', 'Open image', 'View at full size'),
-            ('remove', 'Remove from note', 'Keep the screenshot file'),
+            ('remove', 'Remove from note', 'Remove from this note'),
             ('save', 'Save to Gallery', 'Choose the image location'),
           ])
             PressScale(
@@ -744,27 +768,14 @@ class _NoteEditorPageState extends State<NoteEditorPage>
     );
     if (!mounted) return;
     if (choice == 'remove') {
-      attachments.remove(a);
-      edited();
+      removeAttachment(a);
     } else if (item == null) {
       feedback(
         context,
         'This attachment is unavailable. Its original may need importing again.',
       );
     } else if (choice == 'open') {
-      final peers = <MaterialItem>[];
-      for (final attachment in attachments) {
-        final peer = await attachmentItem(attachment);
-        if (peer != null) peers.add(peer);
-      }
-      if (!mounted) return;
-      await Navigator.push(
-        context,
-        MaterialPageRoute(
-          builder: (context) =>
-              ImageViewerPage(store: widget.store, item: item, peers: peers),
-        ),
-      );
+      await openAttachment(item);
     } else if (choice == 'save') {
       try {
         await PlatformBridge.saveImage(
@@ -777,53 +788,400 @@ class _NoteEditorPageState extends State<NoteEditorPage>
     }
   }
 
-  Widget attachment(Map<String, dynamic> a) => FutureBuilder<MaterialItem?>(
-    future: attachmentItem(a),
-    builder: (context, snapshot) => Container(
-      margin: const EdgeInsets.only(top: 16),
-      decoration: BoxDecoration(
-        border: Border.all(color: Theme.of(context).colorScheme.outline),
-        borderRadius: BorderRadius.circular(16),
-      ),
-      child: PressScale(
-        child: ListTile(
-          contentPadding: const EdgeInsets.all(10),
-          leading: snapshot.data?.fileId == null
-              ? const SketchIcon(Sketch.image)
-              : SharedElement(
-                  tag: 'image:${snapshot.data!.id}',
-                  child: ClipRRect(
-                    borderRadius: BorderRadius.circular(8),
-                    child: Image(
-                      image: boundedImage(
-                        widget.store.fileFor(snapshot.data!.fileId!),
-                        maxEdge: 200,
-                      ),
-                      width: 74,
-                      height: 54,
-                      fit: BoxFit.cover,
-                      errorBuilder: (context, e, stack) =>
-                          const SketchIcon(Sketch.image),
-                    ),
-                  ),
+  Widget attachmentCard(Map<String, dynamic> a, {required bool isSingle}) =>
+      FutureBuilder<MaterialItem?>(
+        future: attachmentItem(a),
+        builder: (context, snapshot) {
+          final item = snapshot.data;
+          final borderSide = BorderSide(
+            color: Theme.of(context).colorScheme.outline.withValues(alpha: .5),
+            width: 0.8,
+          );
+          if (snapshot.connectionState == ConnectionState.waiting && item == null) {
+            return Container(
+              height: isSingle ? 240 : 200,
+              decoration: BoxDecoration(
+                color: Theme.of(context)
+                    .colorScheme
+                    .surfaceContainerHighest
+                    .withValues(alpha: .3),
+                borderRadius: BorderRadius.circular(16),
+                border: Border.all(
+                  color: borderSide.color,
+                  width: borderSide.width,
                 ),
-          title: Text(
-            a['name'] as String,
-            maxLines: 2,
-            overflow: TextOverflow.ellipsis,
+              ),
+              child: const Center(
+                child: SizedBox(
+                  width: 24,
+                  height: 24,
+                  child: CircularProgressIndicator(strokeWidth: 2),
+                ),
+              ),
+            );
+          }
+          if (item == null) {
+            return Container(
+              height: isSingle ? 120 : 200,
+              padding: const EdgeInsets.all(16),
+              decoration: BoxDecoration(
+                color: Theme.of(context)
+                    .colorScheme
+                    .surfaceContainerHighest
+                    .withValues(alpha: .3),
+                borderRadius: BorderRadius.circular(16),
+                border: Border.all(
+                  color: borderSide.color,
+                  width: borderSide.width,
+                ),
+              ),
+              child: Column(
+                mainAxisAlignment: MainAxisAlignment.center,
+                children: [
+                  const SketchIcon(Sketch.image, size: 28),
+                  const SizedBox(height: 8),
+                  Text(
+                    a['name'] as String? ?? 'Screenshot unavailable',
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: Theme.of(context).textTheme.bodySmall,
+                  ),
+                  const SizedBox(height: 8),
+                  TextButton(
+                    onPressed: busy ? null : () => removeAttachment(a),
+                    child: const Text('Remove from note'),
+                  ),
+                ],
+              ),
+            );
+          }
+
+          final imageFile = widget.store.fileFor(item.fileId!);
+          return PressScale(
+            child: Container(
+              decoration: BoxDecoration(
+                borderRadius: BorderRadius.circular(16),
+                border: Border.all(
+                  color: borderSide.color,
+                  width: borderSide.width,
+                ),
+                boxShadow: [
+                  BoxShadow(
+                    color: Colors.black.withValues(alpha: .04),
+                    blurRadius: 8,
+                    offset: const Offset(0, 2),
+                  ),
+                ],
+              ),
+              child: ClipRRect(
+                borderRadius: BorderRadius.circular(16),
+                child: Stack(
+                  fit: StackFit.passthrough,
+                  children: [
+                    InkWell(
+                      onTap: () => openAttachment(item),
+                      child: SizedBox(
+                        height: isSingle ? 240 : 200,
+                        width: isSingle ? double.infinity : 260,
+                        child: Hero(
+                          tag: 'image:${item.id}',
+                          child: Image(
+                            image: boundedImage(imageFile, maxEdge: 1200),
+                            fit: BoxFit.cover,
+                            errorBuilder: (context, e, stack) => Container(
+                              color: Theme.of(context)
+                                  .colorScheme
+                                  .surfaceContainerHighest,
+                              child: const Center(
+                                child: SketchIcon(Sketch.image, size: 28),
+                              ),
+                            ),
+                          ),
+                        ),
+                      ),
+                    ),
+                    Positioned(
+                      top: 8,
+                      right: 8,
+                      child: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Container(
+                            decoration: BoxDecoration(
+                              color: Theme.of(context)
+                                  .colorScheme
+                                  .surface
+                                  .withValues(alpha: .85),
+                              shape: BoxShape.circle,
+                            ),
+                            child: IconButton(
+                              tooltip: 'Attachment actions',
+                              constraints: const BoxConstraints(
+                                minWidth: 36,
+                                minHeight: 36,
+                              ),
+                              padding: EdgeInsets.zero,
+                              icon: const SketchIcon(Sketch.more, size: 20),
+                              onPressed: busy ? null : () => attachmentActions(a),
+                            ),
+                          ),
+                          const SizedBox(width: 6),
+                          Container(
+                            decoration: BoxDecoration(
+                              color: Theme.of(context)
+                                  .colorScheme
+                                  .surface
+                                  .withValues(alpha: .85),
+                              shape: BoxShape.circle,
+                            ),
+                            child: IconButton(
+                              tooltip: 'Remove from note',
+                              constraints: const BoxConstraints(
+                                minWidth: 36,
+                                minHeight: 36,
+                              ),
+                              padding: EdgeInsets.zero,
+                              icon: const Icon(Icons.close_rounded, size: 18),
+                              onPressed: busy ? null : () => removeAttachment(a),
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                    Positioned(
+                      left: 0,
+                      right: 0,
+                      bottom: 0,
+                      child: Container(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 12,
+                          vertical: 8,
+                        ),
+                        decoration: BoxDecoration(
+                          gradient: LinearGradient(
+                            begin: Alignment.bottomCenter,
+                            end: Alignment.topCenter,
+                            colors: [
+                              Colors.black.withValues(alpha: .6),
+                              Colors.transparent,
+                            ],
+                          ),
+                        ),
+                        child: Row(
+                          children: [
+                            Expanded(
+                              child: Text(
+                                a['name'] as String? ?? item.title,
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: const TextStyle(
+                                  color: Colors.white,
+                                  fontSize: 12,
+                                  fontWeight: FontWeight.w600,
+                                ),
+                              ),
+                            ),
+                            const SizedBox(width: 4),
+                            Text(
+                              item.state == 'complete'
+                                  ? 'Text ready'
+                                  : 'Tap to zoom',
+                              style: TextStyle(
+                                color: Colors.white.withValues(alpha: .8),
+                                fontSize: 11,
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          );
+        },
+      );
+
+  Widget attachment(Map<String, dynamic> a) => attachmentCard(a, isSingle: true);
+
+  Widget attachmentsSection() {
+    if (attachments.isEmpty) return const SizedBox.shrink();
+    if (attachments.length == 1) {
+      return Padding(
+        padding: const EdgeInsets.only(top: 20),
+        child: FadeIn(
+          child: attachmentCard(attachments.first, isSingle: true),
+        ),
+      );
+    }
+    return Padding(
+      padding: const EdgeInsets.only(top: 20),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              Text(
+                'Screenshots (${attachments.length})',
+                style: Theme.of(context).textTheme.titleSmall?.copyWith(
+                  fontWeight: FontWeight.w700,
+                ),
+              ),
+              const Spacer(),
+              Text(
+                'Tap to zoom',
+                style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                  color: Theme.of(context).colorScheme.onSurfaceVariant,
+                ),
+              ),
+            ],
           ),
-          subtitle: Text(
-            snapshot.data?.state == 'complete'
-                ? 'Screenshot · Text ready'
-                : 'Screenshot · ${snapshot.data?.coverage ?? 'Unavailable'}',
+          const SizedBox(height: 10),
+          SizedBox(
+            height: 204,
+            child: ListView.separated(
+              scrollDirection: Axis.horizontal,
+              physics: const BouncingScrollPhysics(),
+              itemCount: attachments.length,
+              separatorBuilder: (_, _) => const SizedBox(width: 12),
+              itemBuilder: (context, i) => SizedBox(
+                width: 260,
+                child: attachmentCard(attachments[i], isSingle: false),
+              ),
+            ),
           ),
-          trailing: SketchButton(
-            Sketch.more,
-            label: 'Attachment actions',
-            onPressed: busy ? null : () => attachmentActions(a),
-          ),
+        ],
+      ),
+    );
+  }
+
+  void toggleHighlight() {
+    if (busy) return;
+    if (body.selection.isCollapsed) {
+      final pos = body.selection.baseOffset;
+      if (pos >= 0 && pos <= body.text.length && body.text.isNotEmpty) {
+        var start = (pos == body.text.length) ? pos - 1 : pos;
+        if (start < 0) start = 0;
+        if (RegExp(r'\s').hasMatch(body.text[start]) && start > 0) {
+          start--;
+        }
+        if (!RegExp(r'\s').hasMatch(body.text[start])) {
+          var wordStart = start;
+          while (wordStart > 0 &&
+              !RegExp(r'\s').hasMatch(body.text[wordStart - 1])) {
+            wordStart--;
+          }
+          var wordEnd = start;
+          while (wordEnd < body.text.length &&
+              !RegExp(r'\s').hasMatch(body.text[wordEnd])) {
+            wordEnd++;
+          }
+          if (wordEnd > wordStart) {
+            body.selection = TextSelection(
+              baseOffset: wordStart,
+              extentOffset: wordEnd,
+            );
+            body.styleSelection('highlight');
+            edited();
+            return;
+          }
+        }
+      }
+      feedback(context, 'Place cursor on a word or select text to highlight.');
+    } else {
+      body.styleSelection('highlight');
+      edited();
+    }
+  }
+
+  Widget _buildMainBar() => Row(
+    mainAxisAlignment: MainAxisAlignment.spaceEvenly,
+    children: [
+      SketchButton(
+        Sketch.text,
+        label: 'Text style',
+        onPressed: busy ? null : format,
+      ),
+      SketchButton(
+        Sketch.checklist,
+        label: 'Add checklist',
+        onPressed: busy ? null : () => prefix('☐ '),
+      ),
+      SketchButton(
+        Sketch.marker,
+        label: 'Highlight selection',
+        onPressed: busy ? null : toggleHighlight,
+      ),
+      SketchButton(
+        Sketch.image,
+        label: 'Add images',
+        onPressed: busy ? null : attach,
+      ),
+      IconButton(
+        tooltip: 'Hide keyboard',
+        constraints: const BoxConstraints(minWidth: 44, minHeight: 44),
+        onPressed: () => FocusScope.of(context).unfocus(),
+        icon: const RotatedBox(
+          quarterTurns: 1,
+          child: SketchIcon(Sketch.arrow, size: 20),
         ),
       ),
+    ],
+  );
+
+  Widget _buildTypographyBar() => SingleChildScrollView(
+    scrollDirection: Axis.horizontal,
+    physics: const BouncingScrollPhysics(),
+    child: Row(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        IconButton(
+          tooltip: 'Back to tools',
+          icon: const SketchIcon(Sketch.back, size: 20),
+          onPressed: () => setState(() => _showTypographyBar = false),
+        ),
+        const SizedBox(width: 4),
+        Container(
+          height: 24,
+          width: 1,
+          color: Theme.of(context).colorScheme.outline.withValues(alpha: .3),
+        ),
+        const SizedBox(width: 4),
+        for (final e in [
+          ('bold', 'B'),
+          ('underline', 'U'),
+          ('heading', 'Heading'),
+          ('body', 'Body'),
+          ('bullets', 'Bullets'),
+          ('numbers', 'Numbers'),
+          ('checklist', 'Checklist'),
+        ])
+          PressScale(
+            child: TextButton(
+              onPressed: busy ? null : () => applyStyle(e.$1),
+              style: TextButton.styleFrom(
+                minimumSize: const Size(36, 36),
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 10,
+                  vertical: 6,
+                ),
+                shape: RoundedRectangleBorder(
+                  borderRadius: BorderRadius.circular(12),
+                ),
+              ),
+              child: Text(
+                e.$2,
+                style: TextStyle(
+                  fontWeight: e.$1 == 'bold' || e.$1 == 'heading'
+                      ? FontWeight.w700
+                      : FontWeight.w500,
+                  fontSize: 14,
+                ),
+              ),
+            ),
+          ),
+      ],
     ),
   );
   @override
@@ -932,54 +1290,7 @@ class _NoteEditorPageState extends State<NoteEditorPage>
                           counterText: '',
                         ),
                       ),
-                    if (attachments.length == 1)
-                      FadeIn(child: attachment(attachments.first))
-                    else if (attachments.length > 1) ...[
-                      SizedBox(
-                        height:
-                            (MediaQuery.textScalerOf(context).scale(16) * 7 +
-                                    54)
-                                .clamp(166, 380),
-                        child: PageView.builder(
-                          controller: attachmentPager,
-                          physics: const MotionPagePhysics(),
-                          itemCount: attachments.length,
-                          onPageChanged: (page) {
-                            setState(() => attachmentPage = page);
-                          },
-                          itemBuilder: (context, i) => Padding(
-                            padding: const EdgeInsets.symmetric(horizontal: 2),
-                            child: attachment(attachments[i]),
-                          ),
-                        ),
-                      ),
-                      Row(
-                        mainAxisAlignment: MainAxisAlignment.center,
-                        children: [
-                          SketchButton(
-                            Sketch.back,
-                            label: 'Previous attachment',
-                            onPressed: attachmentPage > 0
-                                ? () => attachmentPager.previousPage(
-                                    duration: Motion.time(context, Motion.base),
-                                    curve: Motion.easeOut,
-                                  )
-                                : null,
-                          ),
-                          Text('${attachmentPage + 1} / ${attachments.length}'),
-                          SketchButton(
-                            Sketch.arrow,
-                            label: 'Next attachment',
-                            onPressed: attachmentPage < attachments.length - 1
-                                ? () => attachmentPager.nextPage(
-                                    duration: Motion.time(context, Motion.base),
-                                    curve: Motion.easeOut,
-                                  )
-                                : null,
-                          ),
-                        ],
-                      ),
-                    ],
+                    attachmentsSection(),
                     if (widget.item == null)
                       const Padding(
                         padding: EdgeInsets.only(top: 20),
@@ -992,71 +1303,36 @@ class _NoteEditorPageState extends State<NoteEditorPage>
                 ),
               ),
             ),
-      // Keyboard tracking is per-frame and exact: plain Padding follows
-      // viewInsets 1:1, so the bar rides the keyboard with zero lag (the
-      // animated version chased a moving target and visibly trailed it).
       bottomNavigationBar: Padding(
         padding: EdgeInsets.only(
           bottom: MediaQuery.viewInsetsOf(context).bottom,
         ),
         child: SafeArea(
-          child: Center(
-            heightFactor: 1,
-            child: Padding(
-              padding: const EdgeInsets.fromLTRB(32, 8, 32, 16),
+          child: AnimatedContainer(
+            duration: Motion.time(context, Motion.fast),
+            curve: Motion.easeOut,
+            padding: EdgeInsets.symmetric(
+              horizontal:
+                  MediaQuery.viewInsetsOf(context).bottom > 0 ? 10 : 20,
+              vertical: 8,
+            ),
+            child: Center(
+              heightFactor: 1,
               child: ConstrainedBox(
-                constraints: const BoxConstraints(maxWidth: 500),
-                child: SizedBox(
-                  height: 64,
-                  child: StudliFrost(
-                    radius: 40,
+                constraints: const BoxConstraints(maxWidth: 560),
+                child: StudliFrost(
+                  radius: 30,
+                  child: AnimatedSize(
+                    duration: Motion.time(context, Motion.fast),
+                    curve: Motion.easeOut,
                     child: Padding(
                       padding: const EdgeInsets.symmetric(
-                        horizontal: 12,
+                        horizontal: 8,
                         vertical: 4,
                       ),
-                      child: Row(
-                        mainAxisAlignment: MainAxisAlignment.spaceEvenly,
-                        children: [
-                          SketchButton(
-                            Sketch.text,
-                            label: 'Text style',
-                            onPressed: busy ? null : format,
-                          ),
-                          SketchButton(
-                            Sketch.checklist,
-                            label: 'Add checklist',
-                            onPressed: busy ? null : () => prefix('☐ '),
-                          ),
-                          SketchButton(
-                            Sketch.marker,
-                            label: 'Highlight selection',
-                            onPressed: busy
-                                ? null
-                                : () {
-                                    if (body.selection.isCollapsed) {
-                                      feedback(
-                                        context,
-                                        'Select the words you want to highlight.',
-                                      );
-                                    } else {
-                                      body.styleSelection('highlight');
-                                      edited();
-                                    }
-                                  },
-                          ),
-                          SketchButton(
-                            Sketch.image,
-                            label: 'Add images',
-                            onPressed: busy ? null : attach,
-                          ),
-                          SketchButton(
-                            Sketch.close,
-                            label: 'Hide keyboard',
-                            onPressed: () => FocusScope.of(context).unfocus(),
-                          ),
-                        ],
-                      ),
+                      child: _showTypographyBar
+                          ? _buildTypographyBar()
+                          : _buildMainBar(),
                     ),
                   ),
                 ),

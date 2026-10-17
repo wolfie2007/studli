@@ -1,7 +1,7 @@
 # Studli — Master Project State & System Architecture
 
 **Last Updated:** 2026-10-17  
-**Status:** Subject Book Spline Transition & Long-Press Modal Overhaul (Session 28) complete. Tactile bottom sheet with book preview and crimson delete styling, direct 1-step deletion confirmation flow, explicit long-press feedback, and screen-anchored ContainerRoute viewport alignment. **85 tests green**; `flutter analyze` 0 issues.  
+**Status:** Note Editor & Screenshot Subsystem Overhaul (Session 29) complete. Diagnosed and fixed screenshot removal state bug (setState suppressed when dirty), replaced tiny 74x54 postage-stamp thumbnails with high-fidelity media cards with direct 1-tap zoom into ImageViewerPage, multi-screenshot horizontal momentum strip with 1-tap delete overlays, seamless auto-saving back navigation, and ergonomic keyboard accessory bar with smart highlight and downward keyboard dismiss. **86 tests green**; `flutter analyze` 0 issues.  
 **Target Platform:** Flutter (Android 14+ / iOS / Desktop)  
 **Package ID:** `app.studylibrary.study_library`  
 **Location:** `D:\APP`
@@ -724,5 +724,38 @@ adb -s emulator-5554 pull /sdcard/screen.png "D:\APP\screenshots\<screen_name>.p
   - `flutter analyze`: **0 issues**.
   - `flutter test`: **85/85 full suite passing**.
 - **Deferred Items Unchanged:** Screen 4 illustration, Screen 15 tea cup, Screen 21 wax seal — strictly untouched.
+
+---
+
+### Session 29: Note Editor & Screenshot Subsystem Overhaul
+
+**Scope:** Deep technical audit and production-grade implementation overhaul of the note editor (`lib/ui/note_editor.dart`), screenshot attachment display and lifecycle, bottom tool dock ergonomics, smart text highlight, and seamless auto-saving back navigation.
+
+- **Root Causes & Failures Diagnosed:**
+  - **Screenshot Removal State Failure:** In `attachmentActions`, selecting "Remove from note" called `attachments.remove(a)` and `edited()`. However, `edited()` only called `setState(() => dirty = true)` when `!dirty`. Since adding an attachment or typing already set `dirty = true`, `setState()` was suppressed, leaving the deleted image stuck on the UI. Additionally, removal used object reference equality rather than unique hash matching.
+  - **The "Postage Stamp" Anti-Pattern:** Attachments rendered as tiny 74×54 px thumbnail `ListTile`s with raw filenames (`Screenshot_20261017.png`), requiring users to tap a 3-dots menu, wait for a bottom sheet, and tap "Open image" just to view study diagrams.
+  - **Rigid PageView Carousel:** Multi-image notes rendered a fixed-height slideshow with manual arrow buttons `[<] 1 / 3 [>]`, hiding companion diagrams behind pages.
+  - **Intimidating 3-Modal Back Navigation:** Tapping Back interrupted the user with an `AlertDialog` ("Keep your changes? Discard changes / Keep draft / Save note") rather than modern continuous auto-save.
+  - **Awkward Floating Bar & Icon UX:** The bottom toolbar had 32dp floating margins, an intimidating 'X' button for hiding the keyboard, and an error toast on highlight when no text was selected.
+
+- **Craft & Architectural Implementation:**
+  - **Rock-Solid Screenshot Removal:** `removeAttachment` safely matches by `item['hash'] == targetHash`, invalidates the memory cache, clamps active indices, and explicitly triggers `setState(() { dirty = true; })` followed by draft persistence.
+  - **High-Fidelity Media Cards & Direct 1-Tap Zoom:**
+    - Single image: Bounded high-res hero card (up to 1200px maxEdge, height: 240) with rounded squircles (`16dp`), subtle border, and dark gradient caption overlay.
+    - Direct tap anywhere on the image triggers fluid `ContainerRoute` / `Hero` zoom into `ImageViewerPage` with all peer note attachments.
+    - Quick 1-tap delete button `(X)` overlaid in the top-right corner of each card.
+  - **Horizontal Momentum Media Strip:** Multi-image notes render a smooth horizontal scrolling strip (`ListView.separated`) with `BouncingScrollPhysics`, keeping all diagrams accessible without slideshow pagination.
+  - **Ergonomic Animated Keyboard Dock:**
+    - Pinned flush to keyboard `viewInsets.bottom` with dynamic padding (10dp when typing, 20dp resting).
+    - Replaced the confusing 'X' icon with a clean downward chevron for keyboard dismissal.
+    - Smart highlight: if cursor is inside or adjacent to a word, tapping highlight automatically selects and highlights that word with zero error toasts.
+  - **Seamless Auto-Saving Back Navigation:** Exiting the note silently auto-saves edits to SQLite and draft storage, eliminating the modal confirmation dialog.
+  - **Targeted Regression Suite:** Added a test in `test/regression_test.dart` verifying high-fidelity screenshot rendering and instant removal on tap.
+
+- **Quality Gates:**
+  - `flutter analyze`: **0 issues**.
+  - `flutter test`: **86/86 full suite passing**.
+- **Deferred Items Unchanged:** Screen 4 illustration, Screen 15 tea cup, Screen 21 wax seal — strictly untouched.
+
 
 

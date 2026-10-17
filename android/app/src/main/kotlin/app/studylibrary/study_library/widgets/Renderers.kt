@@ -21,7 +21,7 @@ object Renderers {
     var examRenderer: WidgetRenderer? = null
     var classRenderer: WidgetRenderer? = null
     var readingRenderer: WidgetRenderer? = null
-    var searchRenderer: WidgetRenderer? = null
+    var searchRenderer: WidgetRenderer? = SearchQuickAddRenderer
     var favoritesRenderer: WidgetRenderer? = null
 
     private val fallbackRenderer = object : WidgetRenderer {

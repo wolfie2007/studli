@@ -189,4 +189,51 @@ void main() {
       }
     },
   );
+
+  test(
+    'ClassroomSyncRepository persists and retrieves teacherName and courseState',
+    () async {
+      final directory = await Directory.systemTemp.createTemp(
+        'studli-classroom-teacher-test',
+      );
+      final store = LibraryStore(directory, factory: databaseFactoryFfi);
+      await store.initialize();
+      try {
+        final repo = ClassroomSyncRepository(store);
+        await repo.rememberCourses([
+          const ClassroomCourse(
+            id: 'c-active',
+            name: 'Linear Algebra',
+            section: 'Sec 01',
+            teacherName: 'Waqas Ameer',
+            courseState: 'ACTIVE',
+          ),
+          const ClassroomCourse(
+            id: 'c-archived',
+            name: 'Old Chemistry',
+            section: 'Fall 2024',
+            teacherName: 'Dr. Sarah Smith',
+            courseState: 'ARCHIVED',
+          ),
+        ]);
+
+        final courses = await repo.courses();
+        expect(courses.length, 2);
+
+        final active = courses.firstWhere((c) => c.course.id == 'c-active');
+        expect(active.course.name, 'Linear Algebra');
+        expect(active.course.teacherName, 'Waqas Ameer');
+        expect(active.course.section, 'Sec 01');
+        expect(active.course.courseState, 'ACTIVE');
+
+        final archived = courses.firstWhere((c) => c.course.id == 'c-archived');
+        expect(archived.course.name, 'Old Chemistry');
+        expect(archived.course.teacherName, 'Dr. Sarah Smith');
+        expect(archived.course.courseState, 'ARCHIVED');
+      } finally {
+        await store.db.close();
+        await directory.delete(recursive: true);
+      }
+    },
+  );
 }

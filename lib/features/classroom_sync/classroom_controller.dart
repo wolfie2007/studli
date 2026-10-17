@@ -32,6 +32,12 @@ class ClassroomSyncController extends ChangeNotifier {
 
   bool get connected => store.settings['classroomConnected'] == true;
 
+  List<LinkedClassroomCourse> get activeCourses =>
+      courses.where((c) => c.course.courseState != 'ARCHIVED').toList();
+
+  List<LinkedClassroomCourse> get archivedCourses =>
+      courses.where((c) => c.course.courseState == 'ARCHIVED').toList();
+
   Future<void> load() async {
     courses = await repository.courses();
     phase = !connected

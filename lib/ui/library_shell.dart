@@ -323,6 +323,8 @@ class _LibraryShellState extends State<LibraryShell>
   void didChangeAppLifecycleState(AppLifecycleState state) {
     if (state == AppLifecycleState.paused) {
       WidgetSync.flush();
+    } else if (state == AppLifecycleState.resumed) {
+      syncReminders();
     }
   }
 
@@ -1154,6 +1156,7 @@ class _LibraryHomeState extends State<LibraryHome>
               subject: subject,
               position: 0,
               onTap: () => open(context, subject),
+              onLongPress: () => anchoredActions(subject),
             ),
           ),
         ),
@@ -1193,32 +1196,98 @@ class _LibraryHomeState extends State<LibraryHome>
   }
 
   Future<void> anchoredActions(Subject subject) async {
-    final box = bookKeys[subject.id]?.currentContext?.findRenderObject();
-    final overlay = Overlay.of(
+    Haptics.pickUp(context);
+    final action = await sheet<String>(
       context,
-      rootOverlay: true,
-    ).context.findRenderObject();
-    if (box is! RenderBox || overlay is! RenderBox) return;
-    final bounds = box.localToGlobal(Offset.zero, ancestor: overlay) & box.size;
-    final action = await showMenu<String>(
-      context: context,
-      useRootNavigator: true,
-      position: RelativeRect.fromRect(bounds, Offset.zero & overlay.size),
-      shape: RoundedRectangleBorder(
-        borderRadius: BorderRadius.circular(14),
-        side: BorderSide(color: Theme.of(context).colorScheme.outlineVariant),
+      Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          sheetHeader(context, subject.name),
+          Padding(
+            padding: const EdgeInsets.fromLTRB(20, 0, 20, 16),
+            child: Row(
+              children: [
+                SizedBox(
+                  width: 48,
+                  height: 36,
+                  child: StoryArt(
+                    subject.cover == 'ink'
+                        ? 'screen-09d-3'
+                        : subject.cover == 'orange'
+                        ? 'screen-09d-5'
+                        : 'screen-09d-7',
+                  ),
+                ),
+                const SizedBox(width: 14),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        subject.name,
+                        style:
+                            Theme.of(context).textTheme.titleMedium?.copyWith(
+                              fontWeight: FontWeight.w700,
+                            ),
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                      ),
+                      Text(
+                        '${subject.count} ${subject.count == 1 ? 'item' : 'items'}${subject.newCount > 0 ? ' · ${subject.newCount} new' : ''}',
+                        style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                          color: Theme.of(context).colorScheme.onSurfaceVariant,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ],
+            ),
+          ),
+          PressScale(
+            child: ListTile(
+              leading: const SketchIcon(Sketch.book),
+              title: const Text('Open subject'),
+              onTap: () => Navigator.pop(context, 'open'),
+              minVerticalPadding: 12,
+            ),
+          ),
+          PressScale(
+            child: ListTile(
+              leading: const SketchIcon(Sketch.edit),
+              title: const Text('Edit subject'),
+              onTap: () => Navigator.pop(context, 'rename'),
+              minVerticalPadding: 12,
+            ),
+          ),
+          PressScale(
+            child: ListTile(
+              leading: const SketchIcon(Sketch.add),
+              title: const Text('Add material'),
+              onTap: () => Navigator.pop(context, 'add'),
+              minVerticalPadding: 12,
+            ),
+          ),
+          PressScale(
+            child: ListTile(
+              leading: SketchIcon(
+                Sketch.trash,
+                color: Theme.of(context).colorScheme.error,
+              ),
+              title: Text(
+                'Delete subject',
+                style: TextStyle(
+                  color: Theme.of(context).colorScheme.error,
+                  fontWeight: FontWeight.w600,
+                ),
+              ),
+              onTap: () => Navigator.pop(context, 'delete'),
+              minVerticalPadding: 12,
+            ),
+          ),
+          const SizedBox(height: 24),
+        ],
       ),
-      popUpAnimationStyle: AnimationStyle(
-        duration: Motion.time(context, Motion.base),
-        reverseDuration: Motion.time(context, Motion.exit),
-        curve: Motion.easeOut,
-      ),
-      items: const [
-        PopupMenuItem(value: 'open', child: Text('Open subject')),
-        PopupMenuItem(value: 'rename', child: Text('Rename')),
-        PopupMenuItem(value: 'add', child: Text('Add material')),
-        PopupMenuItem(value: 'manage', child: Text('Delete subject')),
-      ],
     );
     if (!mounted) return;
     switch (action) {
@@ -1228,8 +1297,8 @@ class _LibraryHomeState extends State<LibraryHome>
         await editSubject(context, store, subject: subject);
       case 'add':
         await onAdd(subjectId: subject.id);
-      case 'manage':
-        await manageSubject(context, store, subject);
+      case 'delete':
+        await deleteSubjectFlow(context, store, subject);
     }
   }
 

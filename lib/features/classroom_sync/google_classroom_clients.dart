@@ -74,23 +74,39 @@ class GoogleClassroomGateway implements ClassroomGateway {
       final page = await _request(
         () => api.courses.list(
           studentId: 'me',
-          courseStates: const ['ACTIVE'],
+          courseStates: const ['ACTIVE', 'ARCHIVED'],
           pageSize: 100,
           pageToken: token,
-          $fields: 'courses(id,name,section),nextPageToken',
+          $fields: 'courses(id,name,section,courseState),nextPageToken',
         ),
       );
-      result.addAll(
-        (page.courses ?? const [])
-            .where((course) => course.id != null)
-            .map(
-              (course) => ClassroomCourse(
-                id: course.id!,
-                name: (course.name ?? 'Untitled course').trim(),
-                section: (course.section ?? '').trim(),
-              ),
-            ),
+      final rawCourses =
+          (page.courses ?? const []).where((course) => course.id != null);
+      final fetched = await Future.wait(
+        rawCourses.map((course) async {
+          String teacherName = '';
+          try {
+            final teacherRes = await api.courses.teachers.list(
+              course.id!,
+              pageSize: 1,
+              $fields: 'teachers(profile(name(fullName)))',
+            );
+            final teachers = teacherRes.teachers;
+            if (teachers != null && teachers.isNotEmpty) {
+              teacherName =
+                  teachers.first.profile?.name?.fullName?.trim() ?? '';
+            }
+          } catch (_) {}
+          return ClassroomCourse(
+            id: course.id!,
+            name: (course.name ?? 'Untitled course').trim(),
+            section: (course.section ?? '').trim(),
+            teacherName: teacherName,
+            courseState: (course.courseState ?? 'ACTIVE').trim().toUpperCase(),
+          );
+        }),
       );
+      result.addAll(fetched);
       token = page.nextPageToken;
     } while (token != null && token.isNotEmpty);
     return result;

@@ -6,6 +6,7 @@ import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/physics.dart';
 import 'package:flutter/scheduler.dart';
+import 'package:flutter/services.dart';
 
 import 'app_icon.dart';
 import 'design.dart' show Sketch, SketchIcon;
@@ -25,34 +26,30 @@ const double _maxBarWidth = 460;
 const double _bottomGap = 8;
 const double _blurSigma = 20;
 
-/// Continuous-corner (squircle) rounded rectangle — the iOS-like corner
-/// treatment, closed-form and allocation-cheap.
-Path _squircle(Rect rect, double radius) {
-  final d = math.min(radius * 1.28, math.min(rect.width, rect.height) / 2);
-  final c = d * .55;
-  final l = rect.left, t = rect.top, r = rect.right, b = rect.bottom;
-  return Path()
-    ..moveTo(l + d, t)
-    ..lineTo(r - d, t)
-    ..cubicTo(r - c, t, r, t + c, r, t + d)
-    ..lineTo(r, b - d)
-    ..cubicTo(r, b - c, r - c, b, r - d, b)
-    ..lineTo(l + d, b)
-    ..cubicTo(l + c, b, l, b - c, l, b - d)
-    ..lineTo(l, t + d)
-    ..cubicTo(l, t + c, l + c, t, l + d, t)
-    ..close();
+/// True mathematical capsule & rounded rectangle path:
+/// When [radius] >= rect.height / 2, creates a 100% pristine stadium/capsule
+/// with exact circular half-ends. When [radius] < rect.height / 2, creates
+/// smooth, continuous corners without cubic-bezier bulging or pinching.
+Path _capsulePath(Rect rect, double radius) {
+  final r = math.min(radius, rect.height / 2);
+  return Path()..addRRect(RRect.fromRectAndRadius(rect, Radius.circular(r)));
 }
 
-class _SquircleClipper extends CustomClipper<Path> {
-  const _SquircleClipper(this.radius);
+class _CapsuleClipper extends CustomClipper<Path> {
+  const _CapsuleClipper(this.radius);
   final double radius;
   @override
-  Path getClip(Size size) => _squircle(Offset.zero & size, radius);
+  Path getClip(Size size) => _capsulePath(Offset.zero & size, radius);
   @override
-  bool shouldReclip(_SquircleClipper old) => old.radius != radius;
+  bool shouldReclip(_CapsuleClipper old) => old.radius != radius;
 }
 
+/// Outside-only soft atmospheric shadow.
+///
+/// Clips out the capsule's interior using [PathFillType.evenOdd] before painting.
+/// This guarantees the dark shadow never paints behind the translucent frosted
+/// glass, preventing [BackdropFilter] from sampling dark shadow pixels and
+/// keeping the porcelain surface pure `#fffefc` without muddy halos.
 class _FrostShadowPainter extends CustomPainter {
   _FrostShadowPainter({
     required this.radius,
@@ -67,14 +64,42 @@ class _FrostShadowPainter extends CustomPainter {
 
   @override
   void paint(Canvas canvas, Size size) {
+    final rect = Offset.zero & size;
+    final r = math.min(radius, rect.height / 2);
+    final rrect = RRect.fromRectAndRadius(rect, Radius.circular(r));
+
+    // Outer-only clip: paints exclusively outside the capsule perimeter.
+    final outer = rect.inflate(sigma * 3 + dy.abs() + 24);
+    final clip = Path()
+      ..addRect(outer)
+      ..addRRect(rrect)
+      ..fillType = PathFillType.evenOdd;
+
+    canvas.save();
+    canvas.clipPath(clip);
+
+    // 1. Soft close ambient shadow:
+    canvas.save();
+    canvas.translate(0, dy * 0.35);
+    canvas.drawRRect(
+      rrect,
+      Paint()
+        ..color = color.withValues(alpha: color.a * 0.55)
+        ..maskFilter = ui.MaskFilter.blur(ui.BlurStyle.normal, sigma * 0.45),
+    );
+    canvas.restore();
+
+    // 2. Diffuse floating elevation shadow:
     canvas.save();
     canvas.translate(0, dy);
-    canvas.drawPath(
-      _squircle(Offset.zero & size, radius),
+    canvas.drawRRect(
+      rrect,
       Paint()
         ..color = color
         ..maskFilter = ui.MaskFilter.blur(ui.BlurStyle.normal, sigma),
     );
+    canvas.restore();
+
     canvas.restore();
   }
 
@@ -93,17 +118,19 @@ class _RimPainter extends CustomPainter {
 
   @override
   void paint(Canvas canvas, Size size) {
-    canvas.drawPath(
-      _squircle((Offset.zero & size).deflate(.5), radius),
+    final rect = (Offset.zero & size).deflate(.5);
+    final r = math.min(radius, rect.height / 2);
+    canvas.drawRRect(
+      RRect.fromRectAndRadius(rect, Radius.circular(r)),
       Paint()
         ..style = PaintingStyle.stroke
         ..strokeWidth = 1
         ..shader = ui.Gradient.linear(
           Offset.zero,
-          Offset(size.width, size.height),
+          Offset(0, size.height),
           [
             color,
-            color.withValues(alpha: color.a * .12),
+            color.withValues(alpha: color.a * .14),
           ],
         ),
     );
@@ -119,8 +146,7 @@ class _RimPainter extends CustomPainter {
 /// Layers, back to front: outside-only soft shadow → blurred backdrop with a
 /// paper-tinted fill → content → hairline "lit rim". Lite mode drops the blur
 /// and the shadow; the fill stays near-opaque so bars never turn into washed
-/// stains on low-end GPUs. The blur amount is deliberately modest — heavy
-/// refraction/reflection shaders are what made the old bar lag and smear.
+/// stains on low-end GPUs.
 class StudliFrost extends StatelessWidget {
   const StudliFrost({super.key, this.radius = _barRadius, this.child});
 
@@ -133,25 +159,23 @@ class StudliFrost extends StatelessWidget {
     final dark = scheme.brightness == Brightness.dark;
     final lite = MotionScope.liteOf(context);
     final fill = scheme.surface.withValues(
-      alpha: lite ? .96 : (dark ? .80 : .72),
+      alpha: lite ? .96 : (dark ? .82 : .75),
     );
     final rim = dark
-        ? Colors.white.withValues(alpha: .16)
-        : Colors.white.withValues(alpha: .60);
-    // Paths are built from the painted size (never from incoming constraints):
-    // the frost is intrinsic-height, so a loose-height slot would otherwise
-    // draw its shadow and rim around a phantom, full-screen capsule.
+        ? Colors.white.withValues(alpha: .18)
+        : Colors.white.withValues(alpha: .65);
+
     return CustomPaint(
       painter: lite
           ? null
           : _FrostShadowPainter(
               radius: radius,
-              color: Colors.black.withValues(alpha: dark ? .38 : .10),
-              sigma: dark ? 16 : 12,
-              dy: 10,
+              color: Colors.black.withValues(alpha: dark ? .40 : .09),
+              sigma: dark ? 16 : 14,
+              dy: 8,
             ),
       child: ClipPath(
-        clipper: _SquircleClipper(radius),
+        clipper: _CapsuleClipper(radius),
         child: Stack(
           fit: StackFit.passthrough,
           children: [
@@ -284,9 +308,11 @@ class _StudliNavState extends State<StudliNav>
 
   late final _pos = _NavSpring(widget.selected.toDouble());
   final _press = _NavSpring(0);
+  final _swell = _NavSpring(0);
   final _pulse = _NavSpring(0);
 
   double _pressTarget = 0;
+  double _swellTarget = 0;
   double _targetPos = 0;
   double _lastTick = 0;
   double _vIndex = 0;
@@ -364,6 +390,7 @@ class _StudliNavState extends State<StudliNav>
       _vIndex = _pos.velocity;
     }
     alive = _press.step(dt, _pressTarget, Motion.pressSpring) || alive;
+    alive = _swell.step(dt, _swellTarget, Motion.gentle) || alive;
     alive = _pulse.step(dt, 0, Motion.gentle) || alive;
     _frame.value++;
     if (!alive && !_drag) _ticker.stop();
@@ -377,6 +404,7 @@ class _StudliNavState extends State<StudliNav>
     _tracker = VelocityTracker.withKind(e.kind)
       ..addPosition(e.timeStamp, e.localPosition);
     _pressTarget = 1;
+    _swellTarget = 1;
     _wake();
   }
 
@@ -387,6 +415,7 @@ class _StudliNavState extends State<StudliNav>
       if ((e.localPosition.dx - _downX).abs() < kTouchSlop) return;
       _drag = true;
       _pressTarget = 0;
+      _swellTarget = 1;
       widget.onDragStart?.call();
     }
     final raw = (e.localPosition.dx - _indicatorInset) / _cellW;
@@ -407,6 +436,7 @@ class _StudliNavState extends State<StudliNav>
     if (e.pointer != _pointer) return;
     _pointer = null;
     _pressTarget = 0;
+    _swellTarget = 0;
     if (!_drag) {
       // Bins of [i, i+1) — a tap anywhere inside a cell selects that cell
       // (round() would flip cell centers like 1.5 to the next tab).
@@ -415,6 +445,9 @@ class _StudliNavState extends State<StudliNav>
           .clamp(0, 3);
       if (!_reduced && index == widget.selected) {
         _pulse.velocity = 2.4;
+      }
+      if (index != widget.selected) {
+        HapticFeedback.selectionClick();
       }
       widget.onSelected(index);
       _wake();
@@ -427,6 +460,7 @@ class _StudliNavState extends State<StudliNav>
     if (e.pointer != _pointer) return;
     _pointer = null;
     _pressTarget = 0;
+    _swellTarget = 0;
     if (_drag) {
       _vIndex = 0;
       _release();
@@ -435,6 +469,7 @@ class _StudliNavState extends State<StudliNav>
 
   void _release() {
     _drag = false;
+    _swellTarget = 0;
     final vPx = _tracker?.getVelocity().pixelsPerSecond.dx ?? 0;
     if (vPx != 0) _vIndex = vPx / _cellW;
     final projected = (_pos.value + _vIndex * Motion.projection)
@@ -542,6 +577,8 @@ class _StudliNavState extends State<StudliNav>
                   painter: _IndicatorPainter(
                     pos: _pos,
                     velocity: () => _vIndex,
+                    swell: () => _swell.value,
+                    dark: dark,
                     top: _indicatorInset,
                     start: scheme.onSurface.withValues(alpha: dark ? .10 : .105),
                     end: scheme.onSurface.withValues(alpha: dark ? .13 : .125),
@@ -632,7 +669,7 @@ class _StudliNavState extends State<StudliNav>
                 mainAxisAlignment: MainAxisAlignment.spaceEvenly,
                 children: [
                   _SelectionAction(
-                    icon: Sketch.move,
+                     icon: Sketch.move,
                     label: 'Move',
                     onPressed: actions.onMove,
                   ),
@@ -684,6 +721,8 @@ class _IndicatorPainter extends CustomPainter {
   _IndicatorPainter({
     required this.pos,
     required this.velocity,
+    required this.swell,
+    required this.dark,
     required this.top,
     required this.start,
     required this.end,
@@ -692,23 +731,54 @@ class _IndicatorPainter extends CustomPainter {
 
   final _NavSpring pos;
   final double Function() velocity;
+  final double Function() swell;
+  final bool dark;
   final double top;
   final Color start, end;
 
   @override
   void paint(Canvas canvas, Size size) {
     final cell = (size.width - _indicatorInset * 2) / 4;
-    final stretch = (velocity().abs() * .05).clamp(0.0, Motion.navMaxStretch);
-    final width = cell * (1 + stretch);
-    final center = _indicatorInset + (pos.value.clamp(-.6, 3.6) + .5) * cell;
-    final height = size.height - top * 2;
+    final p = pos.value.clamp(-.6, 3.6);
+    final tabCenter = _indicatorInset + (p + .5) * cell;
+
+    // Resting dimensions: standard comfortable capsule proportion (balanced margins)
+    final baseWidth = math.min(cell - 16.0, 72.0).clamp(56.0, 78.0);
+    final baseHeight = (size.height - top * 2).clamp(46.0, 52.0);
+
+    // Dynamic touch swell
+    final sVal = swell().clamp(0.0, 1.2);
+    final swellW = sVal * 6.0;
+    final swellH = sVal * 2.0;
+
+    // Directional liquid fluid stretch & morph:
+    // When moving, the pill elongates in the axis of motion, with leading-edge push.
+    final v = velocity();
+    final vAbs = v.abs();
+    final stretch = (vAbs * 0.075).clamp(0.0, Motion.navMaxStretch);
+    final dynamicWidth = baseWidth + swellW + stretch * cell * 0.55;
+    // Subtle volume preservation (squash & stretch)
+    final dynamicHeight = (baseHeight + swellH) * (1.0 - stretch * 0.16);
+
+    // Directional bias: front edge leads the motion
+    final vSign = v == 0 ? 0.0 : (v > 0 ? 1.0 : -1.0);
+    final shift = vSign * (stretch * cell * 0.20);
+
     final rect = Rect.fromCenter(
-      center: Offset(center, size.height / 2),
-      width: width,
-      height: height,
+      center: Offset(tabCenter + shift, size.height / 2),
+      width: dynamicWidth,
+      height: dynamicHeight,
     );
-    canvas.drawPath(
-      _squircle(rect, height / 2),
+
+    // True mathematical stadium/capsule (100% round half-circle ends):
+    final rrect = RRect.fromRectAndRadius(
+      rect,
+      Radius.circular(rect.height / 2),
+    );
+
+    // 1. Soft ink gradient fill:
+    canvas.drawRRect(
+      rrect,
       Paint()
         ..shader = ui.Gradient.linear(
           rect.topCenter,
@@ -716,11 +786,34 @@ class _IndicatorPainter extends CustomPainter {
           [start, end],
         ),
     );
+
+    // 2. Hairline tactile lit rim (physical paper craft):
+    canvas.drawRRect(
+      rrect.deflate(.4),
+      Paint()
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = 0.8
+        ..shader = ui.Gradient.linear(
+          rect.topCenter,
+          rect.bottomCenter,
+          [
+            dark
+                ? Colors.white.withValues(alpha: .12)
+                : Colors.white.withValues(alpha: .48),
+            dark
+                ? Colors.white.withValues(alpha: .02)
+                : Colors.white.withValues(alpha: .12),
+          ],
+        ),
+    );
   }
 
   @override
   bool shouldRepaint(_IndicatorPainter old) =>
-      old.start != start || old.end != end || old.top != top;
+      old.start != start ||
+      old.end != end ||
+      old.top != top ||
+      old.dark != dark;
 }
 
 /// Search-tab icon with an optional notification dot (AnimatedScale +

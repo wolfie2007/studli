@@ -82,8 +82,8 @@ abstract final class Motion {
   /// always travels the full width. 6% reads as physical paper depth without
   /// looking like a zoom effect (2.5% was imperceptible on a phone).
   static const parallax = .06;
-  static const navSurfacePressX = .018, navSurfacePressY = .075;
-  static const navVelocityStretch = .025, navMaxStretch = .18;
+  static const navSurfacePressX = .008, navSurfacePressY = .014;
+  static const navVelocityStretch = .035, navMaxStretch = .36;
   static bool reduced(BuildContext context) =>
       MediaQuery.disableAnimationsOf(context);
   static Duration time(BuildContext context, Duration duration) =>
@@ -1186,6 +1186,16 @@ class _ContainerTransform extends StatelessWidget {
         final rect = Rect.lerp(localSource, target, t)!;
         final radius = Motion.containerRadius * (1 - t);
         final elevation = 10.0 * (1 - t);
+        final maxW = constraints.maxWidth;
+        final maxH = constraints.maxHeight;
+        final alignY = maxH > rect.height
+            ? ((2.0 * (rect.top - 16.0 * (1 - t)) / (maxH - rect.height)) -
+                    1.0)
+                .clamp(-1.0, 1.0)
+            : -1.0;
+        final alignX = maxW > rect.width
+            ? ((2.0 * rect.left / (maxW - rect.width)) - 1.0).clamp(-1.0, 1.0)
+            : 0.0;
         final ramp = animation.status == AnimationStatus.reverse
             ? Motion.containerConceal
             : Motion.containerReveal;
@@ -1212,11 +1222,11 @@ class _ContainerTransform extends StatelessWidget {
                   child: Material(
                     color: Theme.of(context).scaffoldBackgroundColor,
                     child: OverflowBox(
-                      alignment: Alignment.topCenter,
-                      minWidth: constraints.maxWidth,
-                      maxWidth: constraints.maxWidth,
-                      minHeight: constraints.maxHeight,
-                      maxHeight: constraints.maxHeight,
+                      alignment: Alignment(alignX, alignY),
+                      minWidth: maxW,
+                      maxWidth: maxW,
+                      minHeight: maxH,
+                      maxHeight: maxH,
                       child: Opacity(
                         opacity: Motion.easeOut.transform(
                           (t / ramp).clamp(0.0, 1.0),

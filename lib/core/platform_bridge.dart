@@ -52,7 +52,8 @@ class PlatformBridge {
     'lead': leadMinutes,
     'reminders': reminders,
   });
-  static Future<void> timetableTest() => channel.invokeMethod('timetableTest');
+  static Future<bool> timetableTest() async =>
+      await channel.invokeMethod<bool>('timetableTest') ?? false;
   static Future<Map<String, dynamic>> timetablePermission() async =>
       Map<String, dynamic>.from(
         await channel.invokeMapMethod<String, dynamic>('timetablePermission') ??
@@ -60,6 +61,8 @@ class PlatformBridge {
       );
   static Future<void> timetableExactAlarmSettings() =>
       channel.invokeMethod('timetableExactAlarmSettings');
+  static Future<void> batteryOptimizationSettings() =>
+      channel.invokeMethod('batteryOptimizationSettings');
   static Future<void> clearIncoming(List<String> paths) =>
       channel.invokeMethod('clearIncoming', {'paths': paths});
   static Future<Map<String, dynamic>> saveReceipt() async =>

@@ -198,8 +198,8 @@ class MainActivity : FlutterActivity() {
                     }
                 }
                 "timetableTest" -> {
-                    ClassReminder.test(this)
-                    result.success(null)
+                    val sent = ClassReminder.test(this)
+                    result.success(sent)
                 }
                 "timetablePermission" -> result.success(
                     mapOf(
@@ -220,6 +220,23 @@ class MainActivity : FlutterActivity() {
                 "notificationSettings" -> {
                     startActivity(Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).putExtra(Settings.EXTRA_APP_PACKAGE, packageName))
                     result.success(null)
+                }
+                "batteryOptimizationSettings" -> {
+                    try {
+                        val intent = Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS)
+                        startActivity(intent)
+                        result.success(true)
+                    } catch (_: Exception) {
+                        try {
+                            val intent = Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS).apply {
+                                data = Uri.parse("package:$packageName")
+                            }
+                            startActivity(intent)
+                            result.success(true)
+                        } catch (_: Exception) {
+                            result.success(false)
+                        }
+                    }
                 }
                 "pickFolder" -> {
                     if (pending != null) { result.error("busy", "A picker is already open.", null); return@setMethodCallHandler }

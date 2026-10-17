@@ -283,7 +283,7 @@ class _OnboardingPageState extends State<OnboardingPage>
                                   ).textTheme.headlineLarge,
                                 ),
                                 const Center(
-                                  child: StoryArt('screen-06b-0', height: 280),
+                                  child: StoryArt('studli-classroom-onboarding', height: 280),
                                 ),
                                 Text(
                                   'Optionally connect Google Classroom for one-way downloads. You choose the courses and subjects; Studli never uploads or submits anything.',

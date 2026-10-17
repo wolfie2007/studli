@@ -38,6 +38,13 @@ For an obvious isolated fix, a concise interpretation check is enough; do not bl
 
 For a feature, UI redesign, navigation change, or new interaction, identify the states that matter: initial, loading, success, empty, error, disabled, offline, keyboard-visible, and recovery/back-navigation, as applicable. If they are not specified and the choice matters, ask before implementation.
 
+### Proactive Real-World UX Anticipation
+Always reason from the end-user's lived workflow, daily routine, and physical ergonomics—never just technically reflect a database schema into form fields:
+1. **Eliminate Repetitive Friction:** If a user frequently performs an action across multiple contexts (e.g. multi-day recurrence, batch assignments, multi-slot schedules), anticipate this and design unified flows where they can configure all related occurrences in one screen rather than forcing them through the same form multiple times.
+2. **Tactile Over Tedious:** Never force users into awkward manual text inputs (such as typing numbers, colons, or dates with a virtual keyboard) when a fluid, tactile picker, radial dial, or snap-wheel offers a zero-error, fluid experience.
+3. **Silent Intelligent Defaults:** Never interrupt the user with administrative or backend metadata popups (like naming containers, terms, or folders) before they can perform their primary goal. Auto-initialize sensible defaults in the background and let users rename or customize them optionally later.
+4. **Identify Before Being Asked:** Proactively spot UX bottlenecks during the planning and design phase before the user has to point them out.
+
 ## 2. Explore the actual project before proposing a fix
 
 Do not assume the architecture from framework conventions or earlier projects. Establish the actual one.

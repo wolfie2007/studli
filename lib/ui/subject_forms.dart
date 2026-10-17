@@ -339,8 +339,17 @@ Future<void> manageSubject(
         ),
         PressScale(
           child: ListTile(
-            leading: const SketchIcon(Sketch.trash),
-            title: const Text('Delete subject'),
+            leading: SketchIcon(
+              Sketch.trash,
+              color: Theme.of(context).colorScheme.error,
+            ),
+            title: Text(
+              'Delete subject',
+              style: TextStyle(
+                color: Theme.of(context).colorScheme.error,
+                fontWeight: FontWeight.w600,
+              ),
+            ),
             onTap: () => Navigator.pop(context, 'delete'),
             minVerticalPadding: 12,
           ),
@@ -354,7 +363,16 @@ Future<void> manageSubject(
     await editSubject(context, store, subject: subject);
     return;
   }
-  if (action != 'delete') return;
+  if (action == 'delete') {
+    await deleteSubjectFlow(context, store, subject);
+  }
+}
+
+Future<void> deleteSubjectFlow(
+  BuildContext context,
+  LibraryStore store,
+  Subject subject,
+) async {
   final subjects = (await store.subjects())
       .where((s) => s.id != subject.id)
       .toList();

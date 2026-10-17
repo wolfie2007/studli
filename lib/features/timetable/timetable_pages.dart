@@ -9,6 +9,7 @@ import 'timetable_models.dart';
 import 'timetable_occurrences.dart';
 import 'timetable_reminders.dart';
 import 'timetable_repository.dart';
+import 'timetable_time_picker.dart';
 
 const _termLengths = <int, String>{
   0: 'No dates',
@@ -268,7 +269,7 @@ class _TimetablePageState extends State<TimetablePage> {
 
   String _kindLabel(String kind) => switch (kind) {
     'lab' => 'Lab',
-    'tutorial' => 'Tutorial',
+    'tutorial' => 'Seminar',
     'other' => 'Session',
     _ => 'Lecture',
   };
@@ -491,36 +492,55 @@ class _ReminderBanner extends StatelessWidget {
   Widget build(BuildContext context) {
     final repo = TimetableRepository(store);
     final on = repo.remindersEnabled;
-    return Padding(
-      padding: const EdgeInsets.fromLTRB(24, 0, 24, 8),
-      child: Material(
-        color: Theme.of(context).colorScheme.surfaceContainerHighest,
-        borderRadius: BorderRadius.circular(16),
-        child: PressScale(
-          child: InkWell(
-            onTap: onTap,
+    return FutureBuilder<Map<String, dynamic>>(
+      future: PlatformBridge.timetablePermission(),
+      builder: (context, snapshot) {
+        final allowed = snapshot.data?['notifications'] != false;
+        final warning = on && !allowed;
+        return Padding(
+          padding: const EdgeInsets.fromLTRB(24, 0, 24, 8),
+          child: Material(
+            color: Theme.of(context).colorScheme.surfaceContainerHighest,
             borderRadius: BorderRadius.circular(16),
-            child: Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
-              child: Row(
-                children: [
-                  const SketchIcon(Sketch.reminder, size: 20),
-                  const SizedBox(width: 12),
-                  Expanded(
-                    child: Text(
-                      on
-                          ? 'Reminders on · ${repo.leadMinutes} min before class'
-                          : 'Reminders are off',
-                      style: const TextStyle(fontSize: 14, fontWeight: FontWeight.w500),
-                    ),
+            child: PressScale(
+              child: InkWell(
+                onTap: onTap,
+                borderRadius: BorderRadius.circular(16),
+                child: Padding(
+                  padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
+                  child: Row(
+                    children: [
+                      SketchIcon(
+                        Sketch.reminder,
+                        size: 20,
+                        color: warning ? Theme.of(context).colorScheme.error : null,
+                      ),
+                      const SizedBox(width: 12),
+                      Expanded(
+                        child: Text(
+                          !on
+                              ? 'Reminders are off'
+                              : warning
+                              ? 'Reminders on · Enable Android notifications'
+                              : 'Reminders on · ${repo.leadMinutes} min before class',
+                          style: TextStyle(
+                            fontSize: 14,
+                            fontWeight: FontWeight.w500,
+                            color: warning
+                                ? Theme.of(context).colorScheme.error
+                                : null,
+                          ),
+                        ),
+                      ),
+                      const SketchIcon(Sketch.arrow, size: 20),
+                    ],
                   ),
-                  const SketchIcon(Sketch.arrow, size: 20),
-                ],
+                ),
               ),
             ),
           ),
-        ),
-      ),
+        );
+      },
     );
   }
 }
@@ -537,195 +557,574 @@ Future<void> editTimetableClass(
   resolvedTerm ??= existing?.termId ?? (await repo.activeTerm())?.id;
   if (!context.mounted) return;
   if (resolvedTerm == null) {
-    final created = await _termSheet(context, store);
-    if (created == null || !context.mounted) return;
-    resolvedTerm = created;
+    resolvedTerm = await repo.ensureActiveTerm();
+    if (!context.mounted) return;
   }
+
+  // Pre-load existing classes in active term to detect live schedule overlaps
+  List<TimetableClass> existingClasses = await repo.classes(termId: resolvedTerm);
+  if (!context.mounted) return;
+
   final name = TextEditingController(text: existing?.title ?? '');
   final room = TextEditingController(text: existing?.room ?? '');
   final teacher = TextEditingController(text: existing?.teacher ?? '');
-  final start = TextEditingController(
-    text: existing == null ? '' : timetableMinutesLabel(existing.startMin),
-  );
-  final end = TextEditingController(
-    text: existing == null ? '' : timetableMinutesLabel(existing.endMin),
-  );
-  var day = existing?.day ?? 1;
+
+  int startMin = existing?.startMin ?? (8 * 60 + 30); // 08:30
+  int endMin = existing?.endMin ?? (9 * 60 + 50); // 09:50
+  Set<int> selectedDays = {existing?.day ?? DateTime.now().weekday.clamp(1, 7)};
   var kind = existing?.kind ?? 'lecture';
   var weeks = existing?.weeks ?? 'all';
+  var showAdvancedWeeks = weeks != 'all';
+  String? pickingTime; // null | 'start' | 'end'
   String? error;
+  String? successNote;
+  bool isSaving = false;
+  bool anyAdded = false;
+
   final saved = await sheet<bool>(
     context,
     StatefulBuilder(
-      builder: (context, set) => Padding(
-        padding: const EdgeInsets.fromLTRB(24, 0, 24, 24),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            sheetHeader(
-              context,
-              existing == null ? 'Add a class' : 'Edit class',
-            ),
-            TextField(
-              controller: name,
-              maxLength: 80,
-              textCapitalization: TextCapitalization.words,
-              decoration: const InputDecoration(labelText: 'Class name'),
-            ),
-            const SizedBox(height: 12),
-            Row(
-              children: [
-                Expanded(
-                  child: TextField(
-                    controller: start,
-                    decoration: const InputDecoration(
-                      labelText: 'Starts',
-                      hintText: '08:30',
+      builder: (context, set) {
+        final theme = Theme.of(context);
+
+        // Find any conflict on any of the selected days
+        TimetableClass? conflict;
+        int? conflictDay;
+        for (final d in selectedDays) {
+          for (final c in existingClasses) {
+            if (c.id == existing?.id) continue;
+            if (c.day == d) {
+              if (startMin < c.endMin && endMin > c.startMin) {
+                conflict = c;
+                conflictDay = d;
+                break;
+              }
+            }
+          }
+          if (conflict != null) break;
+        }
+
+        return Padding(
+          padding: const EdgeInsets.fromLTRB(24, 0, 24, 24),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              sheetHeader(
+                context,
+                existing == null ? 'Add a class' : 'Edit class',
+              ),
+
+              // Hero class title
+              TextField(
+                controller: name,
+                maxLength: 80,
+                textCapitalization: TextCapitalization.words,
+                style: const TextStyle(fontSize: 18, fontWeight: FontWeight.w600),
+                decoration: const InputDecoration(
+                  labelText: 'Class name',
+                  hintText: 'e.g. Computer Organization',
+                  counterText: '',
+                ),
+                onChanged: (_) {
+                  if (error != null) set(() => error = null);
+                  if (successNote != null) set(() => successNote = null);
+                },
+              ),
+              const SizedBox(height: 14),
+
+              // Class type segmented chips
+              const Text('Type', style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600)),
+              const SizedBox(height: 6),
+              Wrap(
+                spacing: 8,
+                children: [
+                  for (final k in timetableKinds)
+                    ChoiceChip(
+                      label: Text(_kindName(k)),
+                      selected: kind == k,
+                      onSelected: (_) {
+                        HapticFeedback.selectionClick();
+                        set(() => kind = k);
+                      },
+                    ),
+                ],
+              ),
+              const SizedBox(height: 16),
+
+              // Multi-day selector
+              Row(
+                mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                children: [
+                  const Text('Days', style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600)),
+                  if (existing == null)
+                    Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        _DayPresetChip(
+                          label: 'Mon–Fri',
+                          selected: selectedDays.containsAll([1, 2, 3, 4, 5]) && selectedDays.length == 5,
+                          onTap: () {
+                            HapticFeedback.selectionClick();
+                            set(() => selectedDays = {1, 2, 3, 4, 5});
+                          },
+                        ),
+                        const SizedBox(width: 6),
+                        _DayPresetChip(
+                          label: 'MWF',
+                          selected: selectedDays.containsAll([1, 3, 5]) && selectedDays.length == 3,
+                          onTap: () {
+                            HapticFeedback.selectionClick();
+                            set(() => selectedDays = {1, 3, 5});
+                          },
+                        ),
+                        const SizedBox(width: 6),
+                        _DayPresetChip(
+                          label: 'Tue/Thu',
+                          selected: selectedDays.containsAll([2, 4]) && selectedDays.length == 2,
+                          onTap: () {
+                            HapticFeedback.selectionClick();
+                            set(() => selectedDays = {2, 4});
+                          },
+                        ),
+                      ],
+                    ),
+                ],
+              ),
+              const SizedBox(height: 8),
+              Wrap(
+                spacing: 8,
+                runSpacing: 8,
+                children: [
+                  for (var d = 1; d <= 7; d++)
+                    ChoiceChip(
+                      label: Text(timetableDayName(d)),
+                      selected: selectedDays.contains(d),
+                      onSelected: (selected) {
+                        HapticFeedback.selectionClick();
+                        set(() {
+                          if (existing != null) {
+                            selectedDays = {d};
+                          } else {
+                            if (selected) {
+                              selectedDays.add(d);
+                            } else if (selectedDays.length > 1) {
+                              selectedDays.remove(d);
+                            }
+                          }
+                        });
+                      },
+                    ),
+                ],
+              ),
+              const SizedBox(height: 16),
+
+              // Dual tactile time capsules
+              const Text('Time', style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600)),
+              const SizedBox(height: 6),
+              Row(
+                children: [
+                  _TimeCapsule(
+                    label: 'STARTS',
+                    minutes: startMin,
+                    isSelected: pickingTime == 'start',
+                    onTap: () {
+                      HapticFeedback.selectionClick();
+                      set(() => pickingTime = pickingTime == 'start' ? null : 'start');
+                    },
+                  ),
+                  const SizedBox(width: 12),
+                  _TimeCapsule(
+                    label: 'ENDS',
+                    minutes: endMin,
+                    isSelected: pickingTime == 'end',
+                    onTap: () {
+                      HapticFeedback.selectionClick();
+                      set(() => pickingTime = pickingTime == 'end' ? null : 'end');
+                    },
+                  ),
+                ],
+              ),
+
+              // Tactile time wheel + duration shortcuts (when picking)
+              if (pickingTime != null) ...[
+                const SizedBox(height: 12),
+                if (pickingTime == 'start')
+                  StudliTimePicker(
+                    key: const ValueKey('start_picker'),
+                    initialMinutes: startMin,
+                    onTimeChanged: (newStart) {
+                      set(() {
+                        startMin = newStart;
+                        if (endMin <= startMin) {
+                          endMin = (startMin + 50).clamp(0, 1439);
+                        }
+                      });
+                    },
+                  )
+                else
+                  StudliTimePicker(
+                    key: const ValueKey('end_picker'),
+                    initialMinutes: endMin,
+                    relativeStartMinutes: startMin,
+                    onTimeChanged: (newEnd) {
+                      set(() => endMin = newEnd);
+                    },
+                    onDurationSelected: (newEnd) {
+                      set(() => endMin = newEnd);
+                    },
+                  ),
+              ],
+
+              // Real-time conflict warning banner
+              if (conflict != null) ...[
+                const SizedBox(height: 12),
+                Container(
+                  padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+                  decoration: BoxDecoration(
+                    color: Colors.amber.withValues(alpha: 0.12),
+                    borderRadius: BorderRadius.circular(10),
+                    border: Border.all(color: Colors.amber.withValues(alpha: 0.35)),
+                  ),
+                  child: Row(
+                    children: [
+                      const Icon(Icons.info_outline_rounded, size: 16, color: Colors.amber),
+                      const SizedBox(width: 8),
+                      Expanded(
+                        child: Text(
+                          'Overlaps with ${conflict.title} (${timetableClockLabel(conflict.startMin)}–${timetableClockLabel(conflict.endMin)}) on ${timetableDayName(conflictDay!)}',
+                          style: TextStyle(
+                            fontSize: 12,
+                            fontWeight: FontWeight.w600,
+                            color: theme.colorScheme.onSurface,
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ],
+
+              const SizedBox(height: 16),
+
+              // Side-by-side room and teacher row (Fixed 12px gap)
+              Row(
+                children: [
+                  Expanded(
+                    child: TextField(
+                      controller: room,
+                      maxLength: 40,
+                      decoration: const InputDecoration(
+                        labelText: 'Room (optional)',
+                        hintText: 'e.g. Lab 3',
+                        counterText: '',
+                      ),
+                    ),
+                  ),
+                  const SizedBox(width: 12),
+                  Expanded(
+                    child: TextField(
+                      controller: teacher,
+                      maxLength: 60,
+                      decoration: const InputDecoration(
+                        labelText: 'Teacher (optional)',
+                        hintText: 'e.g. Dr. Smith',
+                        counterText: '',
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 14),
+
+              // Collapsible bi-weekly pattern
+              InkWell(
+                onTap: () {
+                  HapticFeedback.selectionClick();
+                  set(() => showAdvancedWeeks = !showAdvancedWeeks);
+                },
+                borderRadius: BorderRadius.circular(6),
+                child: Padding(
+                  padding: const EdgeInsets.symmetric(vertical: 4),
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Icon(
+                        showAdvancedWeeks
+                            ? Icons.keyboard_arrow_up_rounded
+                            : Icons.keyboard_arrow_down_rounded,
+                        size: 18,
+                        color: theme.colorScheme.onSurface.withValues(alpha: 0.6),
+                      ),
+                      const SizedBox(width: 4),
+                      Text(
+                        showAdvancedWeeks
+                            ? 'Hide alternating weeks'
+                            : 'Alternating A/B weeks (optional)...',
+                        style: TextStyle(
+                          fontSize: 13,
+                          fontWeight: FontWeight.w500,
+                          color: theme.colorScheme.onSurface.withValues(alpha: 0.65),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+              if (showAdvancedWeeks) ...[
+                const SizedBox(height: 8),
+                Wrap(
+                  spacing: 8,
+                  children: [
+                    for (final w in timetableWeeks)
+                      ChoiceChip(
+                        label: Text(_weekName(w)),
+                        selected: weeks == w,
+                        onSelected: (_) {
+                          HapticFeedback.selectionClick();
+                          set(() => weeks = w);
+                        },
+                      ),
+                  ],
+                ),
+              ],
+
+              // Error note
+              if (error != null) ...[
+                const SizedBox(height: 12),
+                Text(
+                  error!,
+                  style: TextStyle(color: theme.colorScheme.secondary),
+                ),
+              ],
+
+              // Success note (from Add & add another)
+              if (successNote != null) ...[
+                const SizedBox(height: 12),
+                Container(
+                  padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+                  decoration: BoxDecoration(
+                    color: theme.colorScheme.primary.withValues(alpha: 0.1),
+                    borderRadius: BorderRadius.circular(10),
+                    border: Border.all(
+                      color: theme.colorScheme.primary.withValues(alpha: 0.25),
+                    ),
+                  ),
+                  child: Row(
+                    children: [
+                      Icon(
+                        Icons.check_circle_outline_rounded,
+                        size: 16,
+                        color: theme.colorScheme.primary,
+                      ),
+                      const SizedBox(width: 8),
+                      Expanded(
+                        child: Text(
+                          successNote!,
+                          style: TextStyle(
+                            fontSize: 12,
+                            fontWeight: FontWeight.w600,
+                            color: theme.colorScheme.primary,
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ],
+
+              const SizedBox(height: 20),
+
+              // Action buttons
+              if (existing == null)
+                Row(
+                  children: [
+                    Expanded(
+                      child: PressScale(
+                        child: OutlinedButton(
+                          onPressed: isSaving
+                              ? null
+                              : () async {
+                                  if (name.text.trim().isEmpty) {
+                                    set(() => error = 'Give this class a name.');
+                                    return;
+                                  }
+                                  if (endMin <= startMin) {
+                                    set(() => error = 'The end time must be after the start.');
+                                    return;
+                                  }
+                                  if (selectedDays.isEmpty) {
+                                    set(() => error = 'Select at least one day.');
+                                    return;
+                                  }
+                                  set(() {
+                                    isSaving = true;
+                                    error = null;
+                                  });
+                                  final savedTitle = name.text.trim();
+                                  try {
+                                    for (final d in selectedDays) {
+                                      await repo.saveClass(
+                                        termId: resolvedTerm!,
+                                        title: savedTitle,
+                                        room: room.text,
+                                        teacher: teacher.text,
+                                        day: d,
+                                        startMin: startMin,
+                                        endMin: endMin,
+                                        kind: kind,
+                                        weeks: weeks,
+                                      );
+                                    }
+                                    anyAdded = true;
+                                    existingClasses = await repo.classes(termId: resolvedTerm);
+                                    await syncTimetableReminders(store);
+                                    HapticFeedback.lightImpact();
+                                    name.clear();
+                                    set(() {
+                                      isSaving = false;
+                                      successNote = 'Added "$savedTitle" · Ready for next class';
+                                    });
+                                  } catch (e) {
+                                    set(() {
+                                      isSaving = false;
+                                      error = readableError(e);
+                                    });
+                                  }
+                                },
+                          child: const Text('Add & add another'),
+                        ),
+                      ),
+                    ),
+                    const SizedBox(width: 12),
+                    Expanded(
+                      child: PressScale(
+                        child: FilledButton(
+                          onPressed: isSaving
+                              ? null
+                              : () async {
+                                  if (name.text.trim().isEmpty) {
+                                    set(() => error = 'Give this class a name.');
+                                    return;
+                                  }
+                                  if (endMin <= startMin) {
+                                    set(() => error = 'The end time must be after the start.');
+                                    return;
+                                  }
+                                  if (selectedDays.isEmpty) {
+                                    set(() => error = 'Select at least one day.');
+                                    return;
+                                  }
+                                  set(() {
+                                    isSaving = true;
+                                    error = null;
+                                  });
+                                  try {
+                                    for (final d in selectedDays) {
+                                      await repo.saveClass(
+                                        termId: resolvedTerm!,
+                                        title: name.text.trim(),
+                                        room: room.text,
+                                        teacher: teacher.text,
+                                        day: d,
+                                        startMin: startMin,
+                                        endMin: endMin,
+                                        kind: kind,
+                                        weeks: weeks,
+                                      );
+                                    }
+                                    anyAdded = true;
+                                    if (context.mounted) Navigator.pop(context, true);
+                                  } catch (e) {
+                                    set(() {
+                                      isSaving = false;
+                                      error = readableError(e);
+                                    });
+                                  }
+                                },
+                          child: const Text('Add class'),
+                        ),
+                      ),
+                    ),
+                  ],
+                )
+              else
+                SizedBox(
+                  width: double.infinity,
+                  child: PressScale(
+                    child: FilledButton(
+                      onPressed: isSaving
+                          ? null
+                          : () async {
+                              if (name.text.trim().isEmpty) {
+                                set(() => error = 'Give this class a name.');
+                                return;
+                              }
+                              if (endMin <= startMin) {
+                                set(() => error = 'The end time must be after the start.');
+                                return;
+                              }
+                              set(() {
+                                isSaving = true;
+                                error = null;
+                              });
+                              try {
+                                await repo.saveClass(
+                                  id: existing.id,
+                                  termId: resolvedTerm!,
+                                  subjectId: existing.subjectId,
+                                  title: name.text.trim(),
+                                  room: room.text,
+                                  teacher: teacher.text,
+                                  day: selectedDays.first,
+                                  startMin: startMin,
+                                  endMin: endMin,
+                                  kind: kind,
+                                  weeks: weeks,
+                                );
+                                if (context.mounted) Navigator.pop(context, true);
+                              } catch (e) {
+                                set(() {
+                                  isSaving = false;
+                                  error = readableError(e);
+                                });
+                              }
+                            },
+                      child: const Text('Save changes'),
                     ),
                   ),
                 ),
-                const SizedBox(width: 12),
-                Expanded(
-                  child: TextField(
-                    controller: end,
-                    decoration: const InputDecoration(
-                      labelText: 'Ends',
-                      hintText: '09:50',
-                    ),
-                  ),
-                ),
-              ],
-            ),
-            const SizedBox(height: 16),
-            const Text('Day', style: TextStyle(fontWeight: FontWeight.w600)),
-            const SizedBox(height: 8),
-            Wrap(
-              spacing: 8,
-              runSpacing: 8,
-              children: [
-                for (var d = 1; d <= 7; d++)
-                  ChoiceChip(
-                    label: Text(timetableDayName(d)),
-                    selected: day == d,
-                    onSelected: (_) => set(() => day = d),
-                  ),
-              ],
-            ),
-            const SizedBox(height: 16),
-            TextField(
-              controller: room,
-              maxLength: 40,
-              decoration: const InputDecoration(
-                labelText: 'Room (optional)',
-                counterText: '',
-              ),
-            ),
-            TextField(
-              controller: teacher,
-              maxLength: 60,
-              decoration: const InputDecoration(
-                labelText: 'Teacher (optional)',
-                counterText: '',
-              ),
-            ),
-            const SizedBox(height: 16),
-            const Text('Type', style: TextStyle(fontWeight: FontWeight.w600)),
-            const SizedBox(height: 8),
-            Wrap(
-              spacing: 8,
-              children: [
-                for (final k in timetableKinds)
-                  ChoiceChip(
-                    label: Text(_kindName(k)),
-                    selected: kind == k,
-                    onSelected: (_) => set(() => kind = k),
-                  ),
-              ],
-            ),
-            const SizedBox(height: 16),
-            const Text('Weeks', style: TextStyle(fontWeight: FontWeight.w600)),
-            const SizedBox(height: 8),
-            Wrap(
-              spacing: 8,
-              children: [
-                for (final w in timetableWeeks)
-                  ChoiceChip(
-                    label: Text(_weekName(w)),
-                    selected: weeks == w,
-                    onSelected: (_) => set(() => weeks = w),
-                  ),
-              ],
-            ),
-            if (error != null) ...[
-              const SizedBox(height: 12),
-              Text(
-                error!,
-                style: TextStyle(color: Theme.of(context).colorScheme.secondary),
-              ),
             ],
-            const SizedBox(height: 20),
-            SizedBox(
-              width: double.infinity,
-              child: PressScale(
-                child: FilledButton(
-                  onPressed: () async {
-                    final startMin = parseTimetableTime(start.text);
-                    final endMin = parseTimetableTime(end.text);
-                    if (name.text.trim().isEmpty) {
-                      set(() => error = 'Give this class a name.');
-                      return;
-                    }
-                    if (startMin == null || endMin == null) {
-                      set(() => error = 'Use 24-hour times like 08:30.');
-                      return;
-                    }
-                    if (endMin <= startMin) {
-                      set(() => error = 'The end time must be after the start.');
-                      return;
-                    }
-                    try {
-                      await repo.saveClass(
-                        id: existing?.id,
-                        termId: resolvedTerm!,
-                        subjectId: existing?.subjectId,
-                        title: name.text,
-                        room: room.text,
-                        teacher: teacher.text,
-                        day: day,
-                        startMin: startMin,
-                        endMin: endMin,
-                        kind: kind,
-                        weeks: weeks,
-                      );
-                      if (context.mounted) Navigator.pop(context, true);
-                    } catch (e) {
-                      set(() => error = readableError(e));
-                    }
-                  },
-                  child: Text(existing == null ? 'Add class' : 'Save changes'),
-                ),
-              ),
-            ),
-          ],
-        ),
-      ),
+          ),
+        );
+      },
     ),
   );
   name.dispose();
   room.dispose();
   teacher.dispose();
-  start.dispose();
-  end.dispose();
-  if (saved == true) {
+  if (saved == true || anyAdded) {
     await syncTimetableReminders(store);
-    if (context.mounted) feedback(context, existing == null ? 'Class added.' : 'Class updated.');
+    try {
+      final perm = await PlatformBridge.timetablePermission();
+      if (perm['notifications'] == false) {
+        await PlatformBridge.notificationPermission(request: true);
+      }
+    } catch (_) {}
+    if (context.mounted) {
+      feedback(
+        context,
+        existing == null
+            ? (saved == true ? 'Class added.' : 'Classes added.')
+            : 'Class updated.',
+      );
+    }
   }
 }
 
 String _kindName(String kind) => switch (kind) {
   'lab' => 'Lab',
-  'tutorial' => 'Tutorial',
+  'tutorial' => 'Seminar',
   'other' => 'Other',
   _ => 'Lecture',
 };
@@ -736,65 +1135,119 @@ String _weekName(String weeks) => switch (weeks) {
   _ => 'Every week',
 };
 
-Future<String?> _termSheet(BuildContext context, LibraryStore store) async {
-  final repo = TimetableRepository(store);
-  final name = TextEditingController(text: 'My timetable');
-  var weeks = 16;
-  final created = await sheet<String>(
-    context,
-    StatefulBuilder(
-      builder: (context, set) => Padding(
-        padding: const EdgeInsets.fromLTRB(24, 0, 24, 24),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            sheetHeader(context, 'Name your term'),
-            TextField(
-              controller: name,
-              maxLength: 60,
-              decoration: const InputDecoration(labelText: 'Term name'),
+class _TimeCapsule extends StatelessWidget {
+  final String label;
+  final int minutes;
+  final bool isSelected;
+  final VoidCallback onTap;
+
+  const _TimeCapsule({
+    required this.label,
+    required this.minutes,
+    required this.isSelected,
+    required this.onTap,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final primary = theme.colorScheme.primary;
+    final surface = theme.colorScheme.surfaceContainerHighest;
+
+    return Expanded(
+      child: InkWell(
+        onTap: onTap,
+        borderRadius: BorderRadius.circular(12),
+        child: AnimatedContainer(
+          duration: const Duration(milliseconds: 150),
+          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+          decoration: BoxDecoration(
+            color: isSelected
+                ? primary.withValues(alpha: 0.08)
+                : surface.withValues(alpha: 0.4),
+            borderRadius: BorderRadius.circular(12),
+            border: Border.all(
+              color: isSelected
+                  ? primary
+                  : theme.colorScheme.outlineVariant.withValues(alpha: 0.35),
+              width: isSelected ? 1.5 : 1,
             ),
-            const SizedBox(height: 8),
-            const Text('How long does it run?'),
-            const SizedBox(height: 8),
-            Wrap(
-              spacing: 8,
-              children: [
-                for (final entry in _termLengths.entries)
-                  ChoiceChip(
-                    label: Text(entry.value),
-                    selected: weeks == entry.key,
-                    onSelected: (_) => set(() => weeks = entry.key),
-                  ),
-              ],
-            ),
-            const SizedBox(height: 20),
-            SizedBox(
-              width: double.infinity,
-              child: PressScale(
-                child: FilledButton(
-                  onPressed: () async {
-                    final (start, end) = _termRange(weeks);
-                    final id = await repo.saveTerm(
-                      name: name.text.trim().isEmpty ? 'My timetable' : name.text,
-                      startDay: start,
-                      endDay: end,
-                    );
-                    if (context.mounted) Navigator.pop(context, id);
-                  },
-                  child: const Text('Create term'),
+          ),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Text(
+                label,
+                style: TextStyle(
+                  fontSize: 11,
+                  fontWeight: FontWeight.w600,
+                  letterSpacing: 0.3,
+                  color: isSelected
+                      ? primary
+                      : theme.colorScheme.onSurface.withValues(alpha: 0.6),
                 ),
               ),
-            ),
-          ],
+              const SizedBox(height: 2),
+              Text(
+                timetableClockLabel(minutes),
+                style: TextStyle(
+                  fontSize: 16,
+                  fontWeight: FontWeight.w700,
+                  color: theme.colorScheme.onSurface,
+                ),
+              ),
+            ],
+          ),
         ),
       ),
-    ),
-  );
-  name.dispose();
-  return created;
+    );
+  }
 }
+
+class _DayPresetChip extends StatelessWidget {
+  final String label;
+  final bool selected;
+  final VoidCallback onTap;
+
+  const _DayPresetChip({
+    required this.label,
+    required this.selected,
+    required this.onTap,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    return InkWell(
+      onTap: onTap,
+      borderRadius: BorderRadius.circular(8),
+      child: Container(
+        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+        decoration: BoxDecoration(
+          color: selected
+              ? theme.colorScheme.primary.withValues(alpha: 0.12)
+              : theme.colorScheme.surfaceContainerHighest.withValues(alpha: 0.45),
+          borderRadius: BorderRadius.circular(8),
+          border: Border.all(
+            color: selected
+                ? theme.colorScheme.primary
+                : theme.colorScheme.outlineVariant.withValues(alpha: 0.3),
+          ),
+        ),
+        child: Text(
+          label,
+          style: TextStyle(
+            fontSize: 11,
+            fontWeight: selected ? FontWeight.w700 : FontWeight.w500,
+            color: selected ? theme.colorScheme.primary : theme.colorScheme.onSurface,
+          ),
+        ),
+      ),
+    );
+  }
+}
+
 
 (int?, int?) _termRange(int weeks) {
   if (weeks <= 0) return (null, null);
@@ -840,6 +1293,14 @@ Future<void> showTimetableReminders(
                 set(() => enabled = v);
                 await repo.setRemindersEnabled(v);
                 await syncTimetableReminders(store);
+                if (v && !allowed) {
+                  final granted =
+                      await PlatformBridge.notificationPermission(
+                        request: true,
+                      );
+                  set(() => allowed = granted);
+                  if (!granted) await PlatformBridge.notificationSettings();
+                }
               },
             ),
             if (enabled) ...[
@@ -915,7 +1376,28 @@ Future<void> showTimetableReminders(
             PressScale(
               child: OutlinedButton.icon(
                 onPressed: () async {
-                  await PlatformBridge.timetableTest();
+                  final sent = await PlatformBridge.timetableTest();
+                  if (!sent && context.mounted) {
+                    final granted =
+                        await PlatformBridge.notificationPermission(
+                          request: true,
+                        );
+                    set(() => allowed = granted);
+                    if (!granted && context.mounted) {
+                      feedback(
+                        context,
+                        'Notifications are off in Android settings.',
+                      );
+                      await PlatformBridge.notificationSettings();
+                    } else if (granted) {
+                      final retry = await PlatformBridge.timetableTest();
+                      if (retry && context.mounted) {
+                        feedback(context, 'Test reminder sent.');
+                      }
+                    }
+                  } else if (sent && context.mounted) {
+                    feedback(context, 'Test reminder sent.');
+                  }
                 },
                 icon: const SketchIcon(Sketch.reminder, size: 20),
                 label: const Text('Send a test reminder'),
@@ -927,6 +1409,20 @@ Future<void> showTimetableReminders(
               '(Xiaomi, Infinix, Tecno, Vivo) delay background alarms until you '
               'allow Studli to run in the background.',
               style: TextStyle(fontSize: 12),
+            ),
+            const SizedBox(height: 6),
+            PressScale(
+              child: TextButton.icon(
+                onPressed: () async {
+                  await PlatformBridge.batteryOptimizationSettings();
+                },
+                icon: const SketchIcon(Sketch.settings, size: 18),
+                label: const Text('Allow unrestricted background activity'),
+                style: TextButton.styleFrom(
+                  padding: EdgeInsets.zero,
+                  visualDensity: VisualDensity.compact,
+                ),
+              ),
             ),
           ],
         ),

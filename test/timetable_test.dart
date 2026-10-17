@@ -307,7 +307,7 @@ Mon,08:00,09:00,Maths,C1,,lecture,all
       final migrated = LibraryStore(root, factory: databaseFactoryFfi);
       await migrated.initialize();
       addTearDown(migrated.db.close);
-      expect(await migrated.db.getVersion(), 5);
+      expect(await migrated.db.getVersion(), 6);
       final names =
           (await migrated.db.rawQuery(
                 "SELECT name FROM sqlite_master WHERE type='table' AND name LIKE 'timetable_%'",
@@ -524,6 +524,56 @@ Wed,10:00,11:00,Algorithms,Lab 3,,lab,all
       );
       await repository.setRemindersEnabled(false);
       expect(await repository.reminderPayload(now: now), isEmpty);
+    });
+
+    test('ensureActiveTerm auto-creates an ongoing term if none exists', () async {
+      final repository = TimetableRepository(store);
+      expect(await repository.activeTerm(), isNull);
+
+      final termId = await repository.ensureActiveTerm();
+      expect(termId, isNotEmpty);
+
+      final active = await repository.activeTerm();
+      expect(active, isNotNull);
+      expect(active!.id, termId);
+      expect(active.name, 'My Schedule');
+      expect(active.startDay, isNull);
+      expect(active.endDay, isNull);
+
+      // Re-calling ensureActiveTerm reuses existing active term
+      final secondCall = await repository.ensureActiveTerm();
+      expect(secondCall, termId);
+    });
+
+    test('can schedule multi-day classes for the same subject', () async {
+      final repository = TimetableRepository(store);
+      final termId = await repository.ensureActiveTerm();
+
+      // Simulate multi-day scheduling for COAL (Mon, Wed, Fri)
+      final days = [1, 3, 5];
+      for (final d in days) {
+        await repository.saveClass(
+          termId: termId,
+          title: 'Computer Organization & Assembly Language',
+          room: 'Lab 2',
+          teacher: 'Dr. Tariq',
+          day: d,
+          startMin: 510, // 08:30
+          endMin: 590, // 09:50
+          kind: 'lecture',
+        );
+      }
+
+      final classes = await repository.classes(termId: termId);
+      expect(classes, hasLength(3));
+      expect(classes.map((c) => c.day).toList(), [1, 3, 5]);
+      for (final c in classes) {
+        expect(c.title, 'Computer Organization & Assembly Language');
+        expect(c.room, 'Lab 2');
+        expect(c.teacher, 'Dr. Tariq');
+        expect(c.startMin, 510);
+        expect(c.endMin, 590);
+      }
     });
   });
 }

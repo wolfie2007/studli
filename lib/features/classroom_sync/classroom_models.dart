@@ -25,10 +25,14 @@ class ClassroomCourse {
   final String id;
   final String name;
   final String section;
+  final String teacherName;
+  final String courseState;
   const ClassroomCourse({
     required this.id,
     required this.name,
     this.section = '',
+    this.teacherName = '',
+    this.courseState = 'ACTIVE',
   });
 }
 

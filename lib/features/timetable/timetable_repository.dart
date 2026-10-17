@@ -88,6 +88,19 @@ class TimetableRepository {
     return newest.isEmpty ? null : TimetableTerm(newest.first);
   }
 
+  /// Returns the current active term ID, or seamlessly initializes an ongoing
+  /// default schedule container if no term exists yet.
+  Future<String> ensureActiveTerm({String defaultName = 'My Schedule'}) async {
+    final current = await activeTerm();
+    if (current != null) return current.id;
+    return await saveTerm(
+      name: defaultName,
+      startDay: null,
+      endDay: null,
+      active: true,
+    );
+  }
+
   Future<TimetableTerm?> _term(String id) async {
     final rows = await store.db.query(
       'timetable_terms',

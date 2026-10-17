@@ -42,7 +42,7 @@ const materialColumns = [
 
 Future<void> _createClassroomTables(DatabaseExecutor d) async {
   await d.execute(
-    'CREATE TABLE IF NOT EXISTS classroom_courses(courseId TEXT PRIMARY KEY,name TEXT NOT NULL,section TEXT NOT NULL DEFAULT \'\',subjectId TEXT REFERENCES subjects(id) ON DELETE SET NULL,enabled INTEGER NOT NULL DEFAULT 0,firstSyncConfirmed INTEGER NOT NULL DEFAULT 0,lastSync INTEGER,status TEXT NOT NULL DEFAULT \'upToDate\',error TEXT)',
+    'CREATE TABLE IF NOT EXISTS classroom_courses(courseId TEXT PRIMARY KEY,name TEXT NOT NULL,section TEXT NOT NULL DEFAULT \'\',teacherName TEXT NOT NULL DEFAULT \'\',courseState TEXT NOT NULL DEFAULT \'ACTIVE\',subjectId TEXT REFERENCES subjects(id) ON DELETE SET NULL,enabled INTEGER NOT NULL DEFAULT 0,firstSyncConfirmed INTEGER NOT NULL DEFAULT 0,lastSync INTEGER,status TEXT NOT NULL DEFAULT \'upToDate\',error TEXT)',
   );
   await d.execute(
     'CREATE TABLE IF NOT EXISTS remote_items(remoteFileId TEXT NOT NULL,courseId TEXT NOT NULL REFERENCES classroom_courses(courseId) ON DELETE CASCADE,sourceItemId TEXT NOT NULL,title TEXT NOT NULL,mimeType TEXT NOT NULL,modifiedTime INTEGER,md5Checksum TEXT,size INTEGER,localDocId TEXT,status TEXT NOT NULL,sourceKind TEXT NOT NULL,error TEXT,deletedByUser INTEGER NOT NULL DEFAULT 0,newFlag INTEGER NOT NULL DEFAULT 0,PRIMARY KEY(remoteFileId,courseId))',
@@ -191,8 +191,20 @@ class LibraryStore extends ChangeNotifier {
   Future<Database> openDatabaseAt(Directory directory) => factory.openDatabase(
     p.join(directory.path, 'library.db'),
     options: OpenDatabaseOptions(
-      version: 5,
+      version: 6,
       onUpgrade: (d, old, _) async {
+        if (old < 6) {
+          try {
+            await d.execute(
+              "ALTER TABLE classroom_courses ADD COLUMN teacherName TEXT NOT NULL DEFAULT ''",
+            );
+          } catch (_) {}
+          try {
+            await d.execute(
+              "ALTER TABLE classroom_courses ADD COLUMN courseState TEXT NOT NULL DEFAULT 'ACTIVE'",
+            );
+          } catch (_) {}
+        }
         if (old < 5) await _createTimetableTables(d);
         if (old < 4) await _createClassroomTables(d);
         if (old < 3) {

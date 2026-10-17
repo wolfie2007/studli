@@ -21,6 +21,8 @@ class ClassroomSyncRepository implements SyncLocalGateway {
               id: row['courseId'] as String,
               name: row['name'] as String,
               section: row['section'] as String? ?? '',
+              teacherName: row['teacherName'] as String? ?? '',
+              courseState: row['courseState'] as String? ?? 'ACTIVE',
             ),
             subjectId: row['subjectId'] as String?,
             enabled: row['enabled'] == 1,
@@ -41,10 +43,17 @@ class ClassroomSyncRepository implements SyncLocalGateway {
             'courseId': course.id,
             'name': course.name,
             'section': course.section,
+            'teacherName': course.teacherName,
+            'courseState': course.courseState,
           }, conflictAlgorithm: ConflictAlgorithm.ignore);
           batch.update(
             'classroom_courses',
-            {'name': course.name, 'section': course.section},
+            {
+              'name': course.name,
+              'section': course.section,
+              if (course.teacherName.isNotEmpty) 'teacherName': course.teacherName,
+              'courseState': course.courseState,
+            },
             where: 'courseId=?',
             whereArgs: [course.id],
           );
@@ -66,6 +75,8 @@ class ClassroomSyncRepository implements SyncLocalGateway {
       'courseId': course.id,
       'name': course.name,
       'section': course.section,
+      'teacherName': course.teacherName,
+      'courseState': course.courseState,
       'subjectId': subjectId,
       'enabled': enabled ? 1 : 0,
     }, conflictAlgorithm: ConflictAlgorithm.ignore);

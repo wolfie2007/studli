@@ -1,7 +1,7 @@
 # Studli — Master Project State & System Architecture
 
 **Last Updated:** 2026-10-17  
-**Status:** Android Native Home Screen Widgets (all 5 widgets M0-M8) complete. Cold launch opening animation & first-run onboarding handoff complete. Timetable feature complete. **82 tests green**; `flutter analyze` 0 issues. Verified with automated regression suite and JUnit tests.  
+**Status:** Subject Book Spline Transition & Long-Press Modal Overhaul (Session 28) complete. Tactile bottom sheet with book preview and crimson delete styling, direct 1-step deletion confirmation flow, explicit long-press feedback, and screen-anchored ContainerRoute viewport alignment. **85 tests green**; `flutter analyze` 0 issues.  
 **Target Platform:** Flutter (Android 14+ / iOS / Desktop)  
 **Package ID:** `app.studylibrary.study_library`  
 **Location:** `D:\APP`
@@ -582,4 +582,147 @@ adb -s emulator-5554 pull /sdcard/screen.png "D:\APP\screenshots\<screen_name>.p
   - `flutter analyze`: **0 issues**.
   - Target size budget: added $< 300\text{ KB}$ overhead with vector XML drawables and subset Satoshi font weights.
 - **Deferred Items Unchanged:** Screen 4 illustration, Screen 15 tea cup, Screen 21 wax seal — strictly untouched.
+
+---
+
+### Session 24: Navigation Bar Craft & Capsule Fluid Physics Overhaul
+
+**Scope:** Fix the distorted navpill shape, resolve the translucent shadow bleed bug, upgrade the capsule morph and swell behavior to top 0.1% mobile craft, and maintain 100% test suite and static analysis integrity.
+
+- **Root Causes Identified:**
+  - `_squircle` in `lib/ui/nav_bar.dart` used an arbitrary cubic-bezier formula ($c = 0.55d$) spliced at the vertical midpoint. This caused pinched, bulging shoulders and flattened apexes instead of a smooth stadium/capsule.
+  - The inner selection highlight filled the entire cell width (~91px wide vs 57px tall), looking like an awkward, oversized deformed box around the 24px icon.
+  - In `_FrostShadowPainter`, `BlurStyle.normal` painted black shadow directly behind the capsule. Because `StudliFrost`'s fill is translucent (`alpha: .72`), `BackdropFilter` sampled these blurred dark pixels into the glass, creating a muddy halo along the bottom.
+  - The outer bar squashed vertically by 7.5% (`navSurfacePressY = .075`) on touch, causing jittery flattening rather than an authentic micro-cushion.
+- **Architectural Implementation:**
+  - **Exact Capsule Geometry:** Replaced the flawed bezier curves with true mathematical stadium/capsule geometry (`RRect.fromRectAndRadius(rect, Radius.circular(rect.height / 2))`) in `_CapsuleClipper`, `_FrostShadowPainter`, `_RimPainter`, and `_IndicatorPainter`.
+  - **Zero-Bleed Outer-Only Shadow:** Clipped out the capsule's interior using `PathFillType.evenOdd` so the drop shadow paints exclusively outside the capsule perimeter. `BackdropFilter` now samples only the underlying paper canvas, keeping the frosted porcelain paper pure `#fffefc`.
+  - **Dual-Layer Ambient Shadow:** Implemented a soft close ambient contact shadow (`dy: 2.8`, `sigma: 6.3`) + deep diffuse floating elevation shadow (`dy: 8`, `sigma: 14`), creating physical depth without harsh edges.
+  - **Standard Tailored Pill Proportions:** Resized the inner indicator to a modern standard capsule width (~72px, height 50px) with balanced cell margins, centered on the active tab item.
+  - **Fluid Liquid Morph & Swell:**
+    - Touch Down Swell: Added `_swell` spring (`Motion.gentle`) that swells the inner pill (+6px width, +2px height) on touch down and drag.
+    - Directional Fluid Stretch: During tab navigation and drag scrubs, the pill dynamically elongates in the axis of motion with leading-edge bias and squash-and-stretch volume preservation ($1 - 0.16 \cdot \text{stretch}$ height compression).
+    - Hairline Tactile Lit Rim: Rendered a fine hairline highlight stroke (`strokeWidth: 0.8`) with directional gradient along the inner pill boundary.
+    - Micro-Cushion Response: Tuned `navSurfacePressX = .008` and `navSurfacePressY = .014` in `motion.dart` for a high-end physical cushion.
+    - Physical Haptics: Added `HapticFeedback.selectionClick()` on tab changes.
+- **Quality Gates:**
+  - `flutter analyze`: **0 issues**.
+  - `flutter test`: **82/82 full suite passing**.
+- **Deferred Items Unchanged:** Screen 4 illustration, Screen 15 tea cup, Screen 21 wax seal — strictly untouched.
+
+---
+
+### Session 25: Universal Android Class Notification Delivery & Reliability Fix
+
+**Scope:** Solve class notification failure on real Android devices across Android 12, 13, 14, 15 and OEM distributions. Fix exact alarm scheduling, runtime permission checks, channel sound URI resolution, status bar wipe bug, and app resume re-arming.
+
+- **Root Causes Identified:**
+  - `AndroidManifest.xml` only declared `SCHEDULE_EXACT_ALARM`. On Android 13/14+ (targetSdk 34), this permission is denied by default unless manually enabled in system settings. `canScheduleExactAlarms()` returned `false`, forcing fallback to `setAndAllowWhileIdle()`, which Android's Doze mode batches and defers by 15–30+ minutes past class start times.
+  - Runtime `POST_NOTIFICATIONS` permission was never requested when saving classes or enabling class reminders in the Timetable tab. When alarms triggered, `ClassReminder.kt` silently aborted because `areNotificationsEnabled()` returned `false`.
+  - Notification channel audio URI used the volatile integer ID `R.raw.studli_chime` which can change across AAPT builds, breaking audio playback.
+  - `ClassReminder.sync()` cancelled active status bar notifications whenever the app was opened or updated because it cancelled notification IDs alongside pending alarms.
+  - Action buttons (`snooze` and `skip`) shared the exact same PendingIntent request code (`id.hashCode()`) as `fire`.
+  - `ClassReminder` receiver did not listen to `TIME_SET` or `TIMEZONE_CHANGED`.
+  - App background resume did not re-sync or extend the rolling reminder schedule.
+- **Architectural Implementation:**
+  - **Auto-Granted Exact Alarms:** Added `<uses-permission android:name="android.permission.USE_EXACT_ALARM" />` and `android.permission.WAKE_LOCK` to `AndroidManifest.xml`.
+  - **Time & Zone Change Resync:** Registered `android.intent.action.TIME_SET` and `android.intent.action.TIMEZONE_CHANGED` on `ClassReminder` receiver.
+  - **Channel v2 & Canonical Sound URI:** Upgraded channel to `classes-v2` with stable URI `android.resource://${context.packageName}/raw/studli_chime`, high importance, vibration, and public lockscreen visibility. Cleaned up legacy `classes-v1`.
+  - **Separated Alarm & Notification Cancellation:** In `ClassReminder.sync()`, alarms are cancelled via `cancelAlarm()` without clearing active status bar notifications. Notifications are only dismissed when the user explicitly taps "Skip" or "Snooze".
+  - **Collision-Free Request Codes:** Separated PendingIntent codes: `fire` (`id.hashCode()`), `snooze` (`id.hashCode() + 1`), `skip` (`id.hashCode() + 2`), `open` (`id.hashCode() + 3`).
+  - **Permission Diagnostics & Auto-Prompt:**
+    - `_ReminderBanner` queries `PlatformBridge.timetablePermission()` and displays an alert state (`"Reminders on · Enable Android notifications"`) with error tint if notifications are off.
+    - Saving a class or toggling reminders on automatically requests `POST_NOTIFICATIONS` permission.
+    - "Send a test reminder" now validates delivery and provides immediate user feedback.
+  - **Resume Re-arming:** Added `syncReminders()` invocation in `LibraryShell.didChangeAppLifecycleState` on `AppLifecycleState.resumed`.
+- **Quality Gates:**
+  - `flutter analyze`: **0 issues**.
+  - `flutter test`: **82/82 full suite passing**.
+- **Deferred Items Unchanged:** Screen 4 illustration, Screen 15 tea cup, Screen 21 wax seal — strictly untouched.
+
+---
+
+### Session 26: Timetable Class Sheet UX Overhaul & Pure Porcelain Layout
+
+**Scope:** Eliminate friction in schedule setup by overhauling the "Add / Edit Class" screen (`editTimetableClass`), implementing multi-day recurring course creation, adding a custom tactile time drum picker with duration presets, real-time schedule conflict detection, "Add & add another" rapid setup mode, and battery optimization settings access.
+
+- **Friction Points & Root Causes Identified:**
+  - **Intrusive Term Popup:** A student adding their first class was blocked by a modal asking *"Name your term"* and *"How long does it run? 12 weeks / 16 weeks"* before they could type their class name.
+  - **Merged Field Borders:** `TextField(room)` and `TextField(teacher)` were stacked vertically with 0px spacing, causing their outline borders to visually merge.
+  - **Manual Colon Typing:** Time input required typing 24-hour strings with colons (e.g. `08:30`), prone to syntax errors and tedious on mobile keypads.
+  - **Single-Day Entry Tedium (The COAL Problem):** University classes meeting multiple days a week (e.g., COAL 5 days/week) forced the student to open the sheet 5 separate times.
+  - **Lack of Conflict Feedback:** No indication if a chosen time slot overlapped an existing scheduled class.
+- **Craft & Architectural Implementation:**
+  - **Silent Ongoing Term Auto-Initialization:** Implemented `repo.ensureActiveTerm()` which auto-creates an active, non-expiring term container (`My Schedule`, `startDay: null`, `endDay: null`) in SQLite if none exists. Removed `_termSheet` popup.
+  - **Pure Porcelain Layout (No Cards):** Styled the sheet directly on Studli's authentic `#fffefc` porcelain paper with clean Satoshi typographic hierarchy, borderless hero title input, and zero nested cards.
+  - **Ergonomic Room & Teacher Row:** Arranged Room and Teacher inputs side-by-side in a balanced horizontal row with an explicit 12px gap.
+  - **Multi-Day Recurring Selection & Presets:** Added quick-jump preset pills (`Mon–Fri`, `MWF`, `Tue/Thu`) and 7 squircle day chips (`Mon`..`Sun`) supporting multi-day selection. Saving batches all selected days into SQLite with atomic sort order and single-sync reminders.
+  - **Minimal Tactile Time Drum (`StudliTimePicker`):** Built a dedicated dual-capsule time picker (`STARTS` / `ENDS`) with smooth 12-hour wheel, 5-minute minute drum, AM/PM segmented pill, haptic tick (`HapticFeedback.selectionClick()`), and relative duration jumpers (`+50m`, `+80m`, `+1h30m`, `+2h`).
+  - **Real-Time Schedule Conflict Detection:** Audits existing classes in the active term across all selected days; smoothly displays an amber alert pill (`⚠ Overlaps with [Subject] (start–end) on [Day]`) without blocking saving.
+  - **"Add & Add Another" Rapid Setup Mode:** Added secondary action button that saves the multi-day class, syncs alarms, flashes a confirmation badge (`Added "[Title]" · Ready for next class`), and clears the title while keeping sensible time and day states ready for rapid sequential entry.
+  - **Seminar Terminology:** Updated `_kindLabel` and `_kindName` to display `Seminar` instead of `Tutorial` while maintaining database compatibility.
+  - **Direct Battery Optimization Settings Link:** Added action button on Class Reminders sheet triggering `PlatformBridge.batteryOptimizationSettings()` (`ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS`).
+- **Quality Gates:**
+  - `flutter analyze`: **0 issues**.
+  - `flutter test`: **84/84 full suite passing** (added 2 new unit tests in `test/timetable_test.dart` validating `ensureActiveTerm` auto-initialization and multi-day batch class scheduling).
+- **Deferred Items Unchanged:** Screen 4 illustration, Screen 15 tea cup, Screen 21 wax seal — strictly untouched.
+ 
+---
+
+### Session 27: Google Classroom Onboarding Visual & Screen 4 UI/UX Overhaul
+
+**Scope:** Replace crude onboarding visual with authentic hand-drawn vector artwork, integrate teacher name extraction into Google Classroom clients, upgrade SQLite schema to v6, separate active from archived courses with smooth spring accordion behavior, and redesign State C with compact-first course cards and direct 1-tap download workflows.
+
+- **Friction Points & Root Causes Identified:**
+  - **Crude Onboarding Visual:** Step 6 of `onboarding.dart` blew up a 25×25px ink icon file (`screen-06b-0.svg`, 838 bytes) to 280dp, causing a blurry and jagged graphic that violated Studli's hand-drawn paper aesthetic.
+  - **Missing Instructor Names:** Google Classroom courses were only identified by title and section. Cryptic course titles made it difficult for students to distinguish their classes without seeing their teacher's name.
+  - **No Active vs. Archived Categorization:** All past, archived, and active courses were dumped into a single flat list, cluttering the student's daily workspace with obsolete classes.
+  - **Download Dead-End & Modal Friction:** Enabling a course only showed a tiny text link "Preview download" that triggered an `AlertDialog`. If dismissed ("Not now"), there was no obvious primary download action, leaving the user confused about how to fetch their files.
+  - **Space Waste in State C:** The previous list layout was vertically bloated with generic dividers and loose text buttons.
+- **Craft & Architectural Implementation:**
+  - **Bespoke Hand-Drawn Onboarding Artwork (`studli-classroom-onboarding.svg`):** Crafted a pure vector illustration (330×300 viewBox, exact `height: 280`) featuring Studli's signature `#FBECE5` blush organic backdrop, hand-drawn study folders and notebooks, Google Classroom chalkboard motif, and coral `#EB603C` stamp accents.
+  - **Teacher Profile Extraction & Scopes:** Added `'https://www.googleapis.com/auth/classroom.rosters.readonly'` to `ClassroomConfig.scopes`. Updated `GoogleClassroomGateway.listActiveStudentCourses()` to query both active and archived courses and fetch teacher full names in parallel via `api.courses.teachers.list` with resilient fallback.
+  - **SQLite Schema Migration (DB v6):** Added `teacherName TEXT NOT NULL DEFAULT ''` and `courseState TEXT NOT NULL DEFAULT 'ACTIVE'` to `classroom_courses` table with safe upgrade migrations in `library_store.dart` and persistence in `sync_repository.dart`.
+  - **Active vs. Archived Separation:** Categorized courses into active student enrollments and archived classes. Archived courses are tucked beneath an elegant, nonbold accordion header (`Archived courses (N) ▾`) that stays collapsed by default and smoothly expands on demand.
+  - **Compact-First Course Cards:** Every course card defaults to an ultra-clean, high-density compact row showing:
+    1. Semibold course title
+    2. Nonbold instructor name (`Waqas Ameer` or `Waqas Ameer · Section A`)
+    3. Toggle switch to enable/disable sync
+    4. Smooth rotating chevron arrow (`0.0` → `0.5` turns) that expands the card to reveal subject remapping, live download progress, direct "Download files" / "Sync now" buttons, and memory reset options.
+  - **Direct 1-Tap Download Pipeline:** Eliminated the mandatory modal popup. Enabling an unsynced course immediately surfaces a prominent, primary **"Download files"** action button right inside the card that fetches materials directly and reports live progress.
+- **Quality Gates:**
+  - `flutter analyze`: **0 issues**.
+  - `flutter test`: **85/85 full suite passing** (added new test verifying `ClassroomSyncRepository` teacherName/courseState persistence and retrieval).
+- **Deferred Items Unchanged:** Screen 4 illustration, Screen 15 tea cup, Screen 21 wax seal — strictly untouched.
+
+---
+
+### Session 28: Subject Book Spline Transition & Long-Press Modal Overhaul
+
+**Scope:** Replace sterile desktop `showMenu` with a crafted tactile bottom action sheet (`SubjectActionSheet`), eliminate the 3-modal cascade on deletion, wire explicit long-press feedback directly on `SubjectBook`, and resolve the viewport tearing defect in `ContainerRoute` by stabilizing destination content alignment and smoothing the expansion curve.
+
+- **Friction Points & Root Causes Identified:**
+  - **False Drag Hostage Trap:** In `draggableBook`, `ReorderableDelayedDragStartListener` hijacked long-press gestures to initiate reorder drag. The book tilted -1.8°, scaled up, and buzzed with `Haptics.pickUp(medium)`, only showing a menu if released with zero finger movement.
+  - **Sterile Material 3 Desktop Menu:** `anchoredActions` used `showMenu<String>` with plain `PopupMenuItem` text rows, lacking icons, squircle tactile styling, and visual craft.
+  - **3-Modal Cascade on Delete:** Tapping "Delete subject" in `showMenu` called `manageSubject`, which opened a second bottom sheet asking "Edit or Delete", which then opened an `AlertDialog` confirmation.
+  - **Peep-Hole Viewport Tearing in ContainerRoute:** `_ContainerTransform` used `OverflowBox(alignment: Alignment.topCenter)` inside a `Positioned.fromRect` tracking the book spine's screen rect. When opening a book near the bottom of the shelf (e.g. Y = 480), the top destination header was rendered at Y = 480 and shot upward to Y = 0 as the container expanded, creating a jarring clipping tear.
+- **Craft & Architectural Implementation:**
+  - **Tactile Subject Action Sheet (`sheet<String>`):**
+    - Replaced `showMenu` with a custom bottom sheet on Studli's authentic porcelain paper surface.
+    - Features a hero preview row with the book's cover art (`StoryArt`), subject title, total item count, and unread badge.
+    - Tactile `PressScale` action tiles with bespoke `SketchIcon` assets:
+      - 📖 **Open subject** (`Sketch.book`)
+      - ✏️ **Edit subject** (`Sketch.edit`)
+      - ➕ **Add material** (`Sketch.add`)
+      - 🗑️ **Delete subject** (`Sketch.trash` in warm crimson error ink).
+  - **Direct Deletion Flow:** Extracted `deleteSubjectFlow` from `manageSubject` in `subject_forms.dart`. Tapping "Delete subject" in the action sheet immediately launches the file disposition confirmation dialog, eliminating the redundant middle sheet.
+  - **Explicit Long-Press Affordance:** Connected `onLongPress: () => anchoredActions(subject)` directly to `SubjectBook` so holding the book triggers the tactile sheet with `Haptics.pickUp` haptic feedback.
+  - **Screen-Anchored Viewport Alignment (`_ContainerTransform`):**
+    - Dynamically calculates `Alignment(alignX, alignY)` inside `OverflowBox` based on the expanding container's position relative to screen bounds and a subtle 16dp upward settling travel.
+    - Destination header remains anchored at the screen top instead of teleporting upward from shelf coordinates.
+- **Quality Gates:**
+  - `flutter analyze`: **0 issues**.
+  - `flutter test`: **85/85 full suite passing**.
+- **Deferred Items Unchanged:** Screen 4 illustration, Screen 15 tea cup, Screen 21 wax seal — strictly untouched.
+
 

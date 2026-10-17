@@ -3,7 +3,6 @@ import 'package:flutter/material.dart' hide DataRow;
 import '../../core/library_store.dart';
 import '../../core/models.dart';
 import '../../ui/design.dart';
-import '../../ui/import_page.dart' show formatBytes;
 import 'classroom_controller.dart';
 import 'classroom_models.dart';
 import 'sync_repository.dart';
@@ -118,6 +117,7 @@ class ClassroomSyncPage extends StatefulWidget {
 
 class _ClassroomSyncPageState extends State<ClassroomSyncPage> {
   late final controller = ClassroomSyncController(widget.store);
+  bool _archivedExpanded = false;
 
   @override
   void initState() {
@@ -153,11 +153,18 @@ class _ClassroomSyncPageState extends State<ClassroomSyncPage> {
       builder: (context, _) {
         if (!controller.connected) return _notConnected();
         if (controller.phase == ClassroomSyncPhase.noCourses) {
-          return const EmptyState(
-            art: StoryArt('screen-03-0', height: 220),
+          return EmptyState(
+            art: const StoryArt('screen-03-0', height: 200),
             title: 'No active courses found.',
             body:
-                'Studli only shows active courses where this Google account is enrolled as a student.',
+                'Studli only shows courses where this Google account is enrolled as a student.',
+            action: PressScale(
+              child: OutlinedButton.icon(
+                onPressed: controller.busy ? null : controller.connect,
+                icon: const SketchIcon(Sketch.refresh, size: 18),
+                label: const Text('Refresh courses'),
+              ),
+            ),
           );
         }
         return _courseList();
@@ -166,184 +173,109 @@ class _ClassroomSyncPageState extends State<ClassroomSyncPage> {
   );
 
   Widget _notConnected() => EmptyState(
-    art: const StoryArt('screen-06-0', height: 220),
+    art: const StoryArt('studli-classroom-onboarding', height: 220),
     title: controller.phase == ClassroomSyncPhase.needsReconnect
         ? 'Google needs you again.'
         : 'Classroom stays optional.',
     body: controller.phase == ClassroomSyncPhase.needsReconnect
         ? 'Your downloaded files are safe. Reconnect to resume one-way downloads.'
         : 'Connect only when you want Studli to fetch course files. Nothing is uploaded.',
-    action: FilledButton(
-      onPressed: controller.busy ? null : controller.connect,
-      child: Text(controller.busy ? 'Connecting…' : 'Connect Google Classroom'),
-    ),
-  );
-
-  Widget _courseList() => RefreshIndicator(
-    onRefresh: controller.syncAll,
-    child: ListView(
-      padding: EdgeInsets.only(
-        bottom: 32 + MediaQuery.paddingOf(context).bottom,
+    action: PressScale(
+      child: FilledButton(
+        onPressed: controller.busy ? null : controller.connect,
+        child: Text(controller.busy ? 'Connecting…' : 'Connect Google Classroom'),
       ),
-      children: [
-        Padding(
-          padding: const EdgeInsets.fromLTRB(24, 14, 24, 8),
-          child: _StatusCard(controller: controller),
-        ),
-        const SectionLabel('Courses'),
-        for (final linked in controller.courses) _courseTile(linked),
-        if (controller.error != null)
-          Padding(
-            padding: const EdgeInsets.fromLTRB(24, 14, 24, 0),
-            child: Text(
-              readableError(controller.error!),
-              style: TextStyle(color: Theme.of(context).colorScheme.error),
-            ),
-          ),
-        Padding(
-          padding: const EdgeInsets.fromLTRB(24, 22, 24, 0),
-          child: OutlinedButton.icon(
-            onPressed: controller.busy ? null : controller.syncAll,
-            icon: const SketchIcon(Sketch.refresh, size: 20),
-            label: const Text('Sync all now'),
-          ),
-        ),
-        TextButton(
-          onPressed: () => Navigator.push(
-            context,
-            MaterialPageRoute(
-              builder: (_) => ClassroomSyncDetailsPage(store: widget.store),
-            ),
-          ),
-          child: const Text('Sync details'),
-        ),
-      ],
     ),
   );
 
-  Widget _courseTile(LinkedClassroomCourse linked) => Padding(
-    padding: const EdgeInsets.symmetric(horizontal: 24),
-    child: Column(
-      children: [
-        Padding(
-          padding: const EdgeInsets.symmetric(vertical: 10),
-          child: Row(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(
-                      linked.course.name,
-                      maxLines: 2,
-                      overflow: TextOverflow.ellipsis,
-                      style: Theme.of(context).textTheme.titleMedium,
+  Widget _courseList() {
+    final active = controller.activeCourses;
+    final archived = controller.archivedCourses;
+
+    return RefreshIndicator(
+      onRefresh: controller.syncAll,
+      child: ListView(
+        padding: EdgeInsets.only(
+          bottom: 40 + MediaQuery.paddingOf(context).bottom,
+        ),
+        children: [
+          Padding(
+            padding: const EdgeInsets.fromLTRB(20, 12, 20, 8),
+            child: _StatusCard(controller: controller),
+          ),
+          const SizedBox(height: 6),
+          SectionLabel(archived.isNotEmpty ? 'Active Courses (${active.length})' : 'Courses'),
+          if (active.isEmpty)
+            Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 12),
+              child: Text(
+                'No active courses right now.',
+                style: Theme.of(context).textTheme.bodyMedium?.copyWith(
+                      color: Theme.of(context).colorScheme.onSurfaceVariant,
                     ),
-                    if (linked.course.section.isNotEmpty)
+              ),
+            )
+          else
+            for (final linked in active)
+              _ClassroomCourseCard(
+                key: ValueKey(linked.course.id),
+                store: widget.store,
+                controller: controller,
+                linked: linked,
+              ),
+          if (archived.isNotEmpty) ...[
+            Padding(
+              padding: const EdgeInsets.fromLTRB(20, 16, 20, 6),
+              child: InkWell(
+                borderRadius: BorderRadius.circular(10),
+                onTap: () => setState(() => _archivedExpanded = !_archivedExpanded),
+                child: Padding(
+                  padding: const EdgeInsets.symmetric(vertical: 8, horizontal: 4),
+                  child: Row(
+                    children: [
                       Text(
-                        linked.course.section,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: Theme.of(context).textTheme.bodyMedium,
-                      ),
-                    if (linked.enabled) ...[
-                      const SizedBox(height: 8),
-                      _SubjectMappingButton(
-                        store: widget.store,
-                        linked: linked,
-                        onSelected: (id) => controller.mapSubject(linked, id),
-                      ),
-                      const SizedBox(height: 8),
-                      Wrap(
-                        spacing: 8,
-                        children: [
-                          TextButton(
-                            onPressed: controller.busy
-                                ? null
-                                : () => sync(linked),
-                            child: Text(
-                              linked.firstSyncConfirmed
-                                  ? 'Sync now'
-                                  : 'Preview download',
+                        'Archived courses (${archived.length})',
+                        style: Theme.of(context).textTheme.bodyMedium?.copyWith(
+                              fontWeight: FontWeight.w500,
+                              color: Theme.of(context).colorScheme.onSurfaceVariant,
                             ),
-                          ),
-                          TextButton(
-                            onPressed: () => reset(linked),
-                            child: const Text('Reset memory'),
-                          ),
-                        ],
+                      ),
+                      const SizedBox(width: 6),
+                      AnimatedRotation(
+                        turns: _archivedExpanded ? 0.5 : 0.0,
+                        duration: const Duration(milliseconds: 220),
+                        curve: Curves.easeOutCubic,
+                        child: const Icon(
+                          Icons.keyboard_arrow_down_rounded,
+                          size: 18,
+                        ),
                       ),
                     ],
-                  ],
+                  ),
                 ),
               ),
-              Switch(
-                value: linked.enabled,
-                onChanged: controller.busy
-                    ? null
-                    : (value) => controller.setEnabled(linked, value),
+            ),
+            if (_archivedExpanded)
+              for (final linked in archived)
+                _ClassroomCourseCard(
+                  key: ValueKey(linked.course.id),
+                  store: widget.store,
+                  controller: controller,
+                  linked: linked,
+                  isArchived: true,
+                ),
+          ],
+          if (controller.error != null)
+            Padding(
+              padding: const EdgeInsets.fromLTRB(24, 14, 24, 0),
+              child: Text(
+                readableError(controller.error!),
+                style: TextStyle(color: Theme.of(context).colorScheme.error),
               ),
-            ],
-          ),
-        ),
-        const Divider(),
-      ],
-    ),
-  );
-
-  Future<void> sync(LinkedClassroomCourse linked) async {
-    if (linked.firstSyncConfirmed) {
-      await controller.sync(linked);
-      return;
-    }
-    final plan = await controller.preview(linked);
-    if (!mounted || plan == null) return;
-    final confirmed = await studliDialog<bool>(
-      context: context,
-      builder: (context) => AlertDialog(
-        title: Text('Download from ${linked.course.name}?'),
-        content: Text(
-          '${countLabel(plan.fileCount, 'new file')} · ${formatBytes(plan.knownBytes)}${plan.unknownSizeCount > 0 ? ' plus ${countLabel(plan.unknownSizeCount, 'file')} with size shown by Google only during download' : ''}.\n\n${countLabel(plan.unsupported.length, 'unsupported file')} will be listed in Sync details.',
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(context, false),
-            child: const Text('Not now'),
-          ),
-          FilledButton(
-            onPressed: () => Navigator.pop(context, true),
-            child: const Text('Download'),
-          ),
+            ),
         ],
       ),
     );
-    if (confirmed == true) {
-      await controller.sync(linked, confirmFirstSync: true);
-    }
-  }
-
-  Future<void> reset(LinkedClassroomCourse linked) async {
-    final confirmed = await studliDialog<bool>(
-      context: context,
-      builder: (context) => AlertDialog(
-        title: const Text('Reset sync memory?'),
-        content: const Text(
-          'Downloaded files stay in Studli. This clears file tombstones and first-sync history for this course.',
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(context, false),
-            child: const Text('Cancel'),
-          ),
-          FilledButton(
-            onPressed: () => Navigator.pop(context, true),
-            child: const Text('Reset'),
-          ),
-        ],
-      ),
-    );
-    if (confirmed == true) await controller.resetMemory(linked.course.id);
   }
 
   Future<void> options() async {
@@ -393,6 +325,263 @@ class _ClassroomSyncPageState extends State<ClassroomSyncPage> {
   }
 }
 
+class _ClassroomCourseCard extends StatefulWidget {
+  final LibraryStore store;
+  final ClassroomSyncController controller;
+  final LinkedClassroomCourse linked;
+  final bool isArchived;
+  const _ClassroomCourseCard({
+    super.key,
+    required this.store,
+    required this.controller,
+    required this.linked,
+    this.isArchived = false,
+  });
+
+  @override
+  State<_ClassroomCourseCard> createState() => _ClassroomCourseCardState();
+}
+
+class _ClassroomCourseCardState extends State<_ClassroomCourseCard>
+    with SingleTickerProviderStateMixin {
+  bool _expanded = false;
+  late final AnimationController _expandCtrl = AnimationController(
+    vsync: this,
+    duration: const Duration(milliseconds: 240),
+  );
+  late final Animation<double> _expandCurve = CurvedAnimation(
+    parent: _expandCtrl,
+    curve: Curves.easeOutCubic,
+  );
+
+  @override
+  void dispose() {
+    _expandCtrl.dispose();
+    super.dispose();
+  }
+
+  void _toggleExpand() {
+    setState(() {
+      _expanded = !_expanded;
+      if (_expanded) {
+        _expandCtrl.forward();
+      } else {
+        _expandCtrl.reverse();
+      }
+    });
+  }
+
+  String get _instructorLabel {
+    final t = widget.linked.course.teacherName.trim();
+    final s = widget.linked.course.section.trim();
+    if (t.isNotEmpty && s.isNotEmpty) return '$t · $s';
+    if (t.isNotEmpty) return t;
+    if (s.isNotEmpty) return s;
+    return 'Instructor unavailable';
+  }
+
+  Future<void> _reset(BuildContext context) async {
+    final confirmed = await studliDialog<bool>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: const Text('Reset sync memory?'),
+        content: const Text(
+          'Downloaded files stay in Studli. This clears file tombstones and first-sync history for this course.',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(context, false),
+            child: const Text('Cancel'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(context, true),
+            child: const Text('Reset'),
+          ),
+        ],
+      ),
+    );
+    if (confirmed == true) {
+      await widget.controller.resetMemory(widget.linked.course.id);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    return Card(
+      elevation: 0,
+      margin: const EdgeInsets.symmetric(horizontal: 20, vertical: 5),
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(16),
+        side: BorderSide(
+          color: scheme.outlineVariant.withValues(alpha: 0.6),
+          width: 1,
+        ),
+      ),
+      color: scheme.surface,
+      clipBehavior: Clip.antiAlias,
+      child: Padding(
+        padding: const EdgeInsets.all(16),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            // Compact Header Row: Course Title, Instructor Name, Switch, and Chevron
+            InkWell(
+              onTap: _toggleExpand,
+              borderRadius: BorderRadius.circular(10),
+              child: Row(
+                crossAxisAlignment: CrossAxisAlignment.center,
+                children: [
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          widget.linked.course.name,
+                          maxLines: 2,
+                          overflow: TextOverflow.ellipsis,
+                          style: Theme.of(context).textTheme.titleMedium?.copyWith(
+                                fontWeight: FontWeight.w600,
+                                letterSpacing: -0.2,
+                              ),
+                        ),
+                        const SizedBox(height: 3),
+                        Text(
+                          _instructorLabel,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                                color: scheme.onSurfaceVariant,
+                                fontWeight: FontWeight.w400,
+                              ),
+                        ),
+                      ],
+                    ),
+                  ),
+                  const SizedBox(width: 8),
+                  Switch(
+                    value: widget.linked.enabled,
+                    onChanged: widget.controller.busy
+                        ? null
+                        : (value) => widget.controller.setEnabled(widget.linked, value),
+                  ),
+                  const SizedBox(width: 2),
+                  IconButton(
+                    visualDensity: VisualDensity.compact,
+                    icon: RotationTransition(
+                      turns: Tween(begin: 0.0, end: 0.5).animate(_expandCurve),
+                      child: const Icon(
+                        Icons.keyboard_arrow_down_rounded,
+                        size: 22,
+                      ),
+                    ),
+                    onPressed: _toggleExpand,
+                    tooltip: _expanded ? 'Hide details' : 'Show details',
+                  ),
+                ],
+              ),
+            ),
+            // Expandable Details Section
+            SizeTransition(
+              sizeFactor: _expandCurve,
+              child: Padding(
+                padding: const EdgeInsets.only(top: 14),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    const Divider(height: 1),
+                    const SizedBox(height: 12),
+                    _SubjectMappingButton(
+                      store: widget.store,
+                      linked: widget.linked,
+                      onSelected: (id) =>
+                          widget.controller.mapSubject(widget.linked, id),
+                    ),
+                    const SizedBox(height: 12),
+                    if (widget.linked.enabled) ...[
+                      _buildActionRow(context),
+                    ] else ...[
+                      Text(
+                        'Turn on the switch above to enable file downloads for this course.',
+                        style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                              color: scheme.onSurfaceVariant,
+                            ),
+                      ),
+                    ],
+                  ],
+                ),
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _buildActionRow(BuildContext context) {
+    final isSyncing = widget.controller.phase == ClassroomSyncPhase.syncing;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        if (isSyncing) ...[
+          LinearProgressIndicator(
+            value: widget.controller.progress.total > 0
+                ? widget.controller.progress.completed / widget.controller.progress.total
+                : null,
+            borderRadius: BorderRadius.circular(4),
+          ),
+          const SizedBox(height: 8),
+          Text(
+            'Downloading ${widget.controller.progress.completed} of ${widget.controller.progress.total}${widget.controller.progress.currentTitle != null ? ' · ${widget.controller.progress.currentTitle}' : ''}',
+            style: Theme.of(context).textTheme.bodySmall,
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+          ),
+        ] else ...[
+          Row(
+            children: [
+              Expanded(
+                child: PressScale(
+                  child: widget.linked.firstSyncConfirmed
+                      ? OutlinedButton.icon(
+                          onPressed: widget.controller.busy
+                              ? null
+                              : () => widget.controller.sync(widget.linked),
+                          icon: const SketchIcon(Sketch.refresh, size: 18),
+                          label: const Text('Sync now'),
+                        )
+                      : FilledButton.icon(
+                          onPressed: widget.controller.busy
+                              ? null
+                              : () => widget.controller.sync(widget.linked, confirmFirstSync: true),
+                          icon: const Icon(Icons.download_rounded, size: 18),
+                          label: const Text('Download files'),
+                        ),
+                ),
+              ),
+              const SizedBox(width: 8),
+              TextButton(
+                onPressed: () => _reset(context),
+                child: const Text('Reset memory'),
+              ),
+            ],
+          ),
+        ],
+        if (widget.linked.error != null) ...[
+          const SizedBox(height: 8),
+          Text(
+            widget.linked.error!,
+            style: TextStyle(
+              color: Theme.of(context).colorScheme.error,
+              fontSize: 12,
+            ),
+          ),
+        ],
+      ],
+    );
+  }
+}
+
 class _StatusCard extends StatelessWidget {
   final ClassroomSyncController controller;
   const _StatusCard({required this.controller});
@@ -438,34 +627,94 @@ class _StatusCard extends StatelessWidget {
         'One-way download · Wi-Fi background sync every 6 hours',
       ),
     };
+
+    final enabledCount = controller.courses.where((c) => c.enabled).length;
+
     return Container(
       padding: const EdgeInsets.all(18),
       decoration: BoxDecoration(
-        color: Theme.of(context).colorScheme.surfaceContainerLow,
-        border: Border.all(color: Theme.of(context).colorScheme.outline),
+        color: Theme.of(context).colorScheme.surface,
+        border: Border.all(
+          color: Theme.of(context).colorScheme.outlineVariant.withValues(alpha: 0.6),
+        ),
         borderRadius: BorderRadius.circular(18),
       ),
-      child: Row(
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          const SketchIcon(Sketch.refresh),
-          const SizedBox(width: 14),
-          Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(
-                  title,
-                  style: const TextStyle(fontWeight: FontWeight.w700),
+          Row(
+            children: [
+              Container(
+                width: 36,
+                height: 36,
+                decoration: BoxDecoration(
+                  color: controller.phase == ClassroomSyncPhase.needsReconnect ||
+                          controller.phase == ClassroomSyncPhase.partialFailure
+                      ? Theme.of(context).colorScheme.errorContainer
+                      : Theme.of(context).colorScheme.surfaceContainerHighest,
+                  shape: BoxShape.circle,
                 ),
-                Text(body, maxLines: 2, overflow: TextOverflow.ellipsis),
-              ],
-            ),
+                child: Center(
+                  child: controller.busy
+                      ? const SizedBox.square(
+                          dimension: 18,
+                          child: CircularProgressIndicator(strokeWidth: 2),
+                        )
+                      : SketchIcon(
+                          controller.phase == ClassroomSyncPhase.needsReconnect
+                              ? Sketch.info
+                              : Sketch.refresh,
+                          size: 18,
+                        ),
+                ),
+              ),
+              const SizedBox(width: 14),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      title,
+                      style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 15),
+                    ),
+                    const SizedBox(height: 2),
+                    Text(
+                      body,
+                      maxLines: 2,
+                      overflow: TextOverflow.ellipsis,
+                      style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                            color: Theme.of(context).colorScheme.onSurfaceVariant,
+                          ),
+                    ),
+                  ],
+                ),
+              ),
+            ],
           ),
-          if (controller.busy)
-            const SizedBox.square(
-              dimension: 20,
-              child: CircularProgressIndicator(strokeWidth: 2),
-            ),
+          const SizedBox(height: 14),
+          Row(
+            children: [
+              Expanded(
+                child: PressScale(
+                  child: OutlinedButton.icon(
+                    onPressed: controller.busy ? null : controller.syncAll,
+                    icon: const SketchIcon(Sketch.refresh, size: 16),
+                    label: Text(enabledCount > 0 ? 'Sync active ($enabledCount)' : 'Sync all'),
+                  ),
+                ),
+              ),
+              const SizedBox(width: 8),
+              TextButton(
+                onPressed: () => Navigator.push(
+                  context,
+                  MaterialPageRoute(
+                    builder: (_) => ClassroomSyncDetailsPage(store: controller.store),
+                  ),
+                ),
+                child: const Text('Sync details'),
+              ),
+            ],
+          ),
         ],
       ),
     );

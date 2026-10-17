@@ -20,9 +20,9 @@ interface WidgetRenderer {
 object Renderers {
     var examRenderer: WidgetRenderer? = ExamCountdownRenderer
     var classRenderer: WidgetRenderer? = NextClassRenderer
-    var readingRenderer: WidgetRenderer? = null
+    var readingRenderer: WidgetRenderer? = ContinueReadingRenderer
     var searchRenderer: WidgetRenderer? = SearchQuickAddRenderer
-    var favoritesRenderer: WidgetRenderer? = null
+    var favoritesRenderer: WidgetRenderer? = FavoritesShelfRenderer
 
     private val fallbackRenderer = object : WidgetRenderer {
         override fun render(

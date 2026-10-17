@@ -1,0 +1,68 @@
+<?xml version="1.0" encoding="utf-8"?>
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:id="@android:id/background"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent"
+    android:orientation="vertical"
+    android:padding="14dp"
+    android:gravity="center_vertical"
+    android:clipToOutline="true"
+    android:background="@drawable/widget_background">
+
+    <!-- Subject Title -->
+    <TextView
+        android:id="@+id/widget_reading_subject"
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:layout_marginStart="4dp"
+        android:layout_marginBottom="6dp"
+        android:textColor="@color/widget_muted"
+        android:textSize="12sp"
+        android:fontFamily="@font/satoshi_medium"
+        android:singleLine="true"
+        android:ellipsize="end" />
+
+    <!-- Book Spine Container -->
+    <FrameLayout
+        android:id="@+id/widget_reading_book"
+        android:layout_width="match_parent"
+        android:layout_height="42dp"
+        android:background="@drawable/widget_book_spine_white"
+        android:paddingStart="16dp"
+        android:paddingEnd="16dp">
+
+        <TextView
+            android:id="@+id/widget_reading_title"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_gravity="center_vertical|start"
+            android:layout_marginEnd="64dp"
+            android:textColor="@color/widget_ink"
+            android:textSize="14sp"
+            android:fontFamily="@font/satoshi_bold"
+            android:singleLine="true"
+            android:ellipsize="end" />
+
+        <TextView
+            android:id="@+id/widget_reading_progress_text"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_gravity="center_vertical|end"
+            android:textColor="@color/widget_ink"
+            android:textSize="13sp"
+            android:fontFamily="@font/satoshi_bold"
+            android:alpha="0.7" />
+
+        <!-- Bookmark Ribbon Hanging From Bottom of Book -->
+        <ImageView
+            android:id="@+id/widget_reading_bookmark"
+            android:layout_width="12dp"
+            android:layout_height="26dp"
+            android:layout_gravity="bottom|start"
+            android:layout_marginBottom="-12dp"
+            android:layout_marginStart="80dp"
+            android:src="@drawable/ic_widget_bookmark"
+            android:contentDescription="@null" />
+    </FrameLayout>
+
+</LinearLayout>

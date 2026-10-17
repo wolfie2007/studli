@@ -1,0 +1,35 @@
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="40dp"
+    android:height="44dp"
+    android:viewportWidth="40"
+    android:viewportHeight="44">
+    <!-- Steam Lines -->
+    <path
+        android:pathData="M14,6 C11,3 17,2 14,-2 M21,6 C18,3 24,2 21,-2"
+        android:strokeColor="@color/widget_ink"
+        android:strokeWidth="1.6"
+        android:strokeLineCap="round" />
+
+    <!-- Cup Body -->
+    <path
+        android:pathData="M7,14 h24 v9 c0,7 -5,12 -12,12 S7,30 7,23 z"
+        android:fillColor="@color/widget_book_white"
+        android:strokeColor="@color/widget_ink"
+        android:strokeWidth="2.2"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round" />
+
+    <!-- Tea Liquid Surface -->
+    <path
+        android:pathData="M7,14 a12,2.8 0 1,0 24,0 a12,2.8 0 1,0 -24,0"
+        android:fillColor="@color/widget_accent" />
+
+    <!-- Cup Handle -->
+    <path
+        android:pathData="M31,17 h2 a4.5,4.5 0 0,1 0,9 h-3"
+        android:strokeColor="@color/widget_ink"
+        android:strokeWidth="2.2"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round"
+        android:fillColor="#00000000" />
+</vector>

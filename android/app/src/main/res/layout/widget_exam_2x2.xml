@@ -1,0 +1,79 @@
+<?xml version="1.0" encoding="utf-8"?>
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:id="@android:id/background"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent"
+    android:orientation="vertical"
+    android:padding="16dp"
+    android:clipToOutline="true"
+    android:background="@drawable/widget_background">
+
+    <!-- Top: Category and Exam Name -->
+    <TextView
+        android:id="@+id/widget_exam_category"
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:text="@string/widget_exam"
+        android:textAllCaps="true"
+        android:letterSpacing="0.09"
+        android:textColor="@color/widget_muted"
+        android:textSize="10.5sp"
+        android:fontFamily="@font/satoshi_bold" />
+
+    <TextView
+        android:id="@+id/widget_exam_title"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="6dp"
+        android:maxLines="2"
+        android:ellipsize="end"
+        android:lineSpacingMultiplier="1.25"
+        android:textColor="@color/widget_ink"
+        android:textSize="15sp"
+        android:fontFamily="@font/satoshi_bold" />
+
+    <View
+        android:layout_width="match_parent"
+        android:layout_height="0dp"
+        android:layout_weight="1" />
+
+    <!-- Bottom: Countdown Numeral and Date Info -->
+    <LinearLayout
+        android:id="@+id/widget_exam_countdown_row"
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:orientation="horizontal"
+        android:baselineAligned="true">
+
+        <TextView
+            android:id="@+id/widget_exam_numeral"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:textColor="@color/widget_ink"
+            android:textSize="50sp"
+            android:fontFamily="@font/satoshi_bold"
+            android:includeFontPadding="false" />
+
+        <TextView
+            android:id="@+id/widget_exam_unit"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_marginStart="6dp"
+            android:textColor="@color/widget_muted"
+            android:textSize="14sp"
+            android:fontFamily="@font/satoshi_bold"
+            android:includeFontPadding="false" />
+    </LinearLayout>
+
+    <TextView
+        android:id="@+id/widget_exam_time"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="8dp"
+        android:textColor="@color/widget_muted"
+        android:textSize="12sp"
+        android:fontFamily="@font/satoshi_medium"
+        android:singleLine="true"
+        android:ellipsize="end" />
+
+</LinearLayout>

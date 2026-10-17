@@ -1,0 +1,57 @@
+<?xml version="1.0" encoding="utf-8"?>
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:id="@android:id/background"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent"
+    android:orientation="vertical"
+    android:padding="16dp"
+    android:clipToOutline="true"
+    android:background="@drawable/widget_background">
+
+    <TextView
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:text="@string/widget_exam"
+        android:textAllCaps="true"
+        android:letterSpacing="0.09"
+        android:textColor="@color/widget_muted"
+        android:textSize="10.5sp"
+        android:fontFamily="@font/satoshi_bold" />
+
+    <TextView
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="6dp"
+        android:text="@string/widget_no_exams"
+        android:textColor="@color/widget_ink"
+        android:textSize="17sp"
+        android:fontFamily="@font/satoshi_bold" />
+
+    <TextView
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="2dp"
+        android:text="@string/widget_no_exams_hint"
+        android:textColor="@color/widget_muted"
+        android:textSize="12sp"
+        android:fontFamily="@font/satoshi_medium" />
+
+    <View
+        android:layout_width="match_parent"
+        android:layout_height="0dp"
+        android:layout_weight="1" />
+
+    <FrameLayout
+        android:layout_width="48dp"
+        android:layout_height="48dp"
+        android:background="@drawable/widget_circle_border">
+
+        <ImageView
+            android:layout_width="22dp"
+            android:layout_height="22dp"
+            android:layout_gravity="center"
+            android:src="@drawable/ic_widget_plus"
+            android:contentDescription="@null" />
+    </FrameLayout>
+
+</LinearLayout>

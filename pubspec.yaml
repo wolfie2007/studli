@@ -27,6 +27,7 @@ dependencies:
   googleapis_auth: ^2.3.4
   http: ^1.6.0
   workmanager: ^0.10.10
+  home_widget: ^0.10.0
 dev_dependencies:
   flutter_test:
     sdk: flutter

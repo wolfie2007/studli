@@ -19,7 +19,7 @@ interface WidgetRenderer {
 
 object Renderers {
     var examRenderer: WidgetRenderer? = ExamCountdownRenderer
-    var classRenderer: WidgetRenderer? = null
+    var classRenderer: WidgetRenderer? = NextClassRenderer
     var readingRenderer: WidgetRenderer? = null
     var searchRenderer: WidgetRenderer? = SearchQuickAddRenderer
     var favoritesRenderer: WidgetRenderer? = null

@@ -1,0 +1,142 @@
+<?xml version="1.0" encoding="utf-8"?>
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:id="@android:id/background"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent"
+    android:orientation="vertical"
+    android:padding="16dp"
+    android:clipToOutline="true"
+    android:background="@drawable/widget_background">
+
+    <!-- Top Section: Circular Indicator + Class Info -->
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="0dp"
+        android:layout_weight="1"
+        android:orientation="horizontal"
+        android:gravity="top">
+
+        <!-- Ring / Check Container -->
+        <FrameLayout
+            android:layout_width="84dp"
+            android:layout_height="84dp"
+            android:layout_gravity="top">
+
+            <ProgressBar
+                android:id="@+id/widget_class_progress"
+                style="?android:attr/progressBarStyleHorizontal"
+                android:layout_width="84dp"
+                android:layout_height="84dp"
+                android:indeterminate="false"
+                android:max="100"
+                android:progressDrawable="@drawable/widget_ring" />
+
+            <!-- Done for today Checkmark Circle -->
+            <FrameLayout
+                android:id="@+id/widget_class_check_circle"
+                android:layout_width="84dp"
+                android:layout_height="84dp"
+                android:background="@drawable/widget_tile_background"
+                android:visibility="gone">
+
+                <ImageView
+                    android:layout_width="26dp"
+                    android:layout_height="26dp"
+                    android:layout_gravity="center"
+                    android:src="@drawable/ic_widget_check"
+                    android:contentDescription="@null" />
+            </FrameLayout>
+
+            <!-- Center Countdown Text -->
+            <LinearLayout
+                android:id="@+id/widget_class_center_text"
+                android:layout_width="match_parent"
+                android:layout_height="match_parent"
+                android:gravity="center"
+                android:orientation="vertical">
+
+                <TextView
+                    android:id="@+id/widget_class_ring_numeral"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:textColor="@color/widget_ink"
+                    android:textSize="28sp"
+                    android:fontFamily="@font/satoshi_bold"
+                    android:includeFontPadding="false" />
+
+                <TextView
+                    android:id="@+id/widget_class_ring_unit"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="2dp"
+                    android:textColor="@color/widget_muted"
+                    android:textSize="12sp"
+                    android:fontFamily="@font/satoshi_bold"
+                    android:includeFontPadding="false" />
+            </LinearLayout>
+        </FrameLayout>
+
+        <!-- Class Information Column -->
+        <LinearLayout
+            android:layout_width="0dp"
+            android:layout_height="wrap_content"
+            android:layout_weight="1"
+            android:layout_marginStart="16dp"
+            android:orientation="vertical">
+
+            <TextView
+                android:id="@+id/widget_class_status"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:text="@string/widget_next_class"
+                android:textAllCaps="true"
+                android:letterSpacing="0.09"
+                android:textColor="@color/widget_muted"
+                android:textSize="10.5sp"
+                android:fontFamily="@font/satoshi_bold" />
+
+            <TextView
+                android:id="@+id/widget_class_title"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="4dp"
+                android:maxLines="2"
+                android:ellipsize="end"
+                android:lineSpacingMultiplier="1.15"
+                android:textColor="@color/widget_ink"
+                android:textSize="20sp"
+                android:fontFamily="@font/satoshi_bold" />
+
+            <TextView
+                android:id="@+id/widget_class_meta"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="4dp"
+                android:textColor="@color/widget_ink"
+                android:textSize="13sp"
+                android:fontFamily="@font/satoshi_medium"
+                android:singleLine="true"
+                android:ellipsize="end" />
+        </LinearLayout>
+
+    </LinearLayout>
+
+    <!-- Bottom Banner (Then ... or Last Class Today) -->
+    <View
+        android:layout_width="match_parent"
+        android:layout_height="1dp"
+        android:layout_marginTop="10dp"
+        android:background="@color/widget_border" />
+
+    <TextView
+        android:id="@+id/widget_class_banner_text"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="8dp"
+        android:textColor="@color/widget_muted"
+        android:textSize="13sp"
+        android:fontFamily="@font/satoshi_medium"
+        android:singleLine="true"
+        android:ellipsize="end" />
+
+</LinearLayout>

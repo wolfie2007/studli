@@ -1,0 +1,137 @@
+package app.studylibrary.study_library.widgets
+
+import android.content.Context
+import android.os.Bundle
+import android.view.View
+import android.widget.RemoteViews
+import androidx.core.content.ContextCompat
+import app.studylibrary.study_library.R
+import java.time.ZonedDateTime
+
+object NextClassRenderer : WidgetRenderer {
+
+    override fun render(
+        ctx: Context,
+        appWidgetId: Int,
+        options: Bundle,
+        snap: WidgetSnapshot,
+        now: ZonedDateTime,
+    ): RemoteViews {
+        val state = WidgetLogic.resolveClassState(snap.classes, snap.classExceptions, now)
+        if (state is ClassState.NoTimetable) {
+            return empty(ctx, snap)
+        }
+
+        val timetablePi = DeepLinks.tap(ctx, "studli://app/timetable")
+        val views = RemoteViews(ctx.packageName, R.layout.widget_class_4x2)
+        views.setOnClickPendingIntent(android.R.id.background, timetablePi)
+
+        when (state) {
+            is ClassState.InProgress -> {
+                views.setViewVisibility(R.id.widget_class_check_circle, View.GONE)
+                views.setViewVisibility(R.id.widget_class_progress, View.VISIBLE)
+                views.setViewVisibility(R.id.widget_class_center_text, View.VISIBLE)
+
+                // Ink ring during class
+                views.setProgressBar(R.id.widget_class_progress, 100, 100, false)
+                views.setTextViewText(R.id.widget_class_ring_numeral, state.minutesRemaining.toString())
+                views.setTextViewText(R.id.widget_class_ring_unit, snap.labels["min"] ?: ctx.getString(R.string.widget_min))
+
+                val nowLabel = snap.labels["now"] ?: ctx.getString(R.string.widget_now)
+                views.setTextViewText(R.id.widget_class_status, nowLabel)
+                views.setTextViewText(R.id.widget_class_title, state.entry.subject)
+
+                val roomPart = if (state.entry.room.isNotBlank()) "${state.entry.room} · " else ""
+                views.setTextViewText(R.id.widget_class_meta, "${roomPart}until ${state.entry.end}")
+
+                if (state.nextAfter != null) {
+                    val thenLabel = snap.labels["then"] ?: ctx.getString(R.string.widget_then)
+                    views.setTextViewText(R.id.widget_class_banner_text, "$thenLabel  ${state.nextAfter.subject} · ${state.nextAfter.start}")
+                } else {
+                    views.setTextViewText(R.id.widget_class_banner_text, snap.labels["last_class_today"] ?: ctx.getString(R.string.widget_last_class_today))
+                }
+            }
+
+            is ClassState.Upcoming -> {
+                views.setViewVisibility(R.id.widget_class_check_circle, View.GONE)
+                views.setViewVisibility(R.id.widget_class_progress, View.VISIBLE)
+                views.setViewVisibility(R.id.widget_class_center_text, View.VISIBLE)
+
+                val mins = state.minutesUntil
+                if (mins <= 60) {
+                    // Active countdown window: filling ring
+                    val progressPercent = ((60 - mins).toFloat() / 60f * 100f).toInt().coerceIn(0, 100)
+                    views.setProgressBar(R.id.widget_class_progress, 100, progressPercent, false)
+                    views.setTextViewText(R.id.widget_class_ring_numeral, mins.toString())
+                    views.setTextViewText(R.id.widget_class_ring_unit, snap.labels["min"] ?: ctx.getString(R.string.widget_min))
+                } else {
+                    // > 60 min: empty ring
+                    views.setProgressBar(R.id.widget_class_progress, 100, 0, false)
+                    val hours = mins / 60
+                    if (hours > 0) {
+                        views.setTextViewText(R.id.widget_class_ring_numeral, hours.toString())
+                        val hUnit = if (hours == 1L) {
+                            snap.labels["hour"] ?: ctx.getString(R.string.widget_hour)
+                        } else {
+                            snap.labels["hours"] ?: ctx.getString(R.string.widget_hours)
+                        }
+                        views.setTextViewText(R.id.widget_class_ring_unit, hUnit)
+                    } else {
+                        views.setTextViewText(R.id.widget_class_ring_numeral, mins.toString())
+                        views.setTextViewText(R.id.widget_class_ring_unit, snap.labels["min"] ?: ctx.getString(R.string.widget_min))
+                    }
+                }
+
+                val statusText = if (state.isToday) {
+                    snap.labels["next_class"] ?: ctx.getString(R.string.widget_next_class)
+                } else {
+                    snap.labels["tomorrow"] ?: ctx.getString(R.string.widget_tomorrow)
+                }
+                views.setTextViewText(R.id.widget_class_status, statusText)
+                views.setTextViewText(R.id.widget_class_title, state.entry.subject)
+
+                val roomPart = if (state.entry.room.isNotBlank()) "${state.entry.room} · " else ""
+                views.setTextViewText(R.id.widget_class_meta, "$roomPart${state.entry.start} – ${state.entry.end}")
+
+                if (state.nextAfter != null) {
+                    val thenLabel = snap.labels["then"] ?: ctx.getString(R.string.widget_then)
+                    views.setTextViewText(R.id.widget_class_banner_text, "$thenLabel  ${state.nextAfter.subject} · ${state.nextAfter.start}")
+                } else {
+                    views.setTextViewText(R.id.widget_class_banner_text, snap.labels["last_class_today"] ?: ctx.getString(R.string.widget_last_class_today))
+                }
+            }
+
+            is ClassState.DoneForToday -> {
+                views.setViewVisibility(R.id.widget_class_check_circle, View.VISIBLE)
+                views.setViewVisibility(R.id.widget_class_progress, View.GONE)
+                views.setViewVisibility(R.id.widget_class_center_text, View.GONE)
+
+                if (state.nextClass != null) {
+                    val tomorrowLabel = snap.labels["tomorrow"] ?: ctx.getString(R.string.widget_tomorrow)
+                    views.setTextViewText(R.id.widget_class_status, tomorrowLabel)
+                    views.setTextViewText(R.id.widget_class_title, state.nextClass.subject)
+
+                    val roomPart = if (state.nextClass.room.isNotBlank()) "${state.nextClass.room} · " else ""
+                    views.setTextViewText(R.id.widget_class_meta, "$roomPart${state.nextClass.start} – ${state.nextClass.end}")
+                    views.setTextViewText(R.id.widget_class_banner_text, snap.labels["done_for_today"] ?: ctx.getString(R.string.widget_done_for_today))
+                } else {
+                    views.setTextViewText(R.id.widget_class_status, snap.labels["done_for_today"] ?: ctx.getString(R.string.widget_done_for_today))
+                    views.setTextViewText(R.id.widget_class_title, snap.labels["done_for_today"] ?: ctx.getString(R.string.widget_done_for_today))
+                    views.setTextViewText(R.id.widget_class_meta, "")
+                    views.setTextViewText(R.id.widget_class_banner_text, "")
+                }
+            }
+
+            ClassState.NoTimetable -> {}
+        }
+
+        return views
+    }
+
+    override fun empty(ctx: Context, snap: WidgetSnapshot): RemoteViews {
+        val emptyPi = DeepLinks.tap(ctx, "studli://app/timetable")
+        return RemoteViews(ctx.packageName, R.layout.widget_class_empty).apply {
+            setOnClickPendingIntent(android.R.id.background, emptyPi)
+        }
+    }
+}

@@ -4,7 +4,9 @@ import 'package:flutter/services.dart';
 import 'core/library_store.dart';
 import 'core/indexer.dart';
 import 'ui/design.dart';
-import 'ui/library_shell.dart';
+import 'ui/cold_launch.dart';
+import 'ui/opening.dart';
+
 bool _fontLicensesRegistered = false;
 
 void main() async {
@@ -17,6 +19,13 @@ void main() async {
         'Cabinet Grotesk',
       ], await rootBundle.loadString('assets/fonts/NOTICE.txt'));
     });
+  }
+  // Warm the shared brand vector so the first painted frame already has the
+  // mark; the native splash covers this short asset read.
+  try {
+    await StudliMark.load();
+  } catch (_) {
+    // The cold launch falls back to the wordmark only.
   }
   runApp(const StudyLibraryBootstrap());
 }
@@ -58,10 +67,9 @@ class _StudyLibraryBootstrapState extends State<StudyLibraryBootstrap> {
 
   @override
   Widget build(BuildContext context) {
-    final lightTheme = libraryTheme(Brightness.light);
-    final darkTheme = libraryTheme(Brightness.dark);
-
     if (error != null) {
+      final lightTheme = libraryTheme(Brightness.light);
+      final darkTheme = libraryTheme(Brightness.dark);
       return MaterialApp(
         title: 'Studli',
         debugShowCheckedModeBanner: false,
@@ -84,49 +92,21 @@ class _StudyLibraryBootstrapState extends State<StudyLibraryBootstrap> {
         ),
       );
     }
-
-    if (store == null || indexer == null) {
-      // Immediate frame 0 paper canvas. Matches native splash seamlessly.
-      return MaterialApp(
-        title: 'Studli',
-        debugShowCheckedModeBanner: false,
-        theme: lightTheme,
-        darkTheme: darkTheme,
-        home: AnnotatedRegion<SystemUiOverlayStyle>(
-          value: const SystemUiOverlayStyle(
-            statusBarColor: Colors.transparent,
-            statusBarIconBrightness: Brightness.dark,
-            systemNavigationBarColor: Colors.transparent,
-            systemNavigationBarIconBrightness: Brightness.dark,
-            systemNavigationBarContrastEnforced: false,
-          ),
-          child: Scaffold(
-            backgroundColor: lightTheme.scaffoldBackgroundColor,
-            body: const SizedBox.expand(),
-          ),
-        ),
-      );
-    }
-
-    return StudyLibraryApp(store: store!, indexer: indexer!);
+    return StudyLibraryApp(store: store, indexer: indexer);
   }
 }
 
 class StudyLibraryApp extends StatefulWidget {
-  final LibraryStore store;
-  final LibraryIndexer indexer;
-  const StudyLibraryApp({
-    super.key,
-    required this.store,
-    required this.indexer,
-  });
+  final LibraryStore? store;
+  final LibraryIndexer? indexer;
+  const StudyLibraryApp({super.key, this.store, this.indexer});
   @override
   State<StudyLibraryApp> createState() => _StudyLibraryAppState();
 }
 
 class _StudyLibraryAppState extends State<StudyLibraryApp> {
-  LibraryStore get store => widget.store;
-  LibraryIndexer get indexer => widget.indexer;
+  LibraryStore? get store => widget.store;
+  LibraryIndexer? get indexer => widget.indexer;
   late String theme;
   late String motion;
   late bool haptics;
@@ -137,24 +117,33 @@ class _StudyLibraryAppState extends State<StudyLibraryApp> {
   @override
   void initState() {
     super.initState();
-    theme = store.theme;
-    motion = store.motion;
-    haptics = store.settings['haptics'] != false;
-    lite = store.settings['motionTier'] == 'lite';
-    store.addListener(settingsChanged);
+    final s = widget.store;
+    if (s != null) {
+      theme = s.theme;
+      motion = s.motion;
+      haptics = s.settings['haptics'] != false;
+      lite = s.settings['motionTier'] == 'lite';
+      s.addListener(settingsChanged);
+    } else {
+      theme = 'system';
+      motion = 'system';
+      haptics = true;
+      lite = false;
+    }
   }
 
   void settingsChanged() {
-    final nextHaptics = store.settings['haptics'] != false;
-    final nextLite = store.settings['motionTier'] == 'lite';
-    if (mounted &&
-        (theme != store.theme ||
-            motion != store.motion ||
-            haptics != nextHaptics ||
-            lite != nextLite)) {
+    final s = store;
+    if (s == null || !mounted) return;
+    final nextHaptics = s.settings['haptics'] != false;
+    final nextLite = s.settings['motionTier'] == 'lite';
+    if (theme != s.theme ||
+        motion != s.motion ||
+        haptics != nextHaptics ||
+        lite != nextLite) {
       setState(() {
-        theme = store.theme;
-        motion = store.motion;
+        theme = s.theme;
+        motion = s.motion;
         haptics = nextHaptics;
         lite = nextLite;
       });
@@ -165,18 +154,21 @@ class _StudyLibraryAppState extends State<StudyLibraryApp> {
   void didUpdateWidget(StudyLibraryApp oldWidget) {
     super.didUpdateWidget(oldWidget);
     if (oldWidget.store != store) {
-      oldWidget.store.removeListener(settingsChanged);
-      store.addListener(settingsChanged);
-      theme = store.theme;
-      motion = store.motion;
-      haptics = store.settings['haptics'] != false;
-      lite = store.settings['motionTier'] == 'lite';
+      oldWidget.store?.removeListener(settingsChanged);
+      store?.addListener(settingsChanged);
+      final s = store;
+      if (s != null) {
+        theme = s.theme;
+        motion = s.motion;
+        haptics = s.settings['haptics'] != false;
+        lite = s.settings['motionTier'] == 'lite';
+      }
     }
   }
 
   @override
   void dispose() {
-    store.removeListener(settingsChanged);
+    store?.removeListener(settingsChanged);
     super.dispose();
   }
 
@@ -185,7 +177,7 @@ class _StudyLibraryAppState extends State<StudyLibraryApp> {
     title: 'Studli',
     restorationScopeId: 'studli',
     themeAnimationDuration:
-        store.motion == 'reduced' ||
+        motion == 'reduced' ||
             WidgetsBinding
                 .instance
                 .platformDispatcher
@@ -201,7 +193,7 @@ class _StudyLibraryAppState extends State<StudyLibraryApp> {
         data: MediaQuery.of(context).copyWith(
           disableAnimations:
               MediaQuery.disableAnimationsOf(context) ||
-              store.motion == 'reduced',
+              motion == 'reduced',
         ),
         child: AnnotatedRegion<SystemUiOverlayStyle>(
           value: SystemUiOverlayStyle(
@@ -223,11 +215,11 @@ class _StudyLibraryAppState extends State<StudyLibraryApp> {
     ),
     theme: lightTheme,
     darkTheme: darkTheme,
-    themeMode: switch (store.theme) {
+    themeMode: switch (theme) {
       'light' => ThemeMode.light,
       'dark' => ThemeMode.dark,
       _ => ThemeMode.system,
     },
-    home: LibraryShell(store: store, indexer: indexer),
+    home: ColdLaunch(store: store, indexer: indexer),
   );
 }

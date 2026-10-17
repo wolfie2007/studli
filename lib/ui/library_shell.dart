@@ -1317,7 +1317,7 @@ class _LibraryHomeState extends State<LibraryHome>
           children: [
             PageHeading(
               'Library',
-              leading: const HeaderMonogram(),
+              leading: HeaderMonogram(key: HeaderMonogram.headerKey),
               subtitle: subjects.isEmpty
                   ? 'A little room for your material'
                   : '${countLabel(subjects.length, 'subject')} · ${countLabel(subjects.fold<int>(0, (n, s) => n + s.count), 'item')}',

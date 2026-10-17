@@ -11,6 +11,15 @@ import 'design.dart';
 class HeaderMonogram extends StatefulWidget {
   const HeaderMonogram({super.key});
 
+  /// The single header instance's key. The cold launch reads it to aim the
+  /// travelling mark at the real slot, so the handoff never guesses a position.
+  static final GlobalKey headerKey = GlobalKey();
+
+  /// 1 while the header owns the mark, 0 while the cold-launch handoff is
+  /// still carrying it. A notifier is used because the header lives deep in
+  /// the shell while the launch overlay is its sibling.
+  static final ValueNotifier<double> reveal = ValueNotifier(1);
+
   @override
   State<HeaderMonogram> createState() => _HeaderMonogramState();
 }
@@ -48,12 +57,64 @@ class _HeaderMonogramState extends State<HeaderMonogram>
   }
 
   @override
+  Widget build(BuildContext context) => ValueListenableBuilder<double>(
+    valueListenable: HeaderMonogram.reveal,
+    builder: (context, reveal, child) => Opacity(
+      opacity: reveal.clamp(0.0, 1.0),
+      child: child,
+    ),
+    child: RepaintBoundary(
+      child: SizedBox.square(
+        dimension: 44,
+        child: data == null
+            ? const SizedBox.shrink()
+            : CustomPaint(painter: _HeaderLogoPainter(data!, progress)),
+      ),
+    ),
+  );
+}
+
+/// The complete Studli mark (book and ribbon) at any size. The header keeps
+/// its own animated monogram; this is the intact mark the cold launch carries
+/// into that slot.
+class StudliMark extends StatefulWidget {
+  final double size;
+  const StudliMark({super.key, this.size = 160});
+
+  /// Loads and caches the shared vector path data. Safe to call before
+  /// `runApp` so the first painted frame already has the mark.
+  static Future<Map> load() => _StudliOpeningState.logo;
+
+  @override
+  State<StudliMark> createState() => _StudliMarkState();
+}
+
+class _StudliMarkState extends State<StudliMark> {
+  Map? data;
+
+  @override
+  void initState() {
+    super.initState();
+    _load();
+  }
+
+  Future<void> _load() async {
+    try {
+      final value = await StudliMark.load();
+      if (!mounted) return;
+      setState(() => data = value);
+    } catch (_) {
+      // The wordmark still carries the brand if the vector is unavailable.
+    }
+  }
+
+  @override
   Widget build(BuildContext context) => RepaintBoundary(
     child: SizedBox.square(
-      dimension: 44,
+      dimension: widget.size,
       child: data == null
-          ? const SizedBox.shrink()
-          : CustomPaint(painter: _HeaderLogoPainter(data!, progress)),
+          ? null
+          : CustomPaint(painter: _LogoPainter(data!, 1950)),
     ),
   );
 }

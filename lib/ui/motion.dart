@@ -20,6 +20,8 @@ abstract final class Motion {
   static const loaderDelay = Duration(milliseconds: 150);
   static const opening = Duration(milliseconds: 1050);
   static const handoff = Duration(milliseconds: 180);
+  static const launchBrand = Duration(milliseconds: 200);
+  static const launchHandoff = Duration(milliseconds: 560);
   static const illustrationEntrance = Duration(milliseconds: 440);
   static const inkStep = Duration(milliseconds: 333);
   static const teaReaction = Duration(milliseconds: 680);

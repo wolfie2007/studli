@@ -1,7 +1,7 @@
 # Studli — Master Project State & System Architecture
 
-**Last Updated:** 2026-10-16  
-**Status:** Timetable feature **complete through Phase 3** — Phase 0 core (AI/CSV parser + prompt, occurrence/parity/override engine, SQLite **v5** `timetable_*` tables + `timetableNotifier`, `TimetableRepository`), Phase 1–2 UI (3-step import wizard, `TimetablePage` week view with per-class menu/overrides/term sheet, `TimetableStrip` "Up next" card in the Library header, Settings → "Class schedule" row), and Phase 3 native reminders (`ClassReminder.kt` high-importance heads-up + custom `studli_chime.wav`, exact alarms with fallback, Snooze/Skip actions, boot/update restore, Test button; `SCHEDULE_EXACT_ALARM` + receiver in the manifest). Timetable data + reminder settings are included in backup export/restore. **70 tests green**; `flutter analyze` 0 issues. Native pipeline verified end-to-end on `emulator-5554` (schedule → fire → snooze → skip).  
+**Last Updated:** 2026-10-17  
+**Status:** Cold launch opening animation & first-run onboarding handoff complete. Timetable feature complete through Phase 3. **76 tests green**; `flutter analyze` 0 issues. Verified with automated regression suite.  
 **Target Platform:** Flutter (Android 14+ / iOS / Desktop)  
 **Package ID:** `app.studylibrary.study_library`  
 **Location:** `D:\APP`
@@ -535,3 +535,26 @@ adb -s emulator-5554 pull /sdcard/screen.png "D:\APP\screenshots\<screen_name>.p
 - **On-device verification (`emulator-5554`, debug APK built + installed):** Settings "Class schedule" row and Schedule empty state render; import wizard steps 1–3 work and saved 2 classes; the row layout defect is fixed; the Library strip appears/hides correctly ("Up next · 9:00 pm · Calculus · D-1"). Notification pipeline confirmed via `dumpsys notification --noredact` — channel `classes-v1` importance=4, `mSound` points at the bundled chime resource, heads-up shown; the real class fire posted with 2 action buttons ("Remind at start" / "Skip"). Exact alarms confirmed after granting the appop (`window=0 exactAllowReason=permission`). **Snooze** verified (tapping "Remind at start" scheduled a 21:00 fire). **Skip** verified deterministically by invoking the receiver action directly: the app's `CLASS_FIRE` alarms dropped 17→16 and the notification was dismissed.
 - **Notes / follow-ups:** iOS reminders remain deferred (Android-first). The `unhandled element <metadata/>` test warning is pre-existing (c2pa metadata in `assets/studli/studli-empty-*.svg`), unrelated to this work. The QA emulator's wall clock was advanced via `adb root` + `date` during testing.
 - **Deferred items unchanged:** Screen 4 illustration, Screen 15 tea cup, Screen 21 wax seal — not touched.
+
+---
+
+### Session 22: Cold Launch Animation & First-Run Onboarding Edge Case
+
+**Scope:** Complete the brand cold-launch animation and handoff to the library header, resolving the first-run onboarding edge case and ensuring rock-solid coordinate stability.
+
+- **Root Cause & Architectural Challenge:**
+  - On a fresh installation (`!store.onboarded`), `LibraryShell` builds `OnboardingPage`, which does not contain the `HeaderMonogram` slot (`HeaderMonogram.headerKey` is absent from the tree).
+  - The initial handoff implementation assumed a target header slot was always measurable; without it, the mark remained frozen at scale 1.0 in the center and abruptly popped offscreen.
+  - Additionally, `_appLayer` had a transient `Transform.translate(offset: Offset(0, 8 * (1 - t)))` that shifted the destination slot during the flight, causing an 8px jump when the monogram appeared.
+- **Implementation:**
+  - `lib/ui/cold_launch.dart`:
+    - Added graceful dissolve-in-place (`opacity *= 1 - t`) for `StudliMark` when `_headerRect == null` (first-run onboarding), matching the wordmark fade while `OnboardingPage` fades in smoothly over `Motion.launchHandoff` (560ms).
+    - Pinned `_appLayer` to pure `Opacity(opacity: t)` so that on subsequent cold launches, the header monogram slot stays fixed at its true coordinates (`top = 20.0`), giving sub-pixel landing accuracy with zero jump.
+  - `test/cold_launch_test.dart`:
+    - Onboarded store in the travel geometry test (`store.saveProfile({'name': '', 'complete': true})`) and aligned dy test assertions (`greaterThan(header.center.dy)`).
+    - Added dedicated automated test `first-run without onboarding dissolves the mark in place` verifying that `StudliMark` remains centered, dissolves in place without exceptions, and unmounts as `OnboardingPage` takes over.
+- **Quality Gates:**
+  - `flutter analyze` → **0 issues**.
+  - `flutter test` → **76/76 passing** (70 prior + 6 cold launch tests).
+- **Deferred items unchanged:** Screen 4 illustration, Screen 15 tea cup, Screen 21 wax seal — not touched.
+

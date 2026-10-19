@@ -9,7 +9,6 @@ class MaterialRow extends StatefulWidget {
   final VoidCallback onOpen, onFavorite, onMore;
   final ValueChanged<int>? onPage;
   final bool selected, selectionMode;
-  final ValueChanged<Rect>? onOpenFrom;
   final VoidCallback? onSelect;
   const MaterialRow({
     super.key,
@@ -21,7 +20,6 @@ class MaterialRow extends StatefulWidget {
     this.onPage,
     this.selected = false,
     this.selectionMode = false,
-    this.onOpenFrom,
     this.onSelect,
   });
   @override
@@ -38,14 +36,7 @@ class _MaterialRowState extends State<MaterialRow> {
       children: [
         PressScale(
           child: InkWell(
-            onTap: () {
-              final box = context.findRenderObject() as RenderBox;
-              if (widget.onOpenFrom != null && !widget.selectionMode) {
-                widget.onOpenFrom!(box.localToGlobal(Offset.zero) & box.size);
-              } else {
-                widget.onOpen();
-              }
-            },
+            onTap: widget.onOpen,
             onLongPress: widget.onSelect ?? widget.onMore,
             child: Padding(
               padding: const EdgeInsets.fromLTRB(22, 17, 10, 17),

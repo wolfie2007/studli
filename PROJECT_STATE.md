@@ -1,7 +1,7 @@
 # Studli — Master Project State & System Architecture
 
-**Last Updated:** 2026-10-18  
-**Status:** Unified Illustration Visuals & Light/Dark Mode Palette Alignment complete. Overhauled the entire visual asset suite (`screen-02-0.svg`, `screen-03-0.svg`, `screen-04-0.svg`, `screen-05-0.svg`, `screen-06-0.svg`, `screen-07-0.svg`, `studli-classroom-onboarding.svg`, `screen-18-1.svg`, `screen-20-1.svg`) strictly adhering to the approved Screen 9 tactile design language (`studli-empty-images.svg` archetype): removed all muddy peach/salmon background blobs (`#FBECE5`, `#F8D8CB`), preserved the organic pressure-drawn linework, added the signature tilted dashed card wireframe with vibrant coral `+` backdrop, and mapped all fills to warm paper `#fffdf9`, base/shadow to `#e9e7e1`, contours to `#111111`, and accents to coral `#e5472b`. Wired dynamic dual-mode vector color mapping across `StoryArt` and `ThemedStudliArt` in `lib/ui/design.dart` for flawless Light & Dark mode rendering. Gold-standard subject empty states (`studli-empty-*.svg`) and tea cup deferred visual (`icon-tea.svg`) strictly preserved untouched. All 86 tests pass; `flutter analyze` 0 issues.
+**Last Updated:** 2026-10-19  
+**Status:** Navigation lens pass complete (Session 32). The nav bar's inner selection capsule is now pixel-aligned to its icon (one shared cell grid for icons, painted lens and tap bins), drawn as an Apple **continuous superellipse** (`ui.RSuperellipse`) instead of a pure stadium, and morphed by a speed-chasing spring (leading "drop" bias, volume squash, edge-clamped so it never clips). On press the lens stays put (pressed icon sinks, lens swells in place) and glides to the new tab only on release; the drag gate is a custom 6 px horizontal-intent test with per-tab haptic ticks, and the outer press cushion is subtler. Outer frosted capsule/clipper unchanged. Prior session: end-to-end motion smoothness — removed the `ContainerRoute` peephole transition, routed every push through the platform fade-forwards transition with a transparent fallback, rebuilt the cold launch (instant `runApp`, no full-screen launch `Opacity`, instant header monogram), deferred the PDF engine until the reader arrival finishes, and fixed the double checkbox haptic. `flutter analyze` 0 issues; all 86 tests pass; nav geometry verified pixel-exact on `emulator-5554`.
 **Target Platform:** Flutter (Android 14+ / iOS / Desktop)  
 **Package ID:** `app.studylibrary.study_library`  
 **Location:** `D:\APP`
@@ -38,7 +38,7 @@ lib/
 │   └── sync_service.dart           # Robust bounded-concurrency download/import engine
 └── ui/
     ├── design.dart                # Scheme, typography, StudliNav, static StoryArt + tap doodles
-    ├── motion.dart                # Spring simulations, PressScale, LivingInkCheckbox, ContainerRoute
+    ├── motion.dart                # Spring simulations, PressScale, LivingInkCheckbox, haptic vocabulary
     ├── library_shell.dart         # Root shell, reorderable bookshelf, bottom-sheet lifecycle
     ├── book_shelf.dart            # Custom sliver reorderable book spine collection
     ├── subject_book.dart          # Organic hand-drawn book spine card with item count badge
@@ -787,6 +787,54 @@ adb -s emulator-5554 pull /sdcard/screen.png "D:\APP\screenshots\<screen_name>.p
 - **Quality Gates & Verification:**
   - `flutter analyze`: **0 issues**.
   - `flutter test`: **86/86 tests passing (100% green)**.
+
+### Session 31: End-to-End Motion Smoothness & Launch Pass
+
+**Scope:** Make the whole app feel simple and buttery from first frame to file open; remove the peephole page transition and the launch-time opacity layer, and fix the double checkbox haptic. No new decorative motion.
+
+- **Root Causes Diagnosed:**
+  - **Peephole route:** `ContainerRoute` grew an opaque, rounded, shadowed rectangle from the tapped bounds and kept the destination transparent for the first `Motion.containerReveal` (35%) of the grow, then clipped it in an `OverflowBox` (a mask), not a scale. On device this read as a blank white rounded rectangle at the book slot, the book vanishing, then the page fading in — the cover never travelled.
+  - **Launch block:** `main()` awaited `StudliMark.load()` (asset read + JSON parse) before `runApp`, and `ColdLaunch` wrapped the entire live `LibraryShell` in a full-screen `Opacity` driven by the handoff, forcing the whole app to re-composite during arrival.
+  - **Header re-draw:** `HeaderMonogram` animated a 380ms ribbon unfurl on top of the launch handoff.
+  - **Double haptic:** the checklist row fired `Haptics.checkbox` from both `CheckStrike` and the decorative `LivingInkCheckbox` on the same state change.
+  - **Reader jank:** pdfrx mounted on the first pushed frame, parsing on the same thread that drove the route animation.
+
+- **Craft & Architectural Implementation:**
+  - **One page transition everywhere:** Deleted `ContainerRoute`, `_ContainerTransform`, `onOpenFrom` plumbing (library rows, search result cards) and the container motion tokens. Subjects, files, notes, imports and search opens now use plain `MaterialPageRoute`, which the app theme already maps to Android U fade-forwards + predictive back. `StudliPageTransitions` now passes a transparent `fallbackColor` so the fallback never paints an opaque sheet behind the outgoing page (fixes the ListTile ink assertion and the hidden-under-sheet feel).
+  - **Cold launch rebuilt:** `runApp` is immediate; the brand vector warms in the background. The live shell mounts and is fully visible under an opaque paper sheet, so it is never opacity-scrimmed. Handoff shortened (brand beat 140ms, travel 360ms), then the sheet dissolves under a 180ms veil while the real header mark takes over. `HeaderMonogram` draws the complete mark immediately.
+  - **Reader engine timing:** pdfrx now mounts when the reader route's arrival animation completes (or immediately when already settled/reduced), with the paper skeleton covering the short wait. Listener is detached on dispose.
+  - **Haptics:** only the interactive control buzzes; `CheckStrike` and a `LivingInkCheckbox` with `onChanged == null` stay silent even though `LivingInkCheckbox` still owns its tick when interactive.
+
+- **Quality Gates & Verification:**
+  - `flutter analyze`: **0 issues**.
+  - `flutter test`: **86/86 tests passing**; `cold_launch_test.dart` asserts the mark travels and lands, and `motion_test.dart` asserts the page route builds **no** `OverflowBox`/`ClipRRect` peephole.
+  - **Emulator (profile, `Studli_QA`, software GPU):** cold `am start -W` **5.4s** (was 7.9s after install); `Skipped 85/102 frames` only during engine+first-build startup; **zero** skipped frames on subject open and on file (PDF) open; no Flutter/RenderFlex/ListTile errors in logcat. Screenshots: `screenshots/fix-library.png`, `fix-subject.png`, `fix-reader.png`.
+
+---
+
+### Session 32: Navigation Lens Geometry, Continuous-Squircle Shape & Liquid Morph
+
+**Scope:** Upgrade the nav bar's inner selection lens only — fix the off-centre/mis-shaped indicator, adopt Apple's continuous (superellipse) corner, and rebuild the liquid morph, press feedback, touch intent and haptics — in `lib/ui/nav_bar.dart` + `lib/ui/motion.dart`. The outer frosted capsule and its shared clipper are untouched (so the reader chrome is unaffected). No new decorative motion.
+
+- **Root Causes Diagnosed:**
+  - **Off-centre lens:** the icons `Row` used `Expanded` centres (`(i + .5)·W/4`) while the lens used its own cell grid (`(W − 2·inset)/4`) with a different origin, leaving the pill ~2.6 px off the icon centre (the reported "misaligned under the selected tab").
+  - **Wrong shape:** the lens was a pure `RRect` stadium — an abrupt circle→line tangent — not the soft-shouldered continuous corner iOS 26 uses.
+  - **Clipped at the end tabs:** a forward-stretched lens on tab 0/3 could poke past the bar's safe width and be flat-clipped by `StudliFrost`'s `ClipPath`.
+  - **Coarse touch:** the drag gate used `kTouchSlop` (18) with no direction guard, so a mostly-vertical press could hijack the pager.
+  - **Flat morph:** stretch was a direct `|v|·0.075` clamp with no spring, so it appeared/disappeared abruptly instead of overshooting and relaxing.
+
+- **Craft & Architectural Implementation (`nav_bar.dart`):**
+  - **One geometry for icons and lens:** the icons row is now wrapped in `Padding(horizontal: _indicatorInset)` and both the painted centre and the tap bins derive from the same `cell = (W − 2·inset)/4` grid — the lens centre now lands **pixel-perfect** under the active icon (measured 68.5 px icon vs 69 px lens centre on `emulator-5554`).
+  - **Continuous squircle lens:** added `_indicatorPath()` built on Flutter's engine primitive `ui.RSuperellipse` (`Path.addRSuperellipse`) — the `.continuous` corner style. `tailShrink` + `dir` tighten only the trailing end while gliding (the leading-heavy "drop"); at rest it is a symmetric continuous capsule.
+  - **Spring-chased liquid morph:** new `_stretch` spring (`Motion.navStretch = withDurationAndBounce(280 ms, bounce .28)`) chases `|v|·Motion.navStretchGain`, so the lens keeps elongating a beat after arrival and settles with a soft wobble. Elongation is capped at `cell·.24` with volume-preserving squash (`height·(1 − .12·stretch)`) and a forward centre bias (`dir·extra·.42`, with `dir` saturated smoothly). The rect is **clamped inside the bar** so the lens can never be clipped.
+  - **Press feedback, glide on release:** the lens stays put on press — the pressed icon sinks 7% (`_pressedCell`) and the lens swells in place (+6 px width, +3 px height, `_swell`). It glides to the new tab only on release, driven by the pager-following `_pos` spring (no preview jump, no backwards snap).
+  - **Touch intent & haptics:** drag gate lowered to a custom `_dragSlop = 6` with a horizontal-intent guard (`dy > dx` aborts), a `selectionClick()` tick each time the lens crosses a tab, and haptics gated by `MotionScope.hapticsOf`. Reduced motion zeroes stretch/preview and snaps the lens.
+  - **Outer capsule polish:** `navSurfacePressX/Y` retuned to `.006/.018` for a subtler press cushion (outer clipper/shape unchanged).
+- **Quality Gates & Verification:**
+  - `flutter analyze`: **0 issues**.
+  - `flutter test`: **86/86 tests passing** (incl. the nav drag-scrub, flick-projection, reduced-motion and large-text a11y nav tests).
+  - **Emulator (`emulator-5554`, 411×891):** pixel-measured icon centres `68.5 / 159.5 / 250.5 / 341.0` vs lens centre `69` (tab 0) and `341` (tab 3) — within 0.5 px, with symmetric ~11 px end margins; verified release-only behaviour (holding a different tab leaves the lens put, then it glides on release) and mid-drag elongation/squash. Evidence: `screenshots/nav-new-rest.png`.
+- **Deferred Items Unchanged:** Screen 4 illustration, Screen 15 tea cup, Screen 21 wax seal — strictly untouched.
 
 
 

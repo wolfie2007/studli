@@ -5,10 +5,12 @@ import 'design.dart';
 import 'library_shell.dart';
 import 'opening.dart';
 
-/// Cold-launch host. Presents the intact Studli mark and wordmark while the
-/// store and indexer initialise, then carries the mark into the real Library
-/// header as the interface arrives. The handoff runs once per genuine cold
-/// launch and never blocks an app that is already ready.
+/// Cold-launch host. Presents the intact Studli mark and wordmark over an
+/// opaque paper sheet while the store and indexer initialise, then carries the
+/// mark into the real Library header and dissolves the sheet. The shell is
+/// mounted and fully visible underneath the whole time, so the interface is
+/// never wrapped in an animating opacity layer that would force it to
+/// re-composite every frame.
 class ColdLaunch extends StatefulWidget {
   final LibraryStore? store;
   final LibraryIndexer? indexer;
@@ -17,10 +19,9 @@ class ColdLaunch extends StatefulWidget {
   State<ColdLaunch> createState() => _ColdLaunchState();
 }
 
-enum _Phase { brand, handoff, done }
+enum _Phase { brand, handoff, fading, done }
 
-class _ColdLaunchState extends State<ColdLaunch>
-    with TickerProviderStateMixin {
+class _ColdLaunchState extends State<ColdLaunch> with TickerProviderStateMixin {
   final _brandKey = GlobalKey();
   _Phase _phase = _Phase.brand;
   bool _ready = false;
@@ -31,22 +32,21 @@ class _ColdLaunchState extends State<ColdLaunch>
   Rect? _headerRect;
   late final AnimationController _entrance;
   late final AnimationController _handoff;
+  late final AnimationController _veil;
 
   @override
   void initState() {
     super.initState();
-    _entrance = AnimationController(
-      vsync: this,
-      duration: Motion.launchBrand,
-    );
-    _handoff = AnimationController(
-      vsync: this,
-      duration: Motion.launchHandoff,
-    );
+    _entrance = AnimationController(vsync: this, duration: Motion.launchBrand);
+    _handoff = AnimationController(vsync: this, duration: Motion.launchHandoff);
+    _veil = AnimationController(vsync: this, duration: Motion.handoff);
     _entrance.addStatusListener((status) {
       if (status == AnimationStatus.completed) _maybeStartHandoff();
     });
     _handoff.addStatusListener((status) {
+      if (status == AnimationStatus.completed) _afterHandoff();
+    });
+    _veil.addStatusListener((status) {
       if (status == AnimationStatus.completed) _finish();
     });
     _ready = widget.store != null && widget.indexer != null;
@@ -115,6 +115,20 @@ class _ColdLaunchState extends State<ColdLaunch>
     }
   }
 
+  /// The mark has landed in the header slot. Reveal the real header mark and
+  /// dissolve the paper sheet, so the handoff ends with the live header instead
+  /// of a copy of it.
+  void _afterHandoff() {
+    if (!mounted || _phase != _Phase.handoff) return;
+    HeaderMonogram.reveal.value = 1;
+    if (_reduced) {
+      _finish();
+      return;
+    }
+    setState(() => _phase = _Phase.fading);
+    _veil.forward(from: 0);
+  }
+
   void _finish() {
     if (!mounted || _phase == _Phase.done) return;
     HeaderMonogram.reveal.value = 1;
@@ -125,6 +139,7 @@ class _ColdLaunchState extends State<ColdLaunch>
   void dispose() {
     _entrance.dispose();
     _handoff.dispose();
+    _veil.dispose();
     super.dispose();
   }
 
@@ -133,96 +148,95 @@ class _ColdLaunchState extends State<ColdLaunch>
     backgroundColor: Theme.of(context).colorScheme.surface,
     body: Stack(
       children: [
-        if (_ready) _appLayer(),
-        if (_phase != _Phase.done) _brandLayer(),
+        if (_ready)
+          LibraryShell(store: widget.store!, indexer: widget.indexer!),
+        if (_phase != _Phase.done) Positioned.fill(child: _brandLayer()),
       ],
     ),
   );
 
-  Widget _appLayer() => AnimatedBuilder(
-    animation: _handoff,
-    child: LibraryShell(store: widget.store!, indexer: widget.indexer!),
-    builder: (context, child) {
-      final t = Motion.easeOut.transform(_handoff.value.clamp(0.0, 1.0));
-      return Opacity(
-        opacity: t,
-        child: child,
-      );
-    },
-  );
-
-  Widget _brandLayer() => Positioned.fill(
-    child: IgnorePointer(
-      child: Center(
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            AnimatedBuilder(
-              animation: Listenable.merge([_entrance, _handoff]),
-              child: KeyedSubtree(
-                key: _brandKey,
-                child: const StudliMark(size: 160),
-              ),
-              builder: (context, child) {
-                final e = _reduced
-                    ? 1.0
-                    : Motion.easeOut.transform(
-                        _entrance.value.clamp(0.0, 1.0),
-                      );
-                var offset = Offset(0, 6 * (1 - e));
-                var scale = 1.0;
-                var opacity = e;
-                if (_phase == _Phase.handoff) {
-                  final t = Motion.easeOut.transform(
-                    _handoff.value.clamp(0.0, 1.0),
-                  );
-                  if (_brandRect != null && _headerRect != null) {
-                    offset += (_headerRect!.center - _brandRect!.center) * t;
-                    scale = 1 + (_headerRect!.width / _brandRect!.width - 1) * t;
-                  } else {
-                    // No header slot (e.g. first-run onboarding): dissolve in place.
-                    opacity *= 1 - t;
+  Widget _brandLayer() => AnimatedBuilder(
+    animation: _veil,
+    builder: (context, child) =>
+        Opacity(opacity: 1 - _veil.value.clamp(0.0, 1.0), child: child),
+    child: ColoredBox(
+      color: Theme.of(context).colorScheme.surface,
+      child: IgnorePointer(
+        child: Center(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              AnimatedBuilder(
+                animation: Listenable.merge([_entrance, _handoff]),
+                child: KeyedSubtree(
+                  key: _brandKey,
+                  child: const StudliMark(size: 160),
+                ),
+                builder: (context, child) {
+                  final e = _reduced
+                      ? 1.0
+                      : Motion.easeOut.transform(
+                          _entrance.value.clamp(0.0, 1.0),
+                        );
+                  var offset = Offset(0, 6 * (1 - e));
+                  var scale = 1.0;
+                  var opacity = e;
+                  if (_phase != _Phase.brand) {
+                    final t = Motion.easeOut.transform(
+                      _handoff.value.clamp(0.0, 1.0),
+                    );
+                    if (_brandRect != null && _headerRect != null) {
+                      offset += (_headerRect!.center - _brandRect!.center) * t;
+                      scale =
+                          1 + (_headerRect!.width / _brandRect!.width - 1) * t;
+                    } else {
+                      // No header slot (first-run onboarding): dissolve in place.
+                      opacity *= 1 - t;
+                    }
                   }
-                }
-                return Opacity(
-                  opacity: opacity,
-                  child: Transform.translate(
-                    offset: offset,
-                    child: Transform.scale(
-                      scale: scale,
-                      alignment: Alignment.center,
+                  return Opacity(
+                    opacity: opacity,
+                    child: Transform.translate(
+                      offset: offset,
+                      child: Transform.scale(
+                        scale: scale,
+                        alignment: Alignment.center,
+                        child: child,
+                      ),
+                    ),
+                  );
+                },
+              ),
+              const SizedBox(height: 18),
+              AnimatedBuilder(
+                animation: _handoff,
+                builder: (context, child) {
+                  final t = const Interval(
+                    0.0,
+                    0.6,
+                    curve: Curves.easeIn,
+                  ).transform(_handoff.value.clamp(0.0, 1.0));
+                  return Opacity(
+                    opacity: 1 - t,
+                    child: Transform.translate(
+                      offset: Offset(0, -4 * t),
                       child: child,
                     ),
+                  );
+                },
+                child: Text(
+                  'studli',
+                  style: TextStyle(
+                    fontFamily: 'Cabinet Grotesk',
+                    fontSize: 44,
+                    fontWeight: FontWeight.w800,
+                    letterSpacing: -1.2,
+                    color: Theme.of(context).colorScheme.onSurface,
                   ),
-                );
-              },
-            ),
-            const SizedBox(height: 18),
-            AnimatedBuilder(
-              animation: _handoff,
-              builder: (context, child) {
-                final t = const Interval(0.0, 0.6, curve: Curves.easeIn)
-                    .transform(_handoff.value.clamp(0.0, 1.0));
-                return Opacity(
-                  opacity: 1 - t,
-                  child: Transform.translate(
-                    offset: Offset(0, -4 * t),
-                    child: child,
-                  ),
-                );
-              },
-              child: Text(
-                'studli',
-                style: TextStyle(
-                  fontFamily: 'Cabinet Grotesk',
-                  fontSize: 44,
-                  fontWeight: FontWeight.w800,
-                  letterSpacing: -1.2,
-                  color: Theme.of(context).colorScheme.onSurface,
                 ),
               ),
-            ),
-          ],
+            ],
+          ),
         ),
       ),
     ),

@@ -393,16 +393,9 @@ class _LibraryShellState extends State<LibraryShell>
     shareRoutes++;
     final current = List<IncomingFile>.from(pending);
     try {
-      final screen = MediaQuery.sizeOf(context);
       await Navigator.push(
         context,
-        ContainerRoute(
-          sourceBounds: Rect.fromLTWH(
-            20,
-            screen.height - 96,
-            screen.width - 40,
-            76,
-          ),
+        MaterialPageRoute(
           builder: (_) => ImportPage(
             store: widget.store,
             files: current,
@@ -887,11 +880,8 @@ Future<void> addMaterial(
                   trailing: const SketchIcon(Sketch.arrow, size: 20),
                   onTap: () {
                     if (entry.$1 == 'note') {
-                      final box = rowContext.findRenderObject() as RenderBox;
                       Navigator.of(rowContext).pushReplacement(
-                        ContainerRoute(
-                          sourceBounds:
-                              box.localToGlobal(Offset.zero) & box.size,
+                        MaterialPageRoute(
                           builder: (_) => NoteEditorPage(
                             store: store,
                             subjectId: subjectId,
@@ -1225,10 +1215,8 @@ class _LibraryHomeState extends State<LibraryHome>
                     children: [
                       Text(
                         subject.name,
-                        style:
-                            Theme.of(context).textTheme.titleMedium?.copyWith(
-                              fontWeight: FontWeight.w700,
-                            ),
+                        style: Theme.of(context).textTheme.titleMedium
+                            ?.copyWith(fontWeight: FontWeight.w700),
                         maxLines: 1,
                         overflow: TextOverflow.ellipsis,
                       ),
@@ -1306,15 +1294,10 @@ class _LibraryHomeState extends State<LibraryHome>
     if (openingSubject || !mounted) return;
     openingSubject = true;
     FocusManager.instance.primaryFocus?.unfocus();
-    final render = bookKeys[s.id]?.currentContext?.findRenderObject();
-    final source = render is RenderBox && render.hasSize
-        ? render.localToGlobal(Offset.zero) & render.size
-        : const Rect.fromLTWH(24, 120, 320, 72);
     try {
       await Navigator.push(
         context,
-        ContainerRoute(
-          sourceBounds: source,
+        MaterialPageRoute(
           settings: RouteSettings(name: '/subject/${s.id}'),
           builder: (_) => MaterialsList(
             store: store,
@@ -2211,17 +2194,6 @@ class _MaterialsListState extends State<MaterialsList> {
                     child: MaterialRow(
                       key: ValueKey(item.id),
                       item: item,
-                      onOpenFrom: (rect) => Navigator.push(
-                        context,
-                        ContainerRoute(
-                          sourceBounds: rect,
-                          builder: (_) => ReaderPage(
-                            store: widget.store,
-                            indexer: widget.indexer,
-                            item: item,
-                          ),
-                        ),
-                      ),
                       selected: selected.contains(item.id),
                       selectionMode: selected.isNotEmpty,
                       onSelect: () {

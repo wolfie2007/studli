@@ -205,7 +205,13 @@ ThemeData libraryTheme(Brightness brightness) {
 }
 
 class StudliPageTransitions extends PredictiveBackPageTransitionsBuilder {
-  const StudliPageTransitions();
+  /// The fallback (non-gesture) transition is Android U's fade-forwards. Its
+  /// default background paints an opaque [ColoredBox] behind the outgoing page
+  /// for the length of a push, which both hides that page's ink and trips
+  /// Flutter's ListTile background assertion. Studli pages already own an
+  /// opaque paper surface, so a transparent fallback keeps the calm cross-fade
+  /// without the extra sheet. Predictive back gestures are unaffected.
+  const StudliPageTransitions() : super(fallbackColor: Colors.transparent);
   @override
   Duration get transitionDuration => Motion.spatial;
   @override
@@ -724,17 +730,11 @@ class EmptyState extends StatelessWidget {
         if (art != null)
           Center(child: art!)
         else if (icon == Sketch.book)
-          const Center(
-            child: ThemedStudliArt('screen-18-1', height: 180),
-          )
+          const Center(child: ThemedStudliArt('screen-18-1', height: 180))
         else if (icon == Sketch.heart)
-          const Center(
-            child: ThemedStudliArt('screen-20-1', height: 180),
-          )
+          const Center(child: ThemedStudliArt('screen-20-1', height: 180))
         else if (icon == Sketch.search)
-          const Center(
-            child: ThemedStudliArt('screen-04-0', height: 180),
-          )
+          const Center(child: ThemedStudliArt('screen-04-0', height: 180))
         else
           Padding(
             padding: const EdgeInsets.only(bottom: 24),
@@ -798,8 +798,6 @@ class SearchEntry extends StatelessWidget {
 
 /// The tab bar itself lives in `nav_bar.dart` — `StudliNav`, `StudliFrost`
 /// and friends are exported from this library for the whole app.
-
-
 
 Future<T?> sheet<T>(BuildContext context, Widget child) async {
   final navigator = Navigator.of(context);

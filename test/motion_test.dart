@@ -426,7 +426,7 @@ void main() {
   testWidgets(
     'predictive Back can repeatedly cancel then commit with the shared dock',
     (tester) async {
-      late ContainerRoute<void> route;
+      late MaterialPageRoute<void> route;
       await tester.pumpWidget(
         MaterialApp(
           theme: libraryTheme(Brightness.light),
@@ -435,8 +435,7 @@ void main() {
               body: Center(
                 child: TextButton(
                   onPressed: () {
-                    route = ContainerRoute<void>(
-                      sourceBounds: const Rect.fromLTWH(24, 200, 300, 80),
+                    route = MaterialPageRoute<void>(
                       builder: (_) => Scaffold(
                         body: const Center(
                           child: SharedElement(
@@ -486,10 +485,8 @@ void main() {
     },
   );
   testWidgets(
-    'container route grows from the source bounds, settles full screen, and '
-    'shrinks back on pop',
+    'page route settles full screen and pops back with no container peephole',
     (tester) async {
-      late ContainerRoute<void> route;
       await tester.pumpWidget(
         MaterialApp(
           theme: libraryTheme(Brightness.light),
@@ -497,14 +494,13 @@ void main() {
             builder: (context) => Scaffold(
               body: Center(
                 child: TextButton(
-                  onPressed: () {
-                    route = ContainerRoute<void>(
-                      sourceBounds: const Rect.fromLTWH(24, 200, 300, 80),
+                  onPressed: () => Navigator.push(
+                    context,
+                    MaterialPageRoute<void>(
                       builder: (_) =>
                           const Scaffold(body: Center(child: Text('Opened'))),
-                    );
-                    Navigator.push(context, route);
-                  },
+                    ),
+                  ),
                   child: const Text('Open'),
                 ),
               ),
@@ -514,48 +510,26 @@ void main() {
       );
       await tester.tap(find.text('Open'));
       await tester.pump();
-      await tester.pump(const Duration(milliseconds: 16));
-      expect(tester.getSize(find.byType(OverflowBox)).height, lessThan(200));
+      await tester.pump(const Duration(milliseconds: 60));
       expect(
-        find.byWidgetPredicate(
-          (w) =>
-              w is ColoredBox &&
-              w.color.a > .01 &&
-              w.color.r == 0 &&
-              w.color.g == 0 &&
-              w.color.b == 0,
-        ),
+        find.byType(OverflowBox),
         findsNothing,
+        reason: 'arriving pages never build the old clipping peephole',
       );
+      expect(find.byType(ClipRRect), findsNothing);
       await tester.pumpAndSettle();
-      expect(tester.getSize(find.byType(OverflowBox)), const Size(800, 600));
+      expect(find.text('Opened'), findsOneWidget);
       tester.state<NavigatorState>(find.byType(Navigator)).pop();
       await tester.pump();
-      await tester.pump(const Duration(milliseconds: 180));
-      expect(tester.getSize(find.byType(OverflowBox)).height, lessThan(400));
-      await tester.pump(const Duration(milliseconds: 20));
-      expect(
-        tester
-            .widget<Opacity>(
-              find
-                  .ancestor(
-                    of: find.text('Opened'),
-                    matching: find.byType(Opacity),
-                  )
-                  .first,
-            )
-            .opacity,
-        1,
-        reason: 'a pop keeps the page solid until the sheet is nearly closed',
-      );
+      await tester.pump(const Duration(milliseconds: 60));
+      expect(find.byType(OverflowBox), findsNothing);
+      expect(find.text('Opened'), findsOneWidget);
       await tester.pumpAndSettle();
       expect(find.text('Opened'), findsNothing);
       expect(tester.takeException(), isNull);
     },
   );
-  testWidgets('container route degrades to a plain fade in the lite tier', (
-    tester,
-  ) async {
+  testWidgets('page route still arrives under the lite tier', (tester) async {
     await tester.pumpWidget(
       MaterialApp(
         theme: libraryTheme(Brightness.light),
@@ -564,16 +538,13 @@ void main() {
           builder: (context) => Scaffold(
             body: Center(
               child: TextButton(
-                onPressed: () {
-                  Navigator.push(
-                    context,
-                    ContainerRoute<void>(
-                      sourceBounds: const Rect.fromLTWH(24, 200, 300, 80),
-                      builder: (_) =>
-                          const Scaffold(body: Center(child: Text('Opened'))),
-                    ),
-                  );
-                },
+                onPressed: () => Navigator.push(
+                  context,
+                  MaterialPageRoute<void>(
+                    builder: (_) =>
+                        const Scaffold(body: Center(child: Text('Opened'))),
+                  ),
+                ),
                 child: const Text('Open'),
               ),
             ),

@@ -189,6 +189,7 @@ class _ReaderPageState extends State<ReaderPage>
   int total = 0;
   bool showFind = false, missing = false, checking = true;
   bool pdfMounted = false, pdfReady = false;
+  Animation<double>? _routeAnimation;
   Timer? debounce;
   int passwordAttempts = 0;
   bool horizontalPages = false;
@@ -205,6 +206,7 @@ class _ReaderPageState extends State<ReaderPage>
       }
     });
   }
+
   late final viewport = AnimationController.unbounded(vsync: this);
   Matrix4? viewportFrom, viewportTo;
   bool viewportPdf = false;
@@ -362,12 +364,36 @@ class _ReaderPageState extends State<ReaderPage>
     });
     widget.store.setSetting('resumeItem', item.id);
     check();
-    // Let the route paint its first paper frame before mounting the native PDF
-    // engine. Pdfrx performs parsing outside Dart; moving its platform object to
-    // compute() would be unsafe and would not remove native initialization.
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (mounted) setState(() => pdfMounted = true);
-    });
+    // Mount the native PDF engine only after the route has finished its
+    // arrival animation. Starting pdfrx on the first pushed frame parsed on the
+    // same thread that drives the page transition and dropped frames; the paper
+    // skeleton covers the short wait instead.
+    WidgetsBinding.instance.addPostFrameCallback((_) => _schedulePdfMount());
+  }
+
+  void _schedulePdfMount() {
+    if (!mounted || pdfMounted) return;
+    final animation = ModalRoute.of(context)?.animation;
+    if (animation == null || !animation.isAnimating) {
+      _mountPdf();
+      return;
+    }
+    _routeAnimation = animation..addStatusListener(_routeStatus);
+  }
+
+  void _routeStatus(AnimationStatus status) {
+    if (status == AnimationStatus.completed) _mountPdf();
+    if (status == AnimationStatus.dismissed) _detachRoute();
+  }
+
+  void _mountPdf() {
+    _detachRoute();
+    if (mounted && !pdfMounted) setState(() => pdfMounted = true);
+  }
+
+  void _detachRoute() {
+    _routeAnimation?.removeStatusListener(_routeStatus);
+    _routeAnimation = null;
   }
 
   void repaint() {
@@ -399,6 +425,7 @@ class _ReaderPageState extends State<ReaderPage>
 
   @override
   void dispose() {
+    _detachRoute();
     WidgetsBinding.instance.removeObserver(this);
     widget.store.itemNotifier(item.id).removeListener(refresh);
     debounce?.cancel();
@@ -861,8 +888,7 @@ class _ReaderPageState extends State<ReaderPage>
           56.0,
           140.0,
         );
-    final chrome =
-        chromeVisible || MediaQuery.accessibleNavigationOf(context);
+    final chrome = chromeVisible || MediaQuery.accessibleNavigationOf(context);
     final statusTop = MediaQuery.paddingOf(context).top;
     measureDock();
     return PopScope(
@@ -1081,13 +1107,15 @@ class _ReaderPageState extends State<ReaderPage>
                                 if (!pdf.isReady) return;
                                 final fit = fitZoom(page);
                                 animateViewport(
-                                  pdf.currentZoom > fit * (1 + Motion.fitTolerance)
+                                  pdf.currentZoom >
+                                          fit * (1 + Motion.fitTolerance)
                                       ? pdf.calcMatrixForFit(pageNumber: page)!
                                       : pdf.calcMatrixFor(
                                           pdf.centerPosition,
                                           zoom:
                                               pdf.currentZoom <=
-                                                  fit * (1 + Motion.fitTolerance)
+                                                  fit *
+                                                      (1 + Motion.fitTolerance)
                                               ? fit * 2
                                               : fit,
                                         ),
@@ -1201,9 +1229,7 @@ class _ReaderPageState extends State<ReaderPage>
                                         ),
                                         PressScale(
                                           child: TextButton(
-                                            onPressed: total == 0
-                                                ? null
-                                                : jump,
+                                            onPressed: total == 0 ? null : jump,
                                             child: Text(
                                               total == 0
                                                   ? 'Opening…'

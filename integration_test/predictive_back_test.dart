@@ -10,7 +10,7 @@ void main() {
   testWidgets('Android native predictive progress, cancellation and commit', (
     tester,
   ) async {
-    late ContainerRoute<void> route;
+    late MaterialPageRoute<void> route;
     await tester.pumpWidget(
       MaterialApp(
         theme: libraryTheme(Brightness.light),
@@ -20,8 +20,7 @@ void main() {
             body: Center(
               child: FilledButton(
                 onPressed: () {
-                  route = ContainerRoute<void>(
-                    sourceBounds: const Rect.fromLTWH(24, 220, 300, 90),
+                  route = MaterialPageRoute<void>(
                     builder: (context) => Scaffold(
                       backgroundColor: tint,
                       appBar: AppBar(

@@ -20,11 +20,25 @@ import 'motion.dart';
 
 const double _barHeight = 64;
 const double _barRadius = 32;
-const double _indicatorInset = 3.5;
 const double _sideMargin = 20;
 const double _maxBarWidth = 460;
 const double _bottomGap = 8;
 const double _blurSigma = 20;
+
+/// Per-cell horizontal breathing room for the sliding lens. Icons and the
+/// lens share this exact inset so the lens centre lands pixel-perfect under
+/// the selected icon (see [StudliNav] geometry note).
+const double _indicatorInset = 4;
+
+/// Vertical breathing room of the lens inside the 64-high bar.
+const double _indicatorInsetY = 6;
+const double _indicatorMinWidth = 54;
+const double _indicatorMaxWidth = 76;
+
+/// Horizontal travel before a press turns into a fly (was `kTouchSlop`, 18).
+/// 6 keeps the lens glued to the finger without turning micro-jitter into a
+/// drag; a vertical-angle guard prevents accidental page scrubs.
+const double _dragSlop = 6;
 
 /// True mathematical capsule & rounded rectangle path:
 /// When [radius] >= rect.height / 2, creates a 100% pristine stadium/capsule
@@ -33,6 +47,43 @@ const double _blurSigma = 20;
 Path _capsulePath(Rect rect, double radius) {
   final r = math.min(radius, rect.height / 2);
   return Path()..addRRect(RRect.fromRectAndRadius(rect, Radius.circular(r)));
+}
+
+/// The sliding lens: a *continuous* rounded superellipse — Flutter's engine
+/// primitive that matches SwiftUI's `.continuous` corner style. Straight edges
+/// bleed into the ends with the soft Apple shoulder instead of the abrupt
+/// circle-to-line tangent of a pure stadium, so the shape reads as one piece
+/// of glass at every width.
+///
+/// [tailShrink] (0..1) tightens only the trailing end while the lens glides,
+/// producing the leading-heavy "drop" of iOS 26 without a custom path. [dir]
+/// is the smoothed travel direction: +1 right, -1 left, 0 at rest.
+Path _indicatorPath(
+  Rect rect,
+  double radius, {
+  double tailShrink = 0,
+  double dir = 0,
+}) {
+  final r = math.min(radius, rect.height / 2);
+  final tail = r * (1 - .26 * tailShrink.clamp(0, 1));
+  final shrink = tailShrink > .01 && dir.abs() > .01;
+  if (!shrink) {
+    return Path()..addRSuperellipse(
+      ui.RSuperellipse.fromRectAndRadius(rect, Radius.circular(r)),
+    );
+  }
+  final leading = Radius.circular(r);
+  final trailing = Radius.circular(tail);
+  final rightHeavy = dir > 0;
+  return Path()..addRSuperellipse(
+    ui.RSuperellipse.fromRectAndCorners(
+      rect,
+      topLeft: rightHeavy ? trailing : leading,
+      bottomLeft: rightHeavy ? trailing : leading,
+      topRight: rightHeavy ? leading : trailing,
+      bottomRight: rightHeavy ? leading : trailing,
+    ),
+  );
 }
 
 class _CapsuleClipper extends CustomClipper<Path> {
@@ -311,8 +362,13 @@ class _StudliNavState extends State<StudliNav>
   final _swell = _NavSpring(0);
   final _pulse = _NavSpring(0);
 
+  /// Chases travel speed on its own livelier spring, so the lens keeps
+  /// elongating a beat after arrival and settles with a soft wobble.
+  final _stretch = _NavSpring(0);
+
   double _pressTarget = 0;
   double _swellTarget = 0;
+  double _stretchTarget = 0;
   double _targetPos = 0;
   double _lastTick = 0;
   double _vIndex = 0;
@@ -321,8 +377,22 @@ class _StudliNavState extends State<StudliNav>
   int? _pointer;
   bool _drag = false;
   double _downX = 0;
+  double _downY = 0;
+  int? _pressedCell;
+  int _lastDragIndex = 0;
   Duration _lastMove = Duration.zero;
   VelocityTracker? _tracker;
+
+  bool get _haptics => MotionScope.hapticsOf(context);
+
+  /// Smoothed travel direction in [-1, 1]; saturates gently near rest.
+  double get _dir {
+    final x = _vIndex / 4.0;
+    return x / (1 + x.abs());
+  }
+
+  int _indexAt(double x) =>
+      ((((x - _indicatorInset) / _cellW).floor())).clamp(0, 3);
 
   @override
   void initState() {
@@ -361,6 +431,9 @@ class _StudliNavState extends State<StudliNav>
       _pos
         ..value = _rest
         ..velocity = 0;
+      _stretch
+        ..value = 0
+        ..velocity = 0;
       _frame.value++;
     } else {
       _wake();
@@ -389,6 +462,8 @@ class _StudliNavState extends State<StudliNav>
       alive = _pos.step(dt, _rest, Motion.smooth) || alive;
       _vIndex = _pos.velocity;
     }
+    _stretchTarget = (_vIndex.abs() * Motion.navStretchGain).clamp(0.0, 1.0);
+    alive = _stretch.step(dt, _stretchTarget, Motion.navStretch) || alive;
     alive = _press.step(dt, _pressTarget, Motion.pressSpring) || alive;
     alive = _swell.step(dt, _swellTarget, Motion.gentle) || alive;
     alive = _pulse.step(dt, 0, Motion.gentle) || alive;
@@ -399,12 +474,16 @@ class _StudliNavState extends State<StudliNav>
   void _onDown(PointerDownEvent e) {
     _pointer = e.pointer;
     _downX = e.localPosition.dx;
+    _downY = e.localPosition.dy;
     _lastMove = e.timeStamp;
     _drag = false;
     _tracker = VelocityTracker.withKind(e.kind)
       ..addPosition(e.timeStamp, e.localPosition);
     _pressTarget = 1;
     _swellTarget = 1;
+    // The lens stays where it is on press; only the icon sinks and the lens
+    // swells. It glides to the new tab on release.
+    _pressedCell = _indexAt(_downX);
     _wake();
   }
 
@@ -412,10 +491,16 @@ class _StudliNavState extends State<StudliNav>
     if (e.pointer != _pointer) return;
     _tracker?.addPosition(e.timeStamp, e.localPosition);
     if (!_drag) {
-      if ((e.localPosition.dx - _downX).abs() < kTouchSlop) return;
+      final dx = (e.localPosition.dx - _downX).abs();
+      final dy = (e.localPosition.dy - _downY).abs();
+      // Wait for a clear horizontal intent; a mostly-vertical press must not
+      // hijack the pager.
+      if (dx < _dragSlop || dy > dx) return;
       _drag = true;
       _pressTarget = 0;
       _swellTarget = 1;
+      _pressedCell = null;
+      _lastDragIndex = _pos.value.round();
       widget.onDragStart?.call();
     }
     final raw = (e.localPosition.dx - _indicatorInset) / _cellW;
@@ -428,6 +513,12 @@ class _StudliNavState extends State<StudliNav>
     if (dt > .0005) _vIndex = (target - _pos.value) / dt;
     _lastMove = e.timeStamp;
     _pos.value = target;
+    // A tick each time the lens crosses a tab — the tactile glide.
+    final idx = target.round();
+    if (idx != _lastDragIndex) {
+      _lastDragIndex = idx;
+      if (_haptics) HapticFeedback.selectionClick();
+    }
     _frame.value++;
     widget.onDragUpdate?.call(target);
   }
@@ -438,18 +529,17 @@ class _StudliNavState extends State<StudliNav>
     _pressTarget = 0;
     _swellTarget = 0;
     if (!_drag) {
-      // Bins of [i, i+1) — a tap anywhere inside a cell selects that cell
+      // Bins of [i, i+1): a tap anywhere inside a cell selects that cell
       // (round() would flip cell centers like 1.5 to the next tab).
-      final index = ((_downX - _indicatorInset) / _cellW)
-          .floor()
-          .clamp(0, 3);
+      final index = _indexAt(_downX);
       if (!_reduced && index == widget.selected) {
         _pulse.velocity = 2.4;
       }
       if (index != widget.selected) {
-        HapticFeedback.selectionClick();
+        if (_haptics) HapticFeedback.selectionClick();
+        widget.onSelected(index);
       }
-      widget.onSelected(index);
+      _pressedCell = null;
       _wake();
       return;
     }
@@ -461,6 +551,7 @@ class _StudliNavState extends State<StudliNav>
     _pointer = null;
     _pressTarget = 0;
     _swellTarget = 0;
+    _pressedCell = null;
     if (_drag) {
       _vIndex = 0;
       _release();
@@ -470,11 +561,13 @@ class _StudliNavState extends State<StudliNav>
   void _release() {
     _drag = false;
     _swellTarget = 0;
+    _pressedCell = null;
     final vPx = _tracker?.getVelocity().pixelsPerSecond.dx ?? 0;
     if (vPx != 0) _vIndex = vPx / _cellW;
-    final projected = (_pos.value + _vIndex * Motion.projection)
-        .round()
-        .clamp(0, 3);
+    final projected = (_pos.value + _vIndex * Motion.projection).round().clamp(
+      0,
+      3,
+    );
     widget.onDragEnd?.call(projected, _vIndex);
     _aim();
     _wake();
@@ -576,11 +669,14 @@ class _StudliNavState extends State<StudliNav>
                 CustomPaint(
                   painter: _IndicatorPainter(
                     pos: _pos,
-                    velocity: () => _vIndex,
+                    stretch: () => _stretch.value,
+                    dir: () => _dir,
                     swell: () => _swell.value,
                     dark: dark,
-                    top: _indicatorInset,
-                    start: scheme.onSurface.withValues(alpha: dark ? .10 : .105),
+                    top: _indicatorInsetY,
+                    start: scheme.onSurface.withValues(
+                      alpha: dark ? .10 : .105,
+                    ),
                     end: scheme.onSurface.withValues(alpha: dark ? .13 : .125),
                     repaint: _frame,
                   ),
@@ -601,30 +697,48 @@ class _StudliNavState extends State<StudliNav>
     final pos = _pos.value;
     final pulse = _pulse.value.clamp(0.0, .2);
     final reduced = _reduced;
-    return Row(
-      children: [
-        for (var i = 0; i < _tabs.length; i++)
-          Expanded(
-            child: Semantics(
-              button: true,
-              selected: i == widget.selected,
-              label: _tabs[i].label,
-              onTap: () => widget.onSelected(i),
-              child: ExcludeSemantics(
-                child: Center(
-                  child: _tabIcon(i, pos, pulse, reduced),
+    final sink = _press.value.clamp(0.0, 1.0);
+    return Padding(
+      // Same inset as the lens cell grid, so each icon sits dead-centre in its
+      // cell and the lens always lands squarely beneath the active icon.
+      padding: const EdgeInsets.symmetric(horizontal: _indicatorInset),
+      child: Row(
+        children: [
+          for (var i = 0; i < _tabs.length; i++)
+            Expanded(
+              child: Semantics(
+                button: true,
+                selected: i == widget.selected,
+                label: _tabs[i].label,
+                onTap: () => widget.onSelected(i),
+                child: ExcludeSemantics(
+                  child: Center(
+                    child: _tabIcon(
+                      i,
+                      pos,
+                      pulse,
+                      reduced,
+                      i == _pressedCell ? sink : 0,
+                    ),
+                  ),
                 ),
               ),
             ),
-          ),
-      ],
+        ],
+      ),
     );
   }
 
-  Widget _tabIcon(int i, double pos, double pulse, bool reduced) {
+  Widget _tabIcon(
+    int i,
+    double pos,
+    double pulse,
+    bool reduced, [
+    double sink = 0,
+  ]) {
     final f = (1 - (pos - i).abs()).clamp(0.0, 1.0);
     return Transform.scale(
-      scale: reduced ? 1.0 : 1 + .06 * f + pulse,
+      scale: reduced ? 1.0 : 1 + .06 * f + pulse - .07 * sink,
       child: _NavBadge(
         badge: i == 1 && widget.searchBadge,
         active: f > .6,
@@ -669,7 +783,7 @@ class _StudliNavState extends State<StudliNav>
                 mainAxisAlignment: MainAxisAlignment.spaceEvenly,
                 children: [
                   _SelectionAction(
-                     icon: Sketch.move,
+                    icon: Sketch.move,
                     label: 'Move',
                     onPressed: actions.onMove,
                   ),
@@ -720,7 +834,8 @@ class _SelectionAction extends StatelessWidget {
 class _IndicatorPainter extends CustomPainter {
   _IndicatorPainter({
     required this.pos,
-    required this.velocity,
+    required this.stretch,
+    required this.dir,
     required this.swell,
     required this.dark,
     required this.top,
@@ -730,7 +845,8 @@ class _IndicatorPainter extends CustomPainter {
   }) : super(repaint: repaint);
 
   final _NavSpring pos;
-  final double Function() velocity;
+  final double Function() stretch;
+  final double Function() dir;
   final double Function() swell;
   final bool dark;
   final double top;
@@ -742,69 +858,67 @@ class _IndicatorPainter extends CustomPainter {
     final p = pos.value.clamp(-.6, 3.6);
     final tabCenter = _indicatorInset + (p + .5) * cell;
 
-    // Resting dimensions: standard comfortable capsule proportion (balanced margins)
-    final baseWidth = math.min(cell - 16.0, 72.0).clamp(56.0, 78.0);
-    final baseHeight = (size.height - top * 2).clamp(46.0, 52.0);
+    // Resting proportions: one balanced capsule per cell.
+    final baseWidth = (cell - 14).clamp(_indicatorMinWidth, _indicatorMaxWidth);
+    final baseHeight = (size.height - top * 2).clamp(36.0, 54.0);
 
-    // Dynamic touch swell
-    final sVal = swell().clamp(0.0, 1.2);
-    final swellW = sVal * 6.0;
-    final swellH = sVal * 2.0;
+    final sVal = swell().clamp(0.0, 1.0);
+    final st = stretch().clamp(0.0, 1.0);
+    final d = dir().clamp(-1.0, 1.0);
 
-    // Directional liquid fluid stretch & morph:
-    // When moving, the pill elongates in the axis of motion, with leading-edge push.
-    final v = velocity();
-    final vAbs = v.abs();
-    final stretch = (vAbs * 0.075).clamp(0.0, Motion.navMaxStretch);
-    final dynamicWidth = baseWidth + swellW + stretch * cell * 0.55;
-    // Subtle volume preservation (squash & stretch)
-    final dynamicHeight = (baseHeight + swellH) * (1.0 - stretch * 0.16);
+    // Liquid morph: elongate along travel, shed height to keep volume, and
+    // push the centre ahead of travel so the lens leads like a falling drop.
+    final extra = math.min(st * cell * .24 + sVal * 6.0, cell * .24 + 6.0);
+    final width = baseWidth + extra;
+    final height = math.min(
+      baseHeight * (1 - .12 * st) + sVal * 3.0,
+      size.height - 2,
+    );
+    final shift = d * extra * .42;
 
-    // Directional bias: front edge leads the motion
-    final vSign = v == 0 ? 0.0 : (v > 0 ? 1.0 : -1.0);
-    final shift = vSign * (stretch * cell * 0.20);
-
+    // Never bleed past the frosted capsule's clipped edge (this is what made
+    // the old lens look cut off on the end tabs).
+    final halfW = width / 2;
+    final cx = (tabCenter + shift).clamp(halfW + 2, size.width - halfW - 2);
     final rect = Rect.fromCenter(
-      center: Offset(tabCenter + shift, size.height / 2),
-      width: dynamicWidth,
-      height: dynamicHeight,
+      center: Offset(cx, size.height / 2),
+      width: width,
+      height: height,
     );
 
-    // True mathematical stadium/capsule (100% round half-circle ends):
-    final rrect = RRect.fromRectAndRadius(
-      rect,
-      Radius.circular(rect.height / 2),
+    final r = height / 2;
+    final path = _indicatorPath(rect, r, tailShrink: st, dir: d);
+    final rim = _indicatorPath(
+      rect.deflate(.4),
+      math.max(r - .4, 0),
+      tailShrink: st,
+      dir: d,
     );
 
     // 1. Soft ink gradient fill:
-    canvas.drawRRect(
-      rrect,
+    canvas.drawPath(
+      path,
       Paint()
-        ..shader = ui.Gradient.linear(
-          rect.topCenter,
-          rect.bottomCenter,
-          [start, end],
-        ),
+        ..shader = ui.Gradient.linear(rect.topCenter, rect.bottomCenter, [
+          start,
+          end,
+        ]),
     );
 
     // 2. Hairline tactile lit rim (physical paper craft):
-    canvas.drawRRect(
-      rrect.deflate(.4),
+    canvas.drawPath(
+      rim,
       Paint()
         ..style = PaintingStyle.stroke
         ..strokeWidth = 0.8
-        ..shader = ui.Gradient.linear(
-          rect.topCenter,
-          rect.bottomCenter,
-          [
-            dark
-                ? Colors.white.withValues(alpha: .12)
-                : Colors.white.withValues(alpha: .48),
-            dark
-                ? Colors.white.withValues(alpha: .02)
-                : Colors.white.withValues(alpha: .12),
-          ],
-        ),
+        ..shader = ui.Gradient.linear(rect.topCenter, rect.bottomCenter, [
+          dark
+              ? Colors.white.withValues(alpha: .12)
+              : Colors.white.withValues(alpha: .48),
+          dark
+              ? Colors.white.withValues(alpha: .02)
+              : Colors.white.withValues(alpha: .12),
+        ]),
     );
   }
 

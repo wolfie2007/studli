@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
@@ -20,13 +22,10 @@ void main() async {
       ], await rootBundle.loadString('assets/fonts/NOTICE.txt'));
     });
   }
-  // Warm the shared brand vector so the first painted frame already has the
-  // mark; the native splash covers this short asset read.
-  try {
-    await StudliMark.load();
-  } catch (_) {
-    // The cold launch falls back to the wordmark only.
-  }
+  // Warm the shared brand vector in the background. Awaiting it here delayed
+  // runApp and the first frame; the cold launch paints the wordmark instantly
+  // and swaps in the mark as soon as this resolves.
+  unawaited(StudliMark.load().catchError((_) => <String, dynamic>{}));
   runApp(const StudyLibraryBootstrap());
 }
 

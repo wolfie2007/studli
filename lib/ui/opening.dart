@@ -24,14 +24,7 @@ class HeaderMonogram extends StatefulWidget {
   State<HeaderMonogram> createState() => _HeaderMonogramState();
 }
 
-class _HeaderMonogramState extends State<HeaderMonogram>
-    with SingleTickerProviderStateMixin {
-  static bool _sessionRevealed = false;
-  late final progress = AnimationController(
-    vsync: this,
-    duration: const Duration(milliseconds: 380),
-    value: _sessionRevealed ? 1.0 : 0.0,
-  );
+class _HeaderMonogramState extends State<HeaderMonogram> {
   Map? data;
 
   @override
@@ -40,35 +33,20 @@ class _HeaderMonogramState extends State<HeaderMonogram>
     _StudliOpeningState.logo.then((value) {
       if (!mounted) return;
       setState(() => data = value);
-      if (_sessionRevealed || Motion.reduced(context)) {
-        progress.value = 1.0;
-        _sessionRevealed = true;
-      } else {
-        _sessionRevealed = true;
-        progress.forward();
-      }
     });
-  }
-
-  @override
-  void dispose() {
-    progress.dispose();
-    super.dispose();
   }
 
   @override
   Widget build(BuildContext context) => ValueListenableBuilder<double>(
     valueListenable: HeaderMonogram.reveal,
-    builder: (context, reveal, child) => Opacity(
-      opacity: reveal.clamp(0.0, 1.0),
-      child: child,
-    ),
+    builder: (context, reveal, child) =>
+        Opacity(opacity: reveal.clamp(0.0, 1.0), child: child),
     child: RepaintBoundary(
       child: SizedBox.square(
         dimension: 44,
         child: data == null
             ? const SizedBox.shrink()
-            : CustomPaint(painter: _HeaderLogoPainter(data!, progress)),
+            : CustomPaint(painter: _HeaderLogoPainter(data!)),
       ),
     ),
   );
@@ -121,34 +99,14 @@ class _StudliMarkState extends State<StudliMark> {
 
 class _HeaderLogoPainter extends CustomPainter {
   final Map data;
-  final Animation<double> progress;
-  _HeaderLogoPainter(this.data, this.progress) : super(repaint: progress);
+  _HeaderLogoPainter(this.data);
 
   @override
   void paint(Canvas canvas, Size size) {
     final logo = _LogoPainter(data, 0);
     canvas.scale(size.width / 160, size.height / 160);
     logo.draw(canvas, data['logo-book'] as List);
-
-    final t = Curves.easeOutCubic.transform(progress.value);
-    if (t > 0) {
-      if (t >= 1.0) {
-        logo.draw(canvas, data['logo-ribbon'] as List);
-      } else {
-        final mask = logo.parse(data['mask'] as String);
-        final partialMask = logo.partial(mask, t);
-        final metrics = partialMask.computeMetrics().toList();
-        if (metrics.isNotEmpty) {
-          final tangent = metrics.last.getTangentForOffset(metrics.last.length);
-          if (tangent != null) {
-            canvas.save();
-            canvas.clipRect(Rect.fromLTWH(0, 0, 160, tangent.position.dy + 20));
-            logo.draw(canvas, data['logo-ribbon'] as List);
-            canvas.restore();
-          }
-        }
-      }
-    }
+    logo.draw(canvas, data['logo-ribbon'] as List);
   }
 
   @override

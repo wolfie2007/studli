@@ -213,7 +213,7 @@ class SearchPageState extends State<SearchPage> {
     }
   }
 
-  Future<void> open(MaterialItem item, {int? page, Rect? origin}) async {
+  Future<void> open(MaterialItem item, {int? page}) async {
     if (!mounted || openingReader) return;
     openingReader = true;
     final hit = results.hits.where((h) => h.item.id == item.id).firstOrNull;
@@ -229,8 +229,7 @@ class SearchPageState extends State<SearchPage> {
       if (!mounted) return;
       await Navigator.push(
         context,
-        ContainerRoute(
-          sourceBounds: origin ?? const Rect.fromLTWH(24, 100, 300, 88),
+        MaterialPageRoute(
           builder: (_) => ReaderPage(
             store: widget.store,
             indexer: widget.indexer,
@@ -628,8 +627,6 @@ class SearchPageState extends State<SearchPage> {
                       page: results.hits[i].pages.firstOrNull,
                     ),
                     onPage: (page) => open(results.hits[i].item, page: page),
-                    onOpenFrom: (rect, page) =>
-                        open(results.hits[i].item, page: page, origin: rect),
                     onFavorite: () => toggleFavoriteWithUndo(
                       context,
                       widget.store,
@@ -796,7 +793,6 @@ class SearchResultCard extends StatefulWidget {
   final SearchHit? hit;
   final VoidCallback onOpen, onFavorite, onMore;
   final ValueChanged<int>? onPage;
-  final void Function(Rect, int?)? onOpenFrom;
   const SearchResultCard({
     super.key,
     required this.store,
@@ -807,7 +803,6 @@ class SearchResultCard extends StatefulWidget {
     required this.onFavorite,
     required this.onMore,
     this.onPage,
-    this.onOpenFrom,
   });
   @override
   State<SearchResultCard> createState() => _SearchResultCardState();
@@ -847,17 +842,8 @@ class _SearchResultCardState extends State<SearchResultCard> {
           );
   }
 
-  void openFrom(BuildContext source, [int? page]) {
-    final box = source.findRenderObject();
-    final rect = box is RenderBox && box.hasSize
-        ? box.localToGlobal(Offset.zero) & box.size
-        : null;
-    if (widget.onOpenFrom != null) {
-      widget.onOpenFrom!(
-        rect ?? const Rect.fromLTWH(24, 100, 300, 88),
-        page == 0 ? null : page,
-      );
-    } else if (page == null || page == 0) {
+  void go(int? page) {
+    if (page == null || page == 0) {
       widget.onOpen();
     } else {
       widget.onPage?.call(page);
@@ -920,9 +906,9 @@ class _SearchResultCardState extends State<SearchResultCard> {
       children: [
         for (final page in pages)
           Builder(
-            builder: (row) => PressScale(
+            builder: (_) => PressScale(
               child: InkWell(
-                onTap: () => openFrom(row, page),
+                onTap: () => go(page),
                 child: Padding(
                   padding: const EdgeInsets.symmetric(vertical: 17),
                   child: Row(
@@ -987,9 +973,9 @@ class _SearchResultCardState extends State<SearchResultCard> {
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           Builder(
-            builder: (row) => PressScale(
+            builder: (_) => PressScale(
               child: InkWell(
-                onTap: () => openFrom(row),
+                onTap: () => go(null),
                 onLongPress: widget.onMore,
                 child: Row(
                   children: [

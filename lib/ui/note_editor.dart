@@ -219,6 +219,7 @@ class _NoteEditorPageState extends State<NoteEditorPage>
             );
             void toggle() {
               if (busy) return;
+              Haptics.checkbox(context);
               body.value = body.value.copyWith(
                 text: body.text.replaceRange(
                   start,
@@ -405,7 +406,9 @@ class _NoteEditorPageState extends State<NoteEditorPage>
             id: widget.item?.id,
             subjectId: subject!,
             title: title.text.trim().isEmpty ? 'Untitled note' : title.text,
-            body: body.text.trim().isEmpty ? 'Attached study images.' : body.text,
+            body: body.text.trim().isEmpty
+                ? 'Attached study images.'
+                : body.text,
             document: document,
             details: widget.item?.details ?? '',
           );
@@ -788,231 +791,228 @@ class _NoteEditorPageState extends State<NoteEditorPage>
     }
   }
 
-  Widget attachmentCard(Map<String, dynamic> a, {required bool isSingle}) =>
-      FutureBuilder<MaterialItem?>(
-        future: attachmentItem(a),
-        builder: (context, snapshot) {
-          final item = snapshot.data;
-          final borderSide = BorderSide(
-            color: Theme.of(context).colorScheme.outline.withValues(alpha: .5),
-            width: 0.8,
-          );
-          if (snapshot.connectionState == ConnectionState.waiting && item == null) {
-            return Container(
-              height: isSingle ? 240 : 200,
-              decoration: BoxDecoration(
-                color: Theme.of(context)
-                    .colorScheme
-                    .surfaceContainerHighest
-                    .withValues(alpha: .3),
-                borderRadius: BorderRadius.circular(16),
-                border: Border.all(
-                  color: borderSide.color,
-                  width: borderSide.width,
-                ),
+  Widget attachmentCard(
+    Map<String, dynamic> a, {
+    required bool isSingle,
+  }) => FutureBuilder<MaterialItem?>(
+    future: attachmentItem(a),
+    builder: (context, snapshot) {
+      final item = snapshot.data;
+      final borderSide = BorderSide(
+        color: Theme.of(context).colorScheme.outline.withValues(alpha: .5),
+        width: 0.8,
+      );
+      if (snapshot.connectionState == ConnectionState.waiting && item == null) {
+        return Container(
+          height: isSingle ? 240 : 200,
+          decoration: BoxDecoration(
+            color: Theme.of(
+              context,
+            ).colorScheme.surfaceContainerHighest.withValues(alpha: .3),
+            borderRadius: BorderRadius.circular(16),
+            border: Border.all(
+              color: borderSide.color,
+              width: borderSide.width,
+            ),
+          ),
+          child: const Center(
+            child: SizedBox(
+              width: 24,
+              height: 24,
+              child: CircularProgressIndicator(strokeWidth: 2),
+            ),
+          ),
+        );
+      }
+      if (item == null) {
+        return Container(
+          height: isSingle ? 120 : 200,
+          padding: const EdgeInsets.all(16),
+          decoration: BoxDecoration(
+            color: Theme.of(
+              context,
+            ).colorScheme.surfaceContainerHighest.withValues(alpha: .3),
+            borderRadius: BorderRadius.circular(16),
+            border: Border.all(
+              color: borderSide.color,
+              width: borderSide.width,
+            ),
+          ),
+          child: Column(
+            mainAxisAlignment: MainAxisAlignment.center,
+            children: [
+              const SketchIcon(Sketch.image, size: 28),
+              const SizedBox(height: 8),
+              Text(
+                a['name'] as String? ?? 'Screenshot unavailable',
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: Theme.of(context).textTheme.bodySmall,
               ),
-              child: const Center(
-                child: SizedBox(
-                  width: 24,
-                  height: 24,
-                  child: CircularProgressIndicator(strokeWidth: 2),
-                ),
+              const SizedBox(height: 8),
+              TextButton(
+                onPressed: busy ? null : () => removeAttachment(a),
+                child: const Text('Remove from note'),
               ),
-            );
-          }
-          if (item == null) {
-            return Container(
-              height: isSingle ? 120 : 200,
-              padding: const EdgeInsets.all(16),
-              decoration: BoxDecoration(
-                color: Theme.of(context)
-                    .colorScheme
-                    .surfaceContainerHighest
-                    .withValues(alpha: .3),
-                borderRadius: BorderRadius.circular(16),
-                border: Border.all(
-                  color: borderSide.color,
-                  width: borderSide.width,
-                ),
-              ),
-              child: Column(
-                mainAxisAlignment: MainAxisAlignment.center,
-                children: [
-                  const SketchIcon(Sketch.image, size: 28),
-                  const SizedBox(height: 8),
-                  Text(
-                    a['name'] as String? ?? 'Screenshot unavailable',
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: Theme.of(context).textTheme.bodySmall,
-                  ),
-                  const SizedBox(height: 8),
-                  TextButton(
-                    onPressed: busy ? null : () => removeAttachment(a),
-                    child: const Text('Remove from note'),
-                  ),
-                ],
-              ),
-            );
-          }
+            ],
+          ),
+        );
+      }
 
-          final imageFile = widget.store.fileFor(item.fileId!);
-          return PressScale(
-            child: Container(
-              decoration: BoxDecoration(
-                borderRadius: BorderRadius.circular(16),
-                border: Border.all(
-                  color: borderSide.color,
-                  width: borderSide.width,
-                ),
-                boxShadow: [
-                  BoxShadow(
-                    color: Colors.black.withValues(alpha: .04),
-                    blurRadius: 8,
-                    offset: const Offset(0, 2),
-                  ),
-                ],
+      final imageFile = widget.store.fileFor(item.fileId!);
+      return PressScale(
+        child: Container(
+          decoration: BoxDecoration(
+            borderRadius: BorderRadius.circular(16),
+            border: Border.all(
+              color: borderSide.color,
+              width: borderSide.width,
+            ),
+            boxShadow: [
+              BoxShadow(
+                color: Colors.black.withValues(alpha: .04),
+                blurRadius: 8,
+                offset: const Offset(0, 2),
               ),
-              child: ClipRRect(
-                borderRadius: BorderRadius.circular(16),
-                child: Stack(
-                  fit: StackFit.passthrough,
-                  children: [
-                    InkWell(
-                      onTap: () => openAttachment(item),
-                      child: SizedBox(
-                        height: isSingle ? 240 : 200,
-                        width: isSingle ? double.infinity : 260,
-                        child: Hero(
-                          tag: 'image:${item.id}',
-                          child: Image(
-                            image: boundedImage(imageFile, maxEdge: 1200),
-                            fit: BoxFit.cover,
-                            errorBuilder: (context, e, stack) => Container(
-                              color: Theme.of(context)
-                                  .colorScheme
-                                  .surfaceContainerHighest,
-                              child: const Center(
-                                child: SketchIcon(Sketch.image, size: 28),
-                              ),
-                            ),
+            ],
+          ),
+          child: ClipRRect(
+            borderRadius: BorderRadius.circular(16),
+            child: Stack(
+              fit: StackFit.passthrough,
+              children: [
+                InkWell(
+                  onTap: () => openAttachment(item),
+                  child: SizedBox(
+                    height: isSingle ? 240 : 200,
+                    width: isSingle ? double.infinity : 260,
+                    child: Hero(
+                      tag: 'image:${item.id}',
+                      child: Image(
+                        image: boundedImage(imageFile, maxEdge: 1200),
+                        fit: BoxFit.cover,
+                        errorBuilder: (context, e, stack) => Container(
+                          color: Theme.of(
+                            context,
+                          ).colorScheme.surfaceContainerHighest,
+                          child: const Center(
+                            child: SketchIcon(Sketch.image, size: 28),
                           ),
                         ),
                       ),
                     ),
-                    Positioned(
-                      top: 8,
-                      right: 8,
-                      child: Row(
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          Container(
-                            decoration: BoxDecoration(
-                              color: Theme.of(context)
-                                  .colorScheme
-                                  .surface
-                                  .withValues(alpha: .85),
-                              shape: BoxShape.circle,
-                            ),
-                            child: IconButton(
-                              tooltip: 'Attachment actions',
-                              constraints: const BoxConstraints(
-                                minWidth: 36,
-                                minHeight: 36,
-                              ),
-                              padding: EdgeInsets.zero,
-                              icon: const SketchIcon(Sketch.more, size: 20),
-                              onPressed: busy ? null : () => attachmentActions(a),
-                            ),
+                  ),
+                ),
+                Positioned(
+                  top: 8,
+                  right: 8,
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Container(
+                        decoration: BoxDecoration(
+                          color: Theme.of(
+                            context,
+                          ).colorScheme.surface.withValues(alpha: .85),
+                          shape: BoxShape.circle,
+                        ),
+                        child: IconButton(
+                          tooltip: 'Attachment actions',
+                          constraints: const BoxConstraints(
+                            minWidth: 36,
+                            minHeight: 36,
                           ),
-                          const SizedBox(width: 6),
-                          Container(
-                            decoration: BoxDecoration(
-                              color: Theme.of(context)
-                                  .colorScheme
-                                  .surface
-                                  .withValues(alpha: .85),
-                              shape: BoxShape.circle,
-                            ),
-                            child: IconButton(
-                              tooltip: 'Remove from note',
-                              constraints: const BoxConstraints(
-                                minWidth: 36,
-                                minHeight: 36,
-                              ),
-                              padding: EdgeInsets.zero,
-                              icon: const Icon(Icons.close_rounded, size: 18),
-                              onPressed: busy ? null : () => removeAttachment(a),
-                            ),
+                          padding: EdgeInsets.zero,
+                          icon: const SketchIcon(Sketch.more, size: 20),
+                          onPressed: busy ? null : () => attachmentActions(a),
+                        ),
+                      ),
+                      const SizedBox(width: 6),
+                      Container(
+                        decoration: BoxDecoration(
+                          color: Theme.of(
+                            context,
+                          ).colorScheme.surface.withValues(alpha: .85),
+                          shape: BoxShape.circle,
+                        ),
+                        child: IconButton(
+                          tooltip: 'Remove from note',
+                          constraints: const BoxConstraints(
+                            minWidth: 36,
+                            minHeight: 36,
                           ),
+                          padding: EdgeInsets.zero,
+                          icon: const Icon(Icons.close_rounded, size: 18),
+                          onPressed: busy ? null : () => removeAttachment(a),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+                Positioned(
+                  left: 0,
+                  right: 0,
+                  bottom: 0,
+                  child: Container(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 12,
+                      vertical: 8,
+                    ),
+                    decoration: BoxDecoration(
+                      gradient: LinearGradient(
+                        begin: Alignment.bottomCenter,
+                        end: Alignment.topCenter,
+                        colors: [
+                          Colors.black.withValues(alpha: .6),
+                          Colors.transparent,
                         ],
                       ),
                     ),
-                    Positioned(
-                      left: 0,
-                      right: 0,
-                      bottom: 0,
-                      child: Container(
-                        padding: const EdgeInsets.symmetric(
-                          horizontal: 12,
-                          vertical: 8,
-                        ),
-                        decoration: BoxDecoration(
-                          gradient: LinearGradient(
-                            begin: Alignment.bottomCenter,
-                            end: Alignment.topCenter,
-                            colors: [
-                              Colors.black.withValues(alpha: .6),
-                              Colors.transparent,
-                            ],
+                    child: Row(
+                      children: [
+                        Expanded(
+                          child: Text(
+                            a['name'] as String? ?? item.title,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: const TextStyle(
+                              color: Colors.white,
+                              fontSize: 12,
+                              fontWeight: FontWeight.w600,
+                            ),
                           ),
                         ),
-                        child: Row(
-                          children: [
-                            Expanded(
-                              child: Text(
-                                a['name'] as String? ?? item.title,
-                                maxLines: 1,
-                                overflow: TextOverflow.ellipsis,
-                                style: const TextStyle(
-                                  color: Colors.white,
-                                  fontSize: 12,
-                                  fontWeight: FontWeight.w600,
-                                ),
-                              ),
-                            ),
-                            const SizedBox(width: 4),
-                            Text(
-                              item.state == 'complete'
-                                  ? 'Text ready'
-                                  : 'Tap to zoom',
-                              style: TextStyle(
-                                color: Colors.white.withValues(alpha: .8),
-                                fontSize: 11,
-                              ),
-                            ),
-                          ],
+                        const SizedBox(width: 4),
+                        Text(
+                          item.state == 'complete'
+                              ? 'Text ready'
+                              : 'Tap to zoom',
+                          style: TextStyle(
+                            color: Colors.white.withValues(alpha: .8),
+                            fontSize: 11,
+                          ),
                         ),
-                      ),
+                      ],
                     ),
-                  ],
+                  ),
                 ),
-              ),
+              ],
             ),
-          );
-        },
+          ),
+        ),
       );
+    },
+  );
 
-  Widget attachment(Map<String, dynamic> a) => attachmentCard(a, isSingle: true);
+  Widget attachment(Map<String, dynamic> a) =>
+      attachmentCard(a, isSingle: true);
 
   Widget attachmentsSection() {
     if (attachments.isEmpty) return const SizedBox.shrink();
     if (attachments.length == 1) {
       return Padding(
         padding: const EdgeInsets.only(top: 20),
-        child: FadeIn(
-          child: attachmentCard(attachments.first, isSingle: true),
-        ),
+        child: FadeIn(child: attachmentCard(attachments.first, isSingle: true)),
       );
     }
     return Padding(
@@ -1024,9 +1024,9 @@ class _NoteEditorPageState extends State<NoteEditorPage>
             children: [
               Text(
                 'Screenshots (${attachments.length})',
-                style: Theme.of(context).textTheme.titleSmall?.copyWith(
-                  fontWeight: FontWeight.w700,
-                ),
+                style: Theme.of(
+                  context,
+                ).textTheme.titleSmall?.copyWith(fontWeight: FontWeight.w700),
               ),
               const Spacer(),
               Text(
@@ -1312,8 +1312,7 @@ class _NoteEditorPageState extends State<NoteEditorPage>
             duration: Motion.time(context, Motion.fast),
             curve: Motion.easeOut,
             padding: EdgeInsets.symmetric(
-              horizontal:
-                  MediaQuery.viewInsetsOf(context).bottom > 0 ? 10 : 20,
+              horizontal: MediaQuery.viewInsetsOf(context).bottom > 0 ? 10 : 20,
               vertical: 8,
             ),
             child: Center(

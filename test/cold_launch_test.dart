@@ -156,7 +156,7 @@ void main() {
     expect(end.center.dx, closeTo(header.center.dx, 1.5));
     expect(end.center.dy, closeTo(header.center.dy, 1.5));
 
-    await tester.pump(const Duration(milliseconds: 40));
+    await tester.pump(const Duration(milliseconds: 220));
     expect(find.byType(StudliMark), findsNothing);
     expect(tester.getRect(find.byKey(HeaderMonogram.headerKey)), header);
     expect(HeaderMonogram.reveal.value, 1);

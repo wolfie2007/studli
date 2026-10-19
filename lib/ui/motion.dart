@@ -20,8 +20,8 @@ abstract final class Motion {
   static const loaderDelay = Duration(milliseconds: 150);
   static const opening = Duration(milliseconds: 1050);
   static const handoff = Duration(milliseconds: 180);
-  static const launchBrand = Duration(milliseconds: 200);
-  static const launchHandoff = Duration(milliseconds: 560);
+  static const launchBrand = Duration(milliseconds: 140);
+  static const launchHandoff = Duration(milliseconds: 360);
   static const illustrationEntrance = Duration(milliseconds: 440);
   static const inkStep = Duration(milliseconds: 333);
   static const teaReaction = Duration(milliseconds: 680);
@@ -30,15 +30,6 @@ abstract final class Motion {
   static const chrome = Duration(milliseconds: 200);
   static const navIn = Duration(milliseconds: 260);
   static const navOut = Duration(milliseconds: 250);
-  static const containerIn = Duration(milliseconds: 300);
-  static const containerOut = Duration(milliseconds: 220);
-  static const containerRadius = 12.0;
-
-  /// Container-route content ramp. Opening: solid once the paper has covered
-  /// this fraction of the grow, so no ghost fragment at t=0. Closing: still
-  /// solid until the paper has shrunk back to this fraction, so a pop shows
-  /// the page receding instead of an empty sheet for most of the shrink.
-  static const containerReveal = .35, containerConceal = .12;
   static const badgeIn = Duration(milliseconds: 180);
   static const badgeOut = Duration(milliseconds: 140);
   static const easeOut = Cubic(.23, 1, .32, 1);
@@ -82,8 +73,16 @@ abstract final class Motion {
   /// always travels the full width. 6% reads as physical paper depth without
   /// looking like a zoom effect (2.5% was imperceptible on a phone).
   static const parallax = .06;
-  static const navSurfacePressX = .008, navSurfacePressY = .014;
-  static const navVelocityStretch = .035, navMaxStretch = .36;
+  static const navSurfacePressX = .006, navSurfacePressY = .018;
+
+  /// Lens morph: travel speed (tabs/second) that fully elongates the capsule,
+  /// and the spring it chases that speed with. `withDurationAndBounce` states
+  /// the perceptual intent (≈280 ms, soft overshoot) instead of raw physics.
+  static const navStretchGain = .075;
+  static final navStretch = SpringDescription.withDurationAndBounce(
+    duration: const Duration(milliseconds: 280),
+    bounce: .28,
+  );
   static bool reduced(BuildContext context) =>
       MediaQuery.disableAnimationsOf(context);
   static Duration time(BuildContext context, Duration duration) =>
@@ -528,7 +527,6 @@ class _CheckStrikeState extends State<CheckStrike>
   void didUpdateWidget(CheckStrike old) {
     super.didUpdateWidget(old);
     if (widget.checked != old.checked) {
-      Haptics.checkbox(context);
       progress.animateTo(
         widget.checked ? 1 : 0,
         duration: Motion.time(context, Motion.base),
@@ -688,7 +686,9 @@ class _LivingInkCheckboxState extends State<LivingInkCheckbox>
       if (!Motion.reduced(context)) {
         bounce.forward(from: 0.0);
       }
-      Haptics.checkbox(context);
+      // Only the interactive control buzzes; a purely decorative reflection
+      // (onChanged == null) stays silent so it cannot double the owner's tick.
+      if (widget.onChanged != null) Haptics.checkbox(context);
     } else {
       stroke.animateTo(
         0,
@@ -1123,125 +1123,6 @@ class SharedElement extends StatelessWidget {
   Widget build(BuildContext context) => HeroMode(
     enabled: !Motion.reduced(context),
     child: Hero(tag: tag, transitionOnUserGestures: false, child: child),
-  );
-}
-
-/// Expands a paper surface from the exact tapped geometry, then reveals the
-/// destination. The surface remains interruptible because it is driven only by
-/// the route animation (including reverse pops).
-class ContainerRoute<T> extends PageRouteBuilder<T> {
-  final Rect sourceBounds;
-  ContainerRoute({
-    required WidgetBuilder builder,
-    required this.sourceBounds,
-    super.settings,
-  }) : super(
-         transitionDuration: Motion.containerIn,
-         reverseTransitionDuration: Motion.containerOut,
-         pageBuilder: (context, animation, secondaryAnimation) =>
-             builder(context),
-         transitionsBuilder: (context, animation, secondaryAnimation, child) =>
-             _ContainerTransform(
-               sourceBounds: sourceBounds,
-               animation: animation,
-               child: child,
-             ),
-       );
-}
-
-class _ContainerTransform extends StatelessWidget {
-  final Rect sourceBounds;
-  final Animation<double> animation;
-  final Widget child;
-  const _ContainerTransform({
-    required this.sourceBounds,
-    required this.animation,
-    required this.child,
-  });
-
-  @override
-  Widget build(BuildContext context) => LayoutBuilder(
-    builder: (context, constraints) => AnimatedBuilder(
-      animation: animation,
-      child: child,
-      builder: (context, child) {
-        if (Motion.reduced(context)) return child!;
-        if (MotionScope.liteOf(context)) {
-          return Opacity(
-            opacity: Motion.easeOut.transform(
-              animation.value.clamp(0.0, 1.0),
-            ),
-            child: child,
-          );
-        }
-        final overlay = Overlay.maybeOf(context)?.context.findRenderObject();
-        final origin = overlay is RenderBox
-            ? overlay.globalToLocal(sourceBounds.topLeft)
-            : sourceBounds.topLeft;
-        final localSource = origin & sourceBounds.size;
-        final target = Offset.zero & constraints.biggest;
-        final t = Motion.emphasized.transform(
-          animation.value.clamp(0.0, 1.0),
-        );
-        final rect = Rect.lerp(localSource, target, t)!;
-        final radius = Motion.containerRadius * (1 - t);
-        final elevation = 10.0 * (1 - t);
-        final maxW = constraints.maxWidth;
-        final maxH = constraints.maxHeight;
-        final alignY = maxH > rect.height
-            ? ((2.0 * (rect.top - 16.0 * (1 - t)) / (maxH - rect.height)) -
-                    1.0)
-                .clamp(-1.0, 1.0)
-            : -1.0;
-        final alignX = maxW > rect.width
-            ? ((2.0 * rect.left / (maxW - rect.width)) - 1.0).clamp(-1.0, 1.0)
-            : 0.0;
-        final ramp = animation.status == AnimationStatus.reverse
-            ? Motion.containerConceal
-            : Motion.containerReveal;
-
-        return Stack(
-          fit: StackFit.expand,
-          children: [
-            Positioned.fromRect(
-              rect: rect,
-              child: Container(
-                decoration: BoxDecoration(
-                  borderRadius: BorderRadius.circular(radius),
-                  boxShadow: [
-                    if (elevation > 0.5)
-                      BoxShadow(
-                        color: Colors.black.withValues(alpha: .12 * (1 - t)),
-                        blurRadius: elevation,
-                        offset: Offset(0, 4 * (1 - t)),
-                      ),
-                  ],
-                ),
-                child: ClipRRect(
-                  borderRadius: BorderRadius.circular(radius),
-                  child: Material(
-                    color: Theme.of(context).scaffoldBackgroundColor,
-                    child: OverflowBox(
-                      alignment: Alignment(alignX, alignY),
-                      minWidth: maxW,
-                      maxWidth: maxW,
-                      minHeight: maxH,
-                      maxHeight: maxH,
-                      child: Opacity(
-                        opacity: Motion.easeOut.transform(
-                          (t / ramp).clamp(0.0, 1.0),
-                        ),
-                        child: RepaintBoundary(child: child!),
-                      ),
-                    ),
-                  ),
-                ),
-              ),
-            ),
-          ],
-        );
-      },
-    ),
   );
 }
 
@@ -1798,9 +1679,9 @@ class _MotionPagerState extends State<MotionPager> {
                               // and the tab we land on slides in from the side
                               // we travelled towards. Everything between them
                               // is off stage, so no carousel sweep.
-                              final u = ((widget.progress.value - jumpFrom!) /
-                                      span)
-                                  .clamp(0.0, 1.0);
+                              final u =
+                                  ((widget.progress.value - jumpFrom!) / span)
+                                      .clamp(0.0, 1.0);
                               distance = i == jumpFrom
                                   ? -span.sign * u
                                   : i == jumpTo

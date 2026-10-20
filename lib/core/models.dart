@@ -100,6 +100,11 @@ class MaterialItem {
     'image' => 'Image',
     _ => 'Note',
   };
+
+  /// The same item with another state, for rows whose state is resolved
+  /// after the list is drawn (L2).
+  MaterialItem withState(String state) =>
+      MaterialItem(Map<String, Object?>.from(data)..['state'] = state);
   String get coverage => switch (state) {
     'missing' => 'Unavailable · Tap to relink',
     'complete' => 'Ready — content searchable',

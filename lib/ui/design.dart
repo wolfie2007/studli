@@ -422,7 +422,19 @@ class _SketchButtonState extends State<SketchButton> {
 class StoryArt extends StatefulWidget {
   final String asset;
   final double? height;
-  const StoryArt(this.asset, {super.key, this.height});
+
+  /// Keeps the drawing's own palette instead of remapping ink, paper and
+  /// neutrals onto the theme. Book covers carry their own ink/paper/orange
+  /// identity: remapping them in dark mode turned an ink cover into a dark
+  /// slab and left its title unreadable (V1).
+  final bool fixedColors;
+
+  const StoryArt(
+    this.asset, {
+    super.key,
+    this.height,
+    this.fixedColors = false,
+  });
 
   /// Only these drawings have a touch discovery mark.
   static const doodleAssets = {'screen-01-0', 'screen-18-1', 'screen-20-1'};
@@ -459,11 +471,13 @@ class _StoryArtState extends State<StoryArt>
         'assets/studli/${widget.asset}.svg',
         height: widget.height,
         fit: BoxFit.contain,
-        colorMapper: _StudliArtColorMapper(
-          inkColor: scheme.onSurface,
-          surfaceColor: scheme.surface,
-          neutralColor: scheme.outline,
-        ),
+        colorMapper: widget.fixedColors
+            ? null
+            : _StudliArtColorMapper(
+                inkColor: scheme.onSurface,
+                surfaceColor: scheme.surface,
+                neutralColor: scheme.outline,
+              ),
       ),
     );
     if (!doodles) return art;

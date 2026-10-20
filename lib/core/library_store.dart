@@ -384,6 +384,12 @@ class LibraryStore extends ChangeNotifier {
     changed();
   });
 
+  /// The materials of a subject (or the whole library).
+  ///
+  /// [verifyFiles] asks the disk whether each file is still there. It is on
+  /// by default because callers that render a single item need the truth.
+  /// Lists pass `false` and probe the disk afterwards with
+  /// [missingFileIds], so a slow card can never hold the list hostage (L2).
   Future<List<MaterialItem>> materials({
     String? subjectId,
     String? type,
@@ -391,6 +397,7 @@ class LibraryStore extends ChangeNotifier {
     int limit = 60,
     int offset = 0,
     String sort = 'added',
+    bool verifyFiles = true,
   }) async {
     final where = ['m.deletedUntil IS NULL'];
     final args = <Object?>[];
@@ -416,6 +423,11 @@ class LibraryStore extends ChangeNotifier {
       'SELECT m.*,s.name AS subjectName,EXISTS(SELECT 1 FROM remote_items r WHERE r.localDocId=m.id AND r.newFlag=1) AS syncNew FROM materials m JOIN subjects s ON s.id=m.subjectId WHERE ${where.join(' AND ')} ORDER BY $order,m.id LIMIT ? OFFSET ?',
       [...args, limit, offset],
     );
+    if (!verifyFiles) {
+      return rows
+          .map((r) => MaterialItem(Map<String, Object?>.from(r)))
+          .toList();
+    }
     return Future.wait(
       rows.map((r) async {
         final data = Map<String, Object?>.from(r);
@@ -426,6 +438,30 @@ class LibraryStore extends ChangeNotifier {
         return MaterialItem(data);
       }),
     );
+  }
+
+  /// Ids of the items whose file has disappeared from this device.
+  ///
+  /// Meant to run *after* the list is on screen: the answer only changes a
+  /// row's label, so it must never sit in front of the first frame (L2).
+  Future<Set<String>> missingFileIds(Iterable<MaterialItem> items) async {
+    final pending = items.where((i) => i.fileId != null).toList();
+    final missing = <String>{};
+    // Small batches: hundreds of parallel stat calls starve the disk the
+    // rest of the app is using.
+    for (var begin = 0; begin < pending.length; begin += 24) {
+      final batch = pending.skip(begin).take(24).toList();
+      final gone = await Future.wait(
+        batch.map((item) async {
+          final exists = await fileFor(item.fileId!).exists();
+          return exists ? null : item.id;
+        }),
+      );
+      for (final id in gone) {
+        if (id != null) missing.add(id);
+      }
+    }
+    return missing;
   }
 
   Future<MaterialItem?> item(String id) async {

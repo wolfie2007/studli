@@ -1186,7 +1186,8 @@ class _LibraryHomeState extends State<LibraryHome>
   }
 
   Future<void> anchoredActions(Subject subject) async {
-    Haptics.pickUp(context);
+    // The lift already buzzed when the book was picked up (M3); a second
+    // buzz here made every long press feel like two events.
     final action = await sheet<String>(
       context,
       Column(
@@ -1206,6 +1207,7 @@ class _LibraryHomeState extends State<LibraryHome>
                         : subject.cover == 'orange'
                         ? 'screen-09d-5'
                         : 'screen-09d-7',
+                    fixedColors: true,
                   ),
                 ),
                 const SizedBox(width: 14),
@@ -1475,8 +1477,17 @@ class _LibraryHomeState extends State<LibraryHome>
                               ),
                             ),
                           ),
-                          child: Text(
-                            'View all ${countLabel(subjects.length, 'subject')}',
+                          // The shelf already shows every subject, so a
+                          // "View all N" row implied hidden content (V3).
+                          // This entry names the action it performs: find one
+                          // subject by name.
+                          child: Row(
+                            mainAxisAlignment: MainAxisAlignment.center,
+                            children: [
+                              AppIcon(AppIcons.search, size: 20),
+                              const SizedBox(width: 8),
+                              const Text('Find a subject'),
+                            ],
                           ),
                         ),
                       ),
@@ -1600,54 +1611,138 @@ class AllSubjectsPage extends StatefulWidget {
 }
 
 class _AllSubjectsPageState extends State<AllSubjectsPage> {
-  String query = '';
+  final query = TextEditingController();
+  late Future<List<Subject>> subjects = widget.store.subjects();
+
   @override
-  Widget build(BuildContext context) => Scaffold(
-    appBar: AppBar(title: const Text('All subjects')),
-    body: ListView(
-      children: [
-        const PageHeading('Your whole shelf.'),
-        Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 24),
-          child: TextField(
-            decoration: const InputDecoration(
-              hintText: 'Find a subject',
-              // Center needs a width factor: without it the wrapper grows to
-              // the 48 slot, stretches the 20px glyph and zeroes the input.
-              prefixIcon: Center(
-                widthFactor: 1,
-                heightFactor: 1,
-                child: AppIcon(AppIcons.search, size: 20),
+  void initState() {
+    super.initState();
+    widget.store.subjectsNotifier.addListener(reload);
+  }
+
+  @override
+  void dispose() {
+    widget.store.subjectsNotifier.removeListener(reload);
+    query.dispose();
+    super.dispose();
+  }
+
+  void reload() {
+    if (!mounted) return;
+    setState(() => subjects = widget.store.subjects());
+  }
+
+  void clearQuery() {
+    query.clear();
+    setState(() {});
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final needle = normalize(query.text);
+    return Scaffold(
+      appBar: AppBar(title: const Text('All subjects')),
+      body: ListView(
+        children: [
+          const PageHeading('Your whole shelf.'),
+          Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 24),
+            child: TextField(
+              controller: query,
+              textInputAction: TextInputAction.search,
+              decoration: InputDecoration(
+                hintText: 'Find a subject',
+                // Center needs a width factor: without it the wrapper grows to
+                // the 48 slot, stretches the 20px glyph and zeroes the input.
+                prefixIcon: const Center(
+                  widthFactor: 1,
+                  heightFactor: 1,
+                  child: AppIcon(AppIcons.search, size: 20),
+                ),
+                prefixIconConstraints: const BoxConstraints(
+                  minWidth: 48,
+                  minHeight: 48,
+                ),
+                // A search that cannot be emptied is a dead end (V2).
+                suffixIcon: needle.isEmpty
+                    ? null
+                    : IconButton(
+                        tooltip: 'Clear search',
+                        icon: const AppIcon(AppIcons.close, size: 20),
+                        onPressed: clearQuery,
+                      ),
               ),
-              prefixIconConstraints: BoxConstraints(
-                minWidth: 48,
-                minHeight: 48,
-              ),
+              onChanged: (v) => setState(() {}),
             ),
-            onChanged: (v) => setState(() => query = v),
           ),
-        ),
-        FutureBuilder<List<Subject>>(
-          future: widget.store.subjects(),
-          builder: (context, snapshot) => Padding(
-            padding: const EdgeInsets.all(24),
-            child: Column(
-              children: [
-                for (final s in (snapshot.data ?? []).where(
-                  (s) => normalize(s.name).contains(normalize(query)),
-                ))
-                  SubjectBook(
-                    subject: s,
-                    compact: true,
-                    onTap: () => widget.onOpen(s),
+          FutureBuilder<List<Subject>>(
+            future: subjects,
+            builder: (context, snapshot) {
+              if (snapshot.hasError) {
+                return EmptyState(
+                  title: 'Your shelf needs another try.',
+                  body: readableError(snapshot.error!),
+                );
+              }
+              if (!snapshot.hasData) {
+                return const Padding(
+                  padding: EdgeInsets.all(24),
+                  child: DelayedLoader(),
+                );
+              }
+              final all = snapshot.data!;
+              if (all.isEmpty) {
+                return EmptyState(
+                  title: 'No subjects yet.',
+                  body:
+                      'Subjects are the shelves your files live on. Make one to start.',
+                  action: PressScale(
+                    child: FilledButton(
+                      onPressed: () async {
+                        await editSubject(context, widget.store);
+                        reload();
+                      },
+                      child: const Text('Create a subject'),
+                    ),
                   ),
-              ],
-            ),
+                );
+              }
+              final matches = all
+                  .where((s) => normalize(s.name).contains(needle))
+                  .toList();
+              if (matches.isEmpty) {
+                return EmptyState(
+                  title: 'No subject matches “${query.text.trim()}”.',
+                  body:
+                      'Try a shorter word, or clear the search to see the whole shelf.',
+                  icon: Sketch.search,
+                  action: PressScale(
+                    child: FilledButton(
+                      onPressed: clearQuery,
+                      child: const Text('Clear search'),
+                    ),
+                  ),
+                );
+              }
+              return Padding(
+                padding: const EdgeInsets.all(24),
+                child: Column(
+                  children: [
+                    for (final s in matches)
+                      SubjectBook(
+                        subject: s,
+                        compact: true,
+                        onTap: () => widget.onOpen(s),
+                      ),
+                  ],
+                ),
+              );
+            },
           ),
-        ),
-      ],
-    ),
-  );
+        ],
+      ),
+    );
+  }
 }
 
 class MaterialsList extends StatefulWidget {
@@ -1753,6 +1848,59 @@ class _SubjectEmptyState extends StatelessWidget {
   }
 }
 
+/// A quiet list skeleton: the shape of the rows that are about to arrive,
+/// so the subject never shows a blank screen while the database answers
+/// (L2).
+class _MaterialsSkeleton extends StatelessWidget {
+  const _MaterialsSkeleton();
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    final bar = Color.alphaBlend(
+      scheme.onSurface.withValues(alpha: .08),
+      scheme.surface,
+    );
+    Widget line(double width, double height) => Container(
+      width: width,
+      height: height,
+      decoration: BoxDecoration(
+        color: bar,
+        borderRadius: BorderRadius.circular(height / 2),
+      ),
+    );
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(22, 8, 22, 0),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          for (var i = 0; i < 6; i++)
+            Padding(
+              padding: const EdgeInsets.symmetric(vertical: 13),
+              child: Row(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  line(24, 24),
+                  const SizedBox(width: 15),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        line(i.isEven ? 168 : 132, 14),
+                        const SizedBox(height: 8),
+                        line(i.isEven ? 104 : 76, 11),
+                      ],
+                    ),
+                  ),
+                ],
+              ),
+            ),
+        ],
+      ),
+    );
+  }
+}
+
 class _FavoriteExit extends StatelessWidget {
   final bool removing;
   final Widget child;
@@ -1818,8 +1966,16 @@ class _MaterialsListState extends State<MaterialsList> {
     final route = chromeRoute;
     final controller = subjectScroll;
     if (scope == null || route == null || controller == null) return;
-    selectionCount.value = selected.length;
     final selecting = selected.isNotEmpty;
+    // The count chip lives in the nav bar, which is a different widget: it
+    // can only be republished outside this build, or the chip lags a
+    // selection behind (it used to be written straight from build()).
+    final count = selected.length;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted && selectionCount.value != count) {
+        selectionCount.value = count;
+      }
+    });
     if (reportedSelection == selecting) return;
     reportedSelection = selecting;
     WidgetsBinding.instance.addPostFrameCallback((_) {
@@ -1830,13 +1986,55 @@ class _MaterialsListState extends State<MaterialsList> {
   }
 
   late Future<List<MaterialItem>> materialsFuture = loadMaterials();
-  Future<List<MaterialItem>> loadMaterials() => widget.store.materials(
-    subjectId: widget.subject?.id,
-    favorites: widget.favorites,
-    type: type,
-    sort: sort,
-    limit: limit,
-  );
+
+  /// Counts loads so the disk probe below belongs to the list on screen.
+  int loadToken = 0;
+  int verifiedToken = -1;
+
+  /// Files that are no longer on this device, resolved after the first frame
+  /// so the list is never held up by the disk (L2).
+  final missing = <String>{};
+
+  Future<List<MaterialItem>> loadMaterials() {
+    loadToken++;
+    // A fresh load re-checks every file, so yesterday's verdict is dropped
+    // (a relinked file must not stay labelled unavailable).
+    missing.clear();
+    return widget.store.materials(
+      subjectId: widget.subject?.id,
+      favorites: widget.favorites,
+      type: type,
+      sort: sort,
+      limit: limit,
+      verifyFiles: false,
+    );
+  }
+
+  /// Asks the disk which files are gone, then updates the affected rows.
+  void verifyFiles(List<MaterialItem> items) {
+    final token = loadToken;
+    unawaited(() async {
+      final gone = await widget.store.missingFileIds(items);
+      if (!mounted || token != loadToken || gone.isEmpty) return;
+      setState(() => missing.addAll(gone));
+    }());
+  }
+
+  /// One gesture, one buzz (M2). Picking the first file lifts the selection
+  /// mode; every later toggle is a tick. The checkbox and the row share this
+  /// path, so neither can buzz twice.
+  void toggleSelection(MaterialItem item) {
+    if (selected.isEmpty) {
+      Haptics.pickUp(context);
+    } else {
+      Haptics.checkbox(context);
+    }
+    setState(
+      () => selected.contains(item.id)
+          ? selected.remove(item.id)
+          : selected.add(item.id),
+    );
+  }
   final collapse = ValueNotifier(0.0);
   final appeared = <String>{};
   final removingFavorites = <String>{};
@@ -2070,7 +2268,16 @@ class _MaterialsListState extends State<MaterialsList> {
     final body = FutureBuilder<List<MaterialItem>>(
       future: materialsFuture,
       builder: (context, snapshot) {
-        if (snapshot.hasData) restoreScrollAfterLoad();
+        if (snapshot.hasData) {
+          restoreScrollAfterLoad();
+          // The disk probe runs once per load, after the list is on screen.
+          if (verifiedToken != loadToken) {
+            verifiedToken = loadToken;
+            WidgetsBinding.instance.addPostFrameCallback((_) {
+              if (mounted) verifyFiles(snapshot.data!);
+            });
+          }
+        }
         final items = (snapshot.data ?? [])
             .where(
               (m) => normalize(m.title).contains(normalize(favoritesQuery)),
@@ -2115,14 +2322,8 @@ class _MaterialsListState extends State<MaterialsList> {
               subtitle: widget.favorites
                   ? '${items.length} saved for quick access'
                   : '${countLabel(currentSubject?.count ?? 0, 'item')}${(currentSubject?.noteCount ?? 0) > 0 ? ' · ${countLabel(currentSubject!.noteCount, 'note')}' : ''}',
-              trailing: widget.favorites
-                  ? null
-                  : SketchButton(
-                      Sketch.add,
-                      label: 'Add material',
-                      onPressed: () =>
-                          widget.onAdd(subjectId: widget.subject?.id),
-                    ),
+              // The app bar keeps the single add affordance (V4): a second
+              // "+" in the heading was the same action twice on one screen.
             ),
             if (widget.favorites)
               Padding(
@@ -2169,10 +2370,7 @@ class _MaterialsListState extends State<MaterialsList> {
                 body: readableError(snapshot.error!),
               )
             else if (!snapshot.hasData)
-              const Padding(
-                padding: EdgeInsets.all(24),
-                child: DelayedLoader(),
-              ),
+              const _MaterialsSkeleton(),
             if (snapshot.hasData) ...[
               for (final (index, item) in items.indexed) ...[
                 if (widget.favorites &&
@@ -2193,7 +2391,9 @@ class _MaterialsListState extends State<MaterialsList> {
                     removing: removingFavorites.contains(item.id),
                     child: MaterialRow(
                       key: ValueKey(item.id),
-                      item: item,
+                      item: missing.contains(item.id)
+                          ? item.withState('missing')
+                          : item,
                       selected: selected.contains(item.id),
                       selectionMode: selected.isNotEmpty,
                       onSelect: () {
@@ -2206,19 +2406,10 @@ class _MaterialsListState extends State<MaterialsList> {
                           );
                           return;
                         }
-                        Haptics.checkbox(context);
-                        setState(
-                          () => selected.contains(item.id)
-                              ? selected.remove(item.id)
-                              : selected.add(item.id),
-                        );
+                        toggleSelection(item);
                       },
                       onOpen: () => selected.isNotEmpty
-                          ? setState(
-                              () => selected.contains(item.id)
-                                  ? selected.remove(item.id)
-                                  : selected.add(item.id),
-                            )
+                          ? toggleSelection(item)
                           : Navigator.push(
                               context,
                               MaterialPageRoute(

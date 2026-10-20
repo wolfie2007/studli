@@ -1,3 +1,5 @@
+import 'dart:isolate';
+
 import 'library_store.dart';
 import 'models.dart';
 
@@ -48,18 +50,23 @@ class SearchEngine {
           [term.length - distance, term.length + distance],
         );
         if (vocabulary.length > 2000) truncated = true;
-        for (final row in vocabulary.take(2000)) {
-          final candidate = row['token'] as String;
-          if (!exact.contains(candidate) &&
-              typoDistance(term, candidate, distance) <= distance) {
-            exact.add(candidate);
-            fuzzy[candidate] = term;
-          }
-          if (exact.length >= 240) {
-            truncated = true;
-            break;
-          }
+        final candidates = vocabulary
+            .take(2000)
+            .map((r) => r['token'] as String)
+            .toList();
+        // Comparing every candidate with the term is the one part of a query
+        // that is genuinely expensive, so it runs off the UI isolate (L1).
+        final matches = await _fuzzyMatches(
+          term: term,
+          known: exact.toList(),
+          candidates: candidates,
+          distance: distance,
+        );
+        for (final token in matches.tokens) {
+          exact.add(token);
+          fuzzy[token] = term;
         }
+        if (matches.truncated) truncated = true;
       }
       expansions[term] = exact.toList();
     }
@@ -241,4 +248,61 @@ class SearchEngine {
 class _Match {
   final Set<int> terms = {};
   final List<Map<String, Object?>> rows = [];
+}
+
+/// The tokens one term matched, and whether the scan hit its ceiling.
+class _FuzzyMatches {
+  final List<String> tokens;
+  final bool truncated;
+  const _FuzzyMatches(this.tokens, this.truncated);
+}
+
+/// Typo matching for one term.
+///
+/// The candidate list can hold two thousand words, and every one of them is
+/// compared with the term: that is the expensive half of a query, so it runs
+/// in a worker isolate and leaves the UI thread free to animate (L1).
+/// Short lists are scored inline: spawning an isolate would cost more than
+/// the comparisons themselves.
+Future<_FuzzyMatches> _fuzzyMatches({
+  required String term,
+  required List<String> known,
+  required List<String> candidates,
+  required int distance,
+}) async {
+  if (candidates.length < 256) {
+    return _scoreFuzzy(term, known, candidates, distance);
+  }
+  try {
+    return await Isolate.run(
+      () => _scoreFuzzy(term, known, candidates, distance),
+    );
+  } catch (_) {
+    // A worker that cannot start must never break the search.
+    return _scoreFuzzy(term, known, candidates, distance);
+  }
+}
+
+/// Pure scoring: no Flutter, no database, safe to run in any isolate.
+_FuzzyMatches _scoreFuzzy(
+  String term,
+  List<String> known,
+  List<String> candidates,
+  int distance,
+) {
+  final seen = known.toSet();
+  final tokens = <String>[];
+  var truncated = false;
+  for (final candidate in candidates) {
+    if (seen.contains(candidate)) continue;
+    if (typoDistance(term, candidate, distance) <= distance) {
+      seen.add(candidate);
+      tokens.add(candidate);
+    }
+    if (seen.length >= 240) {
+      truncated = true;
+      break;
+    }
+  }
+  return _FuzzyMatches(tokens, truncated);
 }

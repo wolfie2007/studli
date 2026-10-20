@@ -103,6 +103,7 @@ class _MotionImageViewerState extends State<MotionImageViewer>
           subjectId: current.subjectId,
           type: 'image',
           limit: 1000,
+          verifyFiles: false,
         );
     if (mounted) setState(() => images = peers);
   }

@@ -644,7 +644,7 @@ Future<void> editTimetableClass(
                       label: Text(_kindName(k)),
                       selected: kind == k,
                       onSelected: (_) {
-                        HapticFeedback.selectionClick();
+                        Haptics.select(context);
                         set(() => kind = k);
                       },
                     ),
@@ -665,7 +665,7 @@ Future<void> editTimetableClass(
                           label: 'Mon–Fri',
                           selected: selectedDays.containsAll([1, 2, 3, 4, 5]) && selectedDays.length == 5,
                           onTap: () {
-                            HapticFeedback.selectionClick();
+                            Haptics.select(context);
                             set(() => selectedDays = {1, 2, 3, 4, 5});
                           },
                         ),
@@ -674,7 +674,7 @@ Future<void> editTimetableClass(
                           label: 'MWF',
                           selected: selectedDays.containsAll([1, 3, 5]) && selectedDays.length == 3,
                           onTap: () {
-                            HapticFeedback.selectionClick();
+                            Haptics.select(context);
                             set(() => selectedDays = {1, 3, 5});
                           },
                         ),
@@ -683,7 +683,7 @@ Future<void> editTimetableClass(
                           label: 'Tue/Thu',
                           selected: selectedDays.containsAll([2, 4]) && selectedDays.length == 2,
                           onTap: () {
-                            HapticFeedback.selectionClick();
+                            Haptics.select(context);
                             set(() => selectedDays = {2, 4});
                           },
                         ),
@@ -701,7 +701,7 @@ Future<void> editTimetableClass(
                       label: Text(timetableDayName(d)),
                       selected: selectedDays.contains(d),
                       onSelected: (selected) {
-                        HapticFeedback.selectionClick();
+                        Haptics.select(context);
                         set(() {
                           if (existing != null) {
                             selectedDays = {d};
@@ -729,7 +729,7 @@ Future<void> editTimetableClass(
                     minutes: startMin,
                     isSelected: pickingTime == 'start',
                     onTap: () {
-                      HapticFeedback.selectionClick();
+                      Haptics.select(context);
                       set(() => pickingTime = pickingTime == 'start' ? null : 'start');
                     },
                   ),
@@ -739,7 +739,7 @@ Future<void> editTimetableClass(
                     minutes: endMin,
                     isSelected: pickingTime == 'end',
                     onTap: () {
-                      HapticFeedback.selectionClick();
+                      Haptics.select(context);
                       set(() => pickingTime = pickingTime == 'end' ? null : 'end');
                     },
                   ),
@@ -840,7 +840,7 @@ Future<void> editTimetableClass(
               // Collapsible bi-weekly pattern
               InkWell(
                 onTap: () {
-                  HapticFeedback.selectionClick();
+                  Haptics.select(context);
                   set(() => showAdvancedWeeks = !showAdvancedWeeks);
                 },
                 borderRadius: BorderRadius.circular(6),
@@ -881,7 +881,7 @@ Future<void> editTimetableClass(
                         label: Text(_weekName(w)),
                         selected: weeks == w,
                         onSelected: (_) {
-                          HapticFeedback.selectionClick();
+                          Haptics.select(context);
                           set(() => weeks = w);
                         },
                       ),
@@ -979,7 +979,7 @@ Future<void> editTimetableClass(
                                     anyAdded = true;
                                     existingClasses = await repo.classes(termId: resolvedTerm);
                                     await syncTimetableReminders(store);
-                                    HapticFeedback.lightImpact();
+                                    if (context.mounted) Haptics.checkbox(context);
                                     name.clear();
                                     set(() {
                                       isSaving = false;

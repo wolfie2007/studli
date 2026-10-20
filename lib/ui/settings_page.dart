@@ -570,7 +570,7 @@ class IndexProgressPage extends StatelessWidget {
       body: ListenableBuilder(
         listenable: listenable,
         builder: (context, _) => FutureBuilder<List<MaterialItem>>(
-          future: store.materials(limit: 100000),
+          future: store.materials(limit: 100000, verifyFiles: false),
           builder: (context, snapshot) {
             final files = (snapshot.data ?? [])
                 .where((m) => m.type != 'note')

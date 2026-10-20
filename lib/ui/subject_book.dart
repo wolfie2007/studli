@@ -19,6 +19,9 @@ class SubjectBook extends StatelessWidget {
   Widget build(BuildContext context) => book(context);
   Widget book(BuildContext context) {
     final large = MediaQuery.textScalerOf(context).scale(18) > 24;
+    // The cover keeps its own palette in both themes (V1), so the label
+    // colour is derived from the cover itself: ink cover -> paper label,
+    // orange and paper covers -> ink label.
     final fg = subject.cover == 'ink' ? paper : ink;
     final asset = subject.cover == 'ink'
         ? 'screen-09a-3'
@@ -43,6 +46,7 @@ class SubjectBook extends StatelessWidget {
                         : subject.cover == 'orange'
                         ? 'screen-09d-5'
                         : 'screen-09d-7',
+                    fixedColors: true,
                   ),
                 ),
           title: Text(
@@ -87,7 +91,7 @@ class SubjectBook extends StatelessWidget {
                   child: Stack(
                     fit: StackFit.expand,
                     children: [
-                      StoryArt(asset),
+                      StoryArt(asset, fixedColors: true),
                       Padding(
                         padding: const EdgeInsets.fromLTRB(40, 8, 78, 10),
                         child: Align(

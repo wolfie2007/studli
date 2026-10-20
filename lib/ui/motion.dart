@@ -128,27 +128,38 @@ class MotionScope extends InheritedWidget {
 /// The app's only haptic vocabulary — five semantic moments. Everything else
 /// stays silent: frequent actions (taps, tabs, typing, navigation) never buzz.
 abstract final class Haptics {
+  /// A tick: checkboxes, favourites, picks, successful saves.
   static Future<void> checkbox(BuildContext context) =>
       _fire(context, HapticKind.light);
+  /// A lift: the start of a drag or long press.
   static Future<void> pickUp(BuildContext context) =>
       _fire(context, HapticKind.medium);
+  /// A settle: the end of a drag or reorder.
   static Future<void> drop(BuildContext context) =>
       _fire(context, HapticKind.light);
+  /// A favourite toggled.
   static Future<void> favorite(BuildContext context) =>
       _fire(context, HapticKind.light);
+  /// A selection changed: chips, day pickers, time pickers.
+  static Future<void> select(BuildContext context) =>
+      _fire(context, HapticKind.selection);
+  /// Something failed.
   static Future<void> error(BuildContext context) =>
       _fire(context, HapticKind.error);
 
   static Future<void> _fire(BuildContext context, HapticKind kind) async {
+    // The user's own switch is the only gate (H3). `accessibleNavigation`
+    // signals switch access / screen readers, not touch feedback, and using
+    // it here silenced every haptic for anyone running TalkBack.
     if (!MotionScope.hapticsOf(context)) return;
-    // Respect the system touch-feedback preference.
-    if (MediaQuery.accessibleNavigationOf(context)) return;
     try {
       switch (kind) {
         case HapticKind.light:
           await HapticFeedback.lightImpact();
         case HapticKind.medium:
           await HapticFeedback.mediumImpact();
+        case HapticKind.selection:
+          await HapticFeedback.selectionClick();
         case HapticKind.error:
           await HapticFeedback.vibrate();
           await Future<void>.delayed(const Duration(milliseconds: 56));
@@ -160,7 +171,7 @@ abstract final class Haptics {
   }
 }
 
-enum HapticKind { light, medium, error }
+enum HapticKind { light, medium, selection, error }
 
 class MotionPagePhysics extends PageScrollPhysics {
   const MotionPagePhysics({super.parent});
@@ -318,9 +329,9 @@ class _PressScaleState extends State<PressScale>
     },
     onPointerUp: (e) {
       if (e.pointer == pointer) {
-        if (widget.child is CheckboxListTile || widget.child is Checkbox) {
-          Haptics.checkbox(context);
-        }
+        // No haptic here: the control that owns the gesture owns the tick
+        // (M2). A checkbox fired once from its own callback and again from
+        // this wrapper, so every selection buzzed twice.
         release();
       }
     },

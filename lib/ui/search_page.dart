@@ -97,7 +97,10 @@ class SearchPageState extends State<SearchPage> {
     }
     if (query.text.trim().isNotEmpty) {
       debounce?.cancel();
-      debounce = Timer(const Duration(milliseconds: 200), run);
+      // A quarter second: long enough that a word is typed, not spelled one
+      // letter at a time, and long enough to keep the scan off the frame
+      // budget (L1).
+      debounce = Timer(const Duration(milliseconds: 250), run);
     }
   }
 
@@ -131,7 +134,9 @@ class SearchPageState extends State<SearchPage> {
     }
     epoch++;
     debounce?.cancel();
-    debounce = Timer(const Duration(milliseconds: 150), () {
+    // The same quarter-second settle as the field's own change handler, so
+    // typing and pasting take the same path (L1).
+    debounce = Timer(const Duration(milliseconds: 250), () {
       limit = 30;
       run();
     });

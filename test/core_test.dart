@@ -302,6 +302,58 @@ void main() {
       expect(await store.undoDelete(exact), isTrue);
     },
   );
+  test(
+    'typo matching still finds a word in a large vocabulary',
+    () async {
+      final id = await store.saveNote(
+        subjectId: subject,
+        title: 'Mitochondria',
+        body: 'Powerhouse of the cell.',
+      );
+      // A vocabulary wide enough to push the scan into its worker isolate.
+      final batch = store.db.batch();
+      for (var i = 0; i < 300; i++) {
+        batch.insert('tokens', {
+          'token': 'filler${i.toString().padLeft(4, '0')}x',
+          'materialId': id,
+          'page': 0,
+          'field': 'details',
+        }, conflictAlgorithm: ConflictAlgorithm.ignore);
+      }
+      await batch.commit(noResult: true);
+      final engine = SearchEngine(store);
+      final hits = await engine.search('mitochondrai');
+      expect(hits.hits.map((h) => h.item.id), contains(id));
+    },
+  );
+  test(
+    'lists can load without touching the disk and still report missing files',
+    () async {
+      final incoming = File('${directory.path}/sheet.png');
+      await incoming.writeAsBytes([
+        0x89, 0x50, 0x4e, 0x47, 13, 10, 26, 10, 0, 0, 0, 0, 1,
+      ]);
+      final id = (await store.importFile(
+        IncomingFile(
+          path: incoming.path,
+          name: 'sheet.png',
+          size: incoming.lengthSync(),
+          type: 'image',
+        ),
+        subjectId: subject,
+        title: 'Sheet',
+      ))!;
+      final fileId = (await store.item(id))!.fileId!;
+      await store.fileFor(fileId).delete();
+      // A list may skip the disk check entirely...
+      final listed = await store.materials(verifyFiles: false);
+      expect(listed.single.state, isNot('missing'));
+      // ...and ask about the files afterwards.
+      expect(await store.missingFileIds(listed), {id});
+      // The checked variant still reports the truth straight away.
+      expect((await store.materials()).single.state, 'missing');
+    },
+  );
   test('invalid subject, empty titles and forged PDFs cannot commit', () async {
     await expectLater(
       store.saveNote(subjectId: 'missing', title: 'Valid', body: 'Body'),

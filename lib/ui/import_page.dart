@@ -357,7 +357,7 @@ class _ImportPageState extends State<ImportPage> {
                 ),
               if (entries.any((e) => e.done))
                 FutureBuilder<List<MaterialItem>>(
-                  future: widget.store.materials(limit: 100000),
+                  future: widget.store.materials(limit: 100000, verifyFiles: false),
                   builder: (context, s) {
                     final saved = (s.data ?? [])
                         .where((m) => entries.any((e) => e.id == m.id))

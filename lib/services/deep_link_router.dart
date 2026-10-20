@@ -90,7 +90,7 @@ class DeepLinkRouter {
           final pageParam = uri.queryParameters['page'];
           final targetPage = pageParam != null ? int.tryParse(pageParam) : null;
 
-          final materials = await store.materials();
+          final materials = await store.materials(verifyFiles: false);
           final matching = materials.where(
             (m) => m.id == fileId || m.fileId == fileId,
           ).toList();

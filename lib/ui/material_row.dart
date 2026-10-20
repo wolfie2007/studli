@@ -154,6 +154,7 @@ class _MaterialRowState extends State<MaterialRow> {
                             ),
                           if (!hit.allTerms) const Text('Matches some words'),
                         ] else if (item.state != 'complete' &&
+                            item.state != 'missing' &&
                             item.type != 'note') ...[
                           const SizedBox(height: 5),
                           Text(

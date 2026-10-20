@@ -15,6 +15,10 @@ import 'search_page.dart';
 import 'motion_image_viewer.dart';
 import '../services/widget_sync.dart';
 
+/// Why a document could not be opened. A locked file and a damaged file are
+/// different problems with different ways out (L4).
+enum _ReaderFailure { password, corrupt }
+
 class _PasswordDialog extends StatefulWidget {
   final bool retry;
   const _PasswordDialog({required this.retry});
@@ -179,7 +183,7 @@ class ReaderPage extends StatefulWidget {
 
 class _ReaderPageState extends State<ReaderPage>
     with WidgetsBindingObserver, SingleTickerProviderStateMixin {
-  final pdf = PdfViewerController();
+  PdfViewerController pdf = PdfViewerController();
   PdfDocumentRefFile? pdfReference;
   PdfTextSearcher? searcher;
   final find = TextEditingController();
@@ -192,6 +196,17 @@ class _ReaderPageState extends State<ReaderPage>
   Animation<double>? _routeAnimation;
   Timer? debounce;
   int passwordAttempts = 0;
+
+  /// Why the document could not be opened (L4). A locked file and a damaged
+  /// file are different problems and must not share one message.
+  _ReaderFailure? failure;
+
+  /// The password prompt was dismissed rather than answered.
+  bool passwordCancelled = false;
+
+  /// Bumped to rebuild the viewer from scratch (a fresh document reference
+  /// asks the engine for the password again).
+  int pdfEpoch = 0;
   bool horizontalPages = false;
   bool chromeVisible = true;
   final dockKey = GlobalKey();
@@ -452,10 +467,33 @@ class _ReaderPageState extends State<ReaderPage>
   }
 
   Future<String?> password() async {
-    return studliDialog<String>(
+    final value = await studliDialog<String>(
       context: context,
       builder: (context) => _PasswordDialog(retry: passwordAttempts++ > 0),
     );
+    if (value == null) {
+      // The reader dismissed the prompt. That is not a broken file (L4): the
+      // document stays locked and the screen offers the prompt again.
+      passwordCancelled = true;
+      failure = _ReaderFailure.password;
+    }
+    return value;
+  }
+
+  /// Opens the password prompt again against a fresh document reference, so
+  /// the engine asks for the password instead of replaying the failure.
+  void retryPassword() {
+    if (!mounted) return;
+    setState(() {
+      passwordCancelled = false;
+      failure = null;
+      passwordAttempts = 0;
+      pdfReady = false;
+      total = 0;
+      pdfReference = null;
+      pdfEpoch++;
+      pdf = PdfViewerController();
+    });
   }
 
   Future<void> jump() async {
@@ -739,6 +777,9 @@ class _ReaderPageState extends State<ReaderPage>
   }
 
   Widget document() => PdfViewer(
+    // A new epoch means a new document reference: the engine asks for the
+    // password again instead of replaying the previous failure (L4).
+    key: ValueKey(pdfEpoch),
     documentReference(),
     controller: pdf,
     initialPageNumber: page,
@@ -849,16 +890,33 @@ class _ReaderPageState extends State<ReaderPage>
         WidgetsBinding.instance.addPostFrameCallback((_) {
           if (mounted && !pdfReady) setState(() => pdfReady = true);
         });
+        // A locked file and a damaged file are not the same failure (L4).
+        final locked =
+            failure == _ReaderFailure.password ||
+            passwordCancelled ||
+            error is PdfPasswordException;
+        failure = locked ? _ReaderFailure.password : _ReaderFailure.corrupt;
         return EmptyState(
-          title: 'This PDF could not open.',
-          body: 'The copy may be damaged. Choose the original file again.',
+          title: locked ? 'This PDF is locked.' : 'This PDF could not open.',
+          body: locked
+              ? passwordCancelled
+                  ? 'You closed the password prompt. Enter it to read this file.'
+                  : 'This file needs a password before it can be read here.'
+              : 'The copy on this phone may be damaged. Choose the original file again.',
           icon: Sketch.pdf,
-          action: PressScale(
-            child: FilledButton(
-              onPressed: relink,
-              child: const Text('Choose this file again'),
-            ),
-          ),
+          action: locked
+              ? PressScale(
+                  child: FilledButton(
+                    onPressed: retryPassword,
+                    child: const Text('Enter the password'),
+                  ),
+                )
+              : PressScale(
+                  child: FilledButton(
+                    onPressed: relink,
+                    child: const Text('Choose this file again'),
+                  ),
+                ),
         );
       },
     ),
@@ -876,6 +934,44 @@ class _ReaderPageState extends State<ReaderPage>
       if (!pdfReady) const _PaperSkeleton(),
     ],
   );
+
+  /// When the document failed to open, the dock stops promising a page
+  /// count and offers the two real ways forward (L4). An "Opening…" that
+  /// never resolves was a dead control.
+  Widget failureDock() {
+    final locked = failure == _ReaderFailure.password;
+    return Column(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        Padding(
+          padding: const EdgeInsets.only(top: 8),
+          child: Text(
+            locked ? 'This PDF is locked.' : 'This PDF could not open.',
+            textAlign: TextAlign.center,
+            style: const TextStyle(fontSize: 13),
+          ),
+        ),
+        Row(
+          mainAxisAlignment: MainAxisAlignment.center,
+          children: [
+            if (locked)
+              PressScale(
+                child: FilledButton(
+                  onPressed: retryPassword,
+                  child: const Text('Enter password'),
+                ),
+              ),
+            PressScale(
+              child: TextButton(
+                onPressed: relink,
+                child: Text(locked ? 'Choose file again' : 'Choose this file again'),
+              ),
+            ),
+          ],
+        ),
+      ],
+    );
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -1147,7 +1243,9 @@ class _ReaderPageState extends State<ReaderPage>
                           vertical: 4,
                         ),
                         child: item.type == 'pdf'
-                            ? MediaQuery.textScalerOf(context).scale(13) > 20
+                            ? failure != null
+                                  ? failureDock()
+                                  : MediaQuery.textScalerOf(context).scale(13) > 20
                                   ? Column(
                                       mainAxisSize: MainAxisSize.min,
                                       children: [

@@ -6,7 +6,6 @@ import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/physics.dart';
 import 'package:flutter/scheduler.dart';
-import 'package:flutter/services.dart';
 
 import 'app_icon.dart';
 import 'design.dart' show Sketch, SketchIcon;
@@ -379,11 +378,8 @@ class _StudliNavState extends State<StudliNav>
   double _downX = 0;
   double _downY = 0;
   int? _pressedCell;
-  int _lastDragIndex = 0;
   Duration _lastMove = Duration.zero;
   VelocityTracker? _tracker;
-
-  bool get _haptics => MotionScope.hapticsOf(context);
 
   /// Smoothed travel direction in [-1, 1]; saturates gently near rest.
   double get _dir {
@@ -500,7 +496,6 @@ class _StudliNavState extends State<StudliNav>
       _pressTarget = 0;
       _swellTarget = 1;
       _pressedCell = null;
-      _lastDragIndex = _pos.value.round();
       widget.onDragStart?.call();
     }
     final raw = (e.localPosition.dx - _indicatorInset) / _cellW;
@@ -513,12 +508,8 @@ class _StudliNavState extends State<StudliNav>
     if (dt > .0005) _vIndex = (target - _pos.value) / dt;
     _lastMove = e.timeStamp;
     _pos.value = target;
-    // A tick each time the lens crosses a tab — the tactile glide.
-    final idx = target.round();
-    if (idx != _lastDragIndex) {
-      _lastDragIndex = idx;
-      if (_haptics) HapticFeedback.selectionClick();
-    }
+    // The lens tracks the finger silently: a tick per crossed tab is noise
+    // (M4) and the motion itself is the feedback.
     _frame.value++;
     widget.onDragUpdate?.call(target);
   }
@@ -535,10 +526,9 @@ class _StudliNavState extends State<StudliNav>
       if (!_reduced && index == widget.selected) {
         _pulse.velocity = 2.4;
       }
-      if (index != widget.selected) {
-        if (_haptics) HapticFeedback.selectionClick();
-        widget.onSelected(index);
-      }
+      // The shell owns what a tab press means: a new tab switches, the current
+      // tab pops its stack to the root and scrolls back to the top (M1).
+      widget.onSelected(index);
       _pressedCell = null;
       _wake();
       return;

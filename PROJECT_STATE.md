@@ -1,7 +1,7 @@
 # Studli — Master Project State & System Architecture
 
-**Last Updated:** 2026-10-19  
-**Status:** Navigation lens pass complete (Session 32). The nav bar's inner selection capsule is now pixel-aligned to its icon (one shared cell grid for icons, painted lens and tap bins), drawn as an Apple **continuous superellipse** (`ui.RSuperellipse`) instead of a pure stadium, and morphed by a speed-chasing spring (leading "drop" bias, volume squash, edge-clamped so it never clips). On press the lens stays put (pressed icon sinks, lens swells in place) and glides to the new tab only on release; the drag gate is a custom 6 px horizontal-intent test with per-tab haptic ticks, and the outer press cushion is subtler. Outer frosted capsule/clipper unchanged. Prior session: end-to-end motion smoothness — removed the `ContainerRoute` peephole transition, routed every push through the platform fade-forwards transition with a transparent fallback, rebuilt the cold launch (instant `runApp`, no full-screen launch `Opacity`, instant header monogram), deferred the PDF engine until the reader arrival finishes, and fixed the double checkbox haptic. `flutter analyze` 0 issues; all 86 tests pass; nav geometry verified pixel-exact on `emulator-5554`.
+**Last Updated:** 2026-10-20  
+**Status:** Audit batch 1 shipped (Session 35): 13 `audit.md` items closed — M1, V1, V2, V3, V4, L4, L1, L2, H3, M2, M3, M4 and TR2. Re-tapping the active tab now pops/scrolls to the top, book covers keep their own palette in dark mode, All Subjects has a real empty state and a clear button, the reader tells "locked" apart from "corrupt" and its dock offers retry/relink instead of lying "Opening…", search scoring runs in a worker isolate behind a 250 ms settle, lists load from the database and probe the disk afterwards behind a row skeleton, every haptic goes through `Haptics` (one buzz per gesture, TalkBack no longer silences them), and `USE_EXACT_ALARM` is gone from the manifest. `flutter analyze` 0 issues; all 88 tests pass; verified on `emulator-5554` in light and dark. Previous: former deferred artwork complete (Session 34). Screen 21 now renders a fixed-color wax-seal vector with a reduced-motion-aware 460 ms stamp-in, and the defer rule has been removed from every active instruction file. Screen 4 art and the Screen 15 tea cup were already implemented under their current asset/widget names and were re-verified on-device. Previous: navigation lens pass complete (Session 32). The nav bar's inner selection capsule is now pixel-aligned to its icon (one shared cell grid for icons, painted lens and tap bins), drawn as an Apple **continuous superellipse** (`ui.RSuperellipse`) instead of a pure stadium, and morphed by a speed-chasing spring (leading "drop" bias, volume squash, edge-clamped so it never clips). On press the lens stays put (pressed icon sinks, lens swells in place) and glides to the new tab only on release; the drag gate is a custom 6 px horizontal-intent test with per-tab haptic ticks, and the outer press cushion is subtler. Outer frosted capsule/clipper unchanged. Prior session: end-to-end motion smoothness — removed the `ContainerRoute` peephole transition, routed every push through the platform fade-forwards transition with a transparent fallback, rebuilt the cold launch (instant `runApp`, no full-screen launch `Opacity`, instant header monogram), deferred the PDF engine until the reader arrival finishes, and fixed the double checkbox haptic.
 **Target Platform:** Flutter (Android 14+ / iOS / Desktop)  
 **Package ID:** `app.studylibrary.study_library`  
 **Location:** `D:\APP`
@@ -834,8 +834,66 @@ adb -s emulator-5554 pull /sdcard/screen.png "D:\APP\screenshots\<screen_name>.p
   - `flutter analyze`: **0 issues**.
   - `flutter test`: **86/86 tests passing** (incl. the nav drag-scrub, flick-projection, reduced-motion and large-text a11y nav tests).
   - **Emulator (`emulator-5554`, 411×891):** pixel-measured icon centres `68.5 / 159.5 / 250.5 / 341.0` vs lens centre `69` (tab 0) and `341` (tab 3) — within 0.5 px, with symmetric ~11 px end margins; verified release-only behaviour (holding a different tab leaves the lens put, then it glides on release) and mid-drag elongation/squash. Evidence: `screenshots/nav-new-rest.png`.
-- **Deferred Items Unchanged:** Screen 4 illustration, Screen 15 tea cup, Screen 21 wax seal — strictly untouched.
+- **Formerly deferred artwork:** superseded by Session 34. Screen 4 and the Screen 15 tea cup were already implemented; Screen 21 wax seal was completed there.
+
+### Session 33: Deep Coverage Audit (G1-G7, audit only, no app code changes)
+
+- **Scope:** closed the six coverage gaps left by the first audit pass and added a drift check (G7).
+- **G1 Classroom (code + tests):** traced dedupe, token-refresh, 403 and export paths; 7/7 `classroom_sync_test.dart` tests pass. Found CS1 (MD5 duplicates marked done but not linked to the course subject), CS2 (`connecting` phase stranded; `invalid_grant` not mapped to `needsReconnect`), CS3 (every preview re-hashes every local file), CS4 (10 MB Google-native export / admin-block 403 get generic rows). No live Google account available.
+- **G2 Reminders (device):** exact alarms confirmed (`exactAllowReason=policy_permission`); `USE_EXACT_ALARM` keeps alarms exact even with `SCHEDULE_EXACT_ALARM` denied (Play policy risk); timezone change to `Asia/Dubai` left alarms one hour early until the app was foregrounded; boot restore works but `BOOT_COMPLETED` delivery lagged ~37 s on this AVD; `force-stop` cancels alarms.
+- **G3 Import/search (device):** imported a 40-page text PDF and a 6-page image-only PDF via DocumentsUI; DB reached 52 materials / 1,097 pages / 7,901 tokens; in-app search found `mitochondrial27` (page 27) and ML Kit OCR token `scannedquokka3` (page 3). Highlight omits the trailing digit (IM2).
+- **G4 Nav blur (profile build):** SurfaceFlinger frame deltas showed full vs lite at median 19.9 vs 19.7 ms and p90 35.7 vs 37.9 ms - no measurable win on this emulator; lite remains a manual option. The `nav-0` integration test is stale.
+- **G5 Accessibility (device):** TalkBack exposes Library/Search/Favorites/Settings as 91x64 dp buttons; the subject header is one 411x240 dp button whose label repeats "Add material"; light muted-on-container contrast is 4.30:1; 200% text does not clip.
+- **G6 Backup (installed APK + runtime):** `allowBackup=false`, `fullBackupContent=false`, all data-extraction domains excluded; `bmgr backupnow` returns "Backup is not allowed" - only the in-app unencrypted archive protects the library.
+- **Quality gates:** `flutter analyze` - 0 issues; `flutter test` - 86/86 pass.
+- **Device state after pass:** profile APK installed (same package, data preserved), TalkBack disabled, font scale 1.0, `motionTier=full`, timezone `Asia/Karachi`, class reminders re-armed correctly. No user data or referenced assets deleted.
+- **Deliverable:** all evidence and severities are now in `audit.md` section 9 and the priority plan.
+
+### Session 34: Former Deferred Artwork Completion
+
+- **Directive:** the owner removed the artwork deferral. Screen 4, Screen 15 tea cup and Screen 21 wax seal are now active product surfaces; no active rule may defer them.
+- **Investigation:** `screen-04-1.svg` and `icon-tea.svg` never existed in git history. Screen 4 uses `screen-04-0.svg` (search/onboarding), subject empties use `studli-empty-*`, and the tea cup is `lib/ui/tea_cup.dart`. No duplicate assets were invented.
+- **Screen 21 wax seal:** added `assets/studli/screen-21-stamp.svg` (fixed red/cream, irregular wax blob, embossed ring, “S” monogram; no filter or bounding-box halo). Replaced `_WaxSealPainter` in `backup_pages.dart` with `ThemedStudliArt('screen-21-stamp')`, cropped the viewBox to the artwork, and settled on a 64 px optical size.
+- **Motion:** the saved receipt uses a 460 ms `TweenAnimationBuilder` stamp-in (scale .8→1, slight rotation, `Curves.easeOutBack`); `Motion.reduced(context)` short-circuits the duration to zero.
+- **Instructions:** removed the deferral section from `AGENTS.md`, `.agent/rules/studli-rules.md` and `.cursorrules`; renumbered the quality gate and corrected stale “23/23” test copy. Updated the three stale plan references in `STUDLI_FEEL_AUDIT_AND_UPGRADE_PLAN.md`.
+- **Verification:** `flutter analyze` 0 issues; `flutter test` 86/86 pass. Debug x64 APK built/installed over the existing app without data loss. Backup save flow re-run twice; light-theme receipt and search-empty state captured; tea cup renders on the library surface. Evidence: `screenshots/art-backup-saved3-light.png`, `art-search-empty-light.png`, `art-teacup-light.png`.
+- **Device state:** `Studli_QA` / `emulator-5554`, light theme, TalkBack off, font scale 1.0, 52 materials (1,097 pages / 7,901 tokens). Test backups remain in `Download/studli-audit`.
+- **Remaining external dependencies:** live Classroom needs a test Google account and a non-blocked tenant; Doze/OEM autostart needs a physical Android phone; real frame pacing needs a physical 60/120 Hz phone. Batch import, image-viewer and landscape checks are not blocked.
 
 
 
 
+
+---
+
+### Session 35: Audit Batch 1 � P1 correctness, trust and performance fixes (audit.md M1, V1, V2, L4, L1, L2, H3, TR2 + P2 V3, V4 + P3 M2, M3, M4)
+
+**Scope:** Implement the first ~30-35% of `audit.md` (13 items) as production code, not patches: navigation truth, dark-mode book covers, a dead-end-free subject search, an honest reader error state, a search that does not eat the frame budget, lists that never wait on the disk, one haptic per gesture, and a Play-safe alarm permission.
+
+- **Audit items closed:**
+  - **M1 (same-tab reselect):** `StudliNav` only called `onSelected` for a *different* tab, so re-tapping Library did nothing. The nav now always reports the tap and the shell owns the meaning: `select()` pops the library stack to its root and scrolls the tab back to the top.
+  - **V1 (dark-mode ink cover):** `StoryArt` remapped the SVG ink/paper onto the theme, so an ink cover became a dark slab and its title vanished in dark mode. `StoryArt` gained `fixedColors`; book covers (`screen-09a-3/4/6`, `screen-09d-3/5/7`) keep their own ink/paper/orange palette, and the label colour is derived from the cover itself.
+  - **V2 (All Subjects dead end):** the page filtered with `.where(...)` and rendered nothing for a miss. It now has a real empty state ("No subject matches �zzz�." + Clear search), a clear (x) affordance in the field, an "empty shelf" state with a Create subject action, and it reloads when the library changes.
+  - **V3 (redundant "View all N"):** the shelf already shows every subject, so the row implied hidden content. It is now an honest **"Find a subject"** entry (search icon + label) that keeps the subject-search surface reachable instead of orphaning V2's fixed page.
+  - **V4 (two add buttons):** the subject page showed a "+" in the heading and another in the app bar. The heading button is gone; the app bar keeps the single, always-visible action.
+  - **L4 (reader error taxonomy):** a cancelled password prompt was reported as "This PDF could not open. The copy may be damaged." and the dock stayed on "Opening�" forever. The reader now separates **locked** (password) from **corrupt**, and the dock becomes a failure dock with "Enter password" / "Choose file again" instead of a dead page counter. Retrying rebuilds the document reference so the engine asks again.
+  - **L1 (search off the UI isolate):** the typo scan compared up to 2 000 vocabulary words per term on the UI thread. Scoring now runs in a worker isolate (`Isolate.run`) once the vocabulary is wide enough to be worth it, and the search debounce was raised to a 250 ms settle.
+  - **L2 (lists never wait on the disk):** `materials()` awaited `File.exists()` per row before the first frame. Lists now load from the database only and probe the disk afterwards (`missingFileIds`, batched), with a quiet row skeleton while the list arrives. The import, search-index, image-viewer and deep-link paths were switched to the same non-blocking read.
+  - **H3 / M2 / M3 / M4 (haptics):** the timetable and time picker called `HapticFeedback` directly, bypassing the user's haptic switch; `Haptics` also gated on `accessibleNavigation`, which silenced every haptic for TalkBack users. All haptics now go through `Haptics` (new `select` kind), the wrong gate is gone, the nav no longer ticks per tab or per drag boundary, the double checkbox tick is gone, the drag no longer buzzes twice, and picking the first file in a list is a lift rather than a tick.
+  - **TR2 (Play-safe alarms):** `USE_EXACT_ALARM` was removed from the manifest. `SCHEDULE_EXACT_ALARM` (user-grantable) stays and `ClassReminder` keeps its inexact fallback when the grant is missing.
+
+- **Deviation on V3 (deliberate):** the audit offers "drop the row" as the V3 fix. Dropping it would have orphaned the All Subjects page that V2 (P1) requires, so the row was rewritten to state the action it performs instead of implying hidden subjects. Documented here so the next session does not "re-fix" it.
+
+- **Two adjacent defects found while verifying (also fixed):**
+  - A material row whose file had vanished printed “Unavailable · Tap to relink” **twice** (the subtitle and the coverage line). `MaterialRow` now prints the coverage line only when the state is not already shown.
+  - The selection count chip in the nav bar lagged one selection behind (“1 selected” while the chip said 1, then the chip stayed at 1 after the second pick). The count was published straight from `build()`, which is illegal for another widget's `ValueListenableBuilder`; it is now published after the frame, so the chip matches the heading.
+
+
+- **Quality Gates:**
+  - `flutter analyze`: **0 issues**.
+  - `flutter test`: **88/88 passing** (2 new tests in `test/core_test.dart`: typo matching inside a 300-word vocabulary, which exercises the worker-isolate path, and the new non-blocking list/missing-file contract).
+  - `emulator-5554` (411x891 @160, `Studli_QA`): library shelf, All Subjects empty state and clear button, subject list, reader lock state and its failure dock, same-tab reselect, search results, and the dark-mode covers were each verified by capture; the missing-file row was verified by removing a file from the store and watching the label appear after the first frame.
+
+- **Device state after the pass:** `Studli_QA` / `emulator-5554`, dark appearance (set in-app for the V1 check), TalkBack off, font scale 1.0, 52 materials. The file removed for the L2 check was restored.
+
+- **Still open in `audit.md`:** C5 (dark/light parity sweep, now unblocked by the V1 decision), U1/C4, U2/X1/X2, L3/X7, L6/L7/V5, L8/L9, M5-M7, U3/U4, X3-X8, C1/C3/C6, S2/S3, AX2/AX3, BK1, TR1, CS1-CS4, IM2, NB1/NB2, and the P2 haptics polish already covered above.

@@ -1,6 +1,6 @@
 import 'package:flutter/material.dart';
-import 'package:flutter/services.dart';
 
+import '../../ui/motion.dart';
 
 /// A minimal, peak-craft tactile time picker for Studli class scheduling.
 ///
@@ -113,7 +113,7 @@ class _StudliTimePickerState extends State<StudliTimePicker> {
               for (final dur in const [50, 80, 90, 120])
                 InkWell(
                   onTap: () {
-                    HapticFeedback.selectionClick();
+                    Haptics.select(context);
                     final newEnd = (widget.relativeStartMinutes! + dur).clamp(0, 1439);
                     widget.onDurationSelected?.call(newEnd);
                   },
@@ -186,7 +186,7 @@ class _StudliTimePickerState extends State<StudliTimePicker> {
                       perspective: 0.003,
                       diameterRatio: 1.2,
                       onSelectedItemChanged: (index) {
-                        HapticFeedback.selectionClick();
+                        Haptics.select(context);
                         setState(() {
                           _hour12 = index + 1;
                         });
@@ -233,7 +233,7 @@ class _StudliTimePickerState extends State<StudliTimePicker> {
                       perspective: 0.003,
                       diameterRatio: 1.2,
                       onSelectedItemChanged: (index) {
-                        HapticFeedback.selectionClick();
+                        Haptics.select(context);
                         setState(() {
                           _minute = _minutes[index];
                         });
@@ -279,7 +279,7 @@ class _StudliTimePickerState extends State<StudliTimePicker> {
                           selected: !_isPm,
                           onTap: () {
                             if (_isPm) {
-                              HapticFeedback.selectionClick();
+                              Haptics.select(context);
                               setState(() => _isPm = false);
                               _notify();
                             }
@@ -290,7 +290,7 @@ class _StudliTimePickerState extends State<StudliTimePicker> {
                           selected: _isPm,
                           onTap: () {
                             if (!_isPm) {
-                              HapticFeedback.selectionClick();
+                              Haptics.select(context);
                               setState(() => _isPm = true);
                               _notify();
                             }

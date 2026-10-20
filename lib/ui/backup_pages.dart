@@ -262,115 +262,29 @@ class _WaxSeal extends StatelessWidget {
   const _WaxSeal();
 
   @override
-  Widget build(BuildContext context) => const CustomPaint(
-    size: Size(64, 64),
-    painter: _WaxSealPainter(),
-  );
-}
-
-class _WaxSealPainter extends CustomPainter {
-  const _WaxSealPainter();
-
-  @override
-  void paint(Canvas canvas, Size size) {
-    final center = size.center(Offset.zero);
-    final baseRadius = size.width * 0.44;
-
-    final waxPath = Path();
-    const steps = 48;
-    for (var i = 0; i <= steps; i++) {
-      final theta = (i / steps) * 2 * math.pi;
-      final r =
-          baseRadius +
-          2.4 * math.sin(7 * theta) +
-          1.5 * math.cos(11 * theta + 0.4);
-      final x = center.dx + r * math.cos(theta);
-      final y = center.dy + r * math.sin(theta);
-      if (i == 0) {
-        waxPath.moveTo(x, y);
-      } else {
-        waxPath.lineTo(x, y);
-      }
-    }
-    waxPath.close();
-
-    canvas.drawShadow(
-      waxPath,
-      const Color(0xff4a0f0f).withValues(alpha: 0.45),
-      6,
-      true,
-    );
-
-    final waxShader = const RadialGradient(
-      center: Alignment(-0.25, -0.3),
-      radius: 0.85,
-      colors: [Color(0xffbf3333), Color(0xff991e1e), Color(0xff6e1010)],
-      stops: [0.0, 0.65, 1.0],
-    ).createShader(Rect.fromCircle(center: center, radius: baseRadius + 4));
-
-    canvas.drawPath(waxPath, Paint()..shader = waxShader);
-
-    final innerBevel = Paint()
-      ..style = PaintingStyle.stroke
-      ..strokeWidth = 2.0
-      ..color = const Color(0xffd45555).withValues(alpha: 0.7);
-    canvas.drawCircle(center, baseRadius * 0.76, innerBevel);
-
-    final innerShadow = Paint()
-      ..style = PaintingStyle.stroke
-      ..strokeWidth = 1.5
-      ..color = const Color(0xff4d0a0a).withValues(alpha: 0.8);
-    canvas.drawCircle(center, baseRadius * 0.72, innerShadow);
-
-    final sealPaint = Paint()
-      ..style = PaintingStyle.stroke
-      ..strokeCap = StrokeCap.round
-      ..strokeJoin = StrokeJoin.round
-      ..strokeWidth = 2.4
-      ..color = const Color(0xfff5e6cc);
-
-    final sPath = Path()
-      ..moveTo(center.dx + 6, center.dy - 12)
-      ..cubicTo(
-        center.dx + 2,
-        center.dy - 15,
-        center.dx - 7,
-        center.dy - 13,
-        center.dx - 6,
-        center.dy - 6,
-      )
-      ..cubicTo(
-        center.dx - 5,
-        center.dy,
-        center.dx + 7,
-        center.dy + 2,
-        center.dx + 7,
-        center.dy + 8,
-      )
-      ..cubicTo(
-        center.dx + 7,
-        center.dy + 15,
-        center.dx - 2,
-        center.dy + 16,
-        center.dx - 8,
-        center.dy + 11,
-      );
-    canvas.drawPath(sPath, sealPaint);
-
-    canvas.drawCircle(
-      Offset(center.dx, center.dy - 18),
-      1.6,
-      Paint()..color = const Color(0xfff5e6cc),
-    );
-    canvas.drawCircle(
-      Offset(center.dx, center.dy + 18),
-      1.6,
-      Paint()..color = const Color(0xfff5e6cc),
+  Widget build(BuildContext context) {
+    final reduce = Motion.reduced(context);
+    return TweenAnimationBuilder<double>(
+      tween: Tween(begin: 0, end: 1),
+      duration: reduce ? Duration.zero : const Duration(milliseconds: 460),
+      curve: Curves.easeOutBack,
+      builder: (context, value, child) {
+        final settle = value.clamp(0.0, 1.0);
+        return Opacity(
+          opacity: settle,
+          child: Transform.rotate(
+            angle: (1 - settle) * -.07,
+            child: Transform.scale(scale: .8 + .2 * value, child: child),
+          ),
+        );
+      },
+      child: const ThemedStudliArt(
+        'screen-21-stamp',
+        width: 64,
+        height: 64,
+      ),
     );
   }
-
-  @override
-  bool shouldRepaint(_WaxSealPainter old) => false;
 }
 
 Future<void> chooseRestore(BuildContext context, LibraryStore store) async {

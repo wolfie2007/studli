@@ -40,18 +40,7 @@ Studli is NOT a generic Flutter prototype. We reject sterile corporate Google Ma
 
 ---
 
-## 4. Explicit Deferred Items (DO NOT TOUCH)
-
-The project owner has explicitly deferred three components until design references are provided:
-1. **Screen 4:** Empty state illustration redraw (`assets/studli/screen-04-1.svg`).
-2. **Screen 15:** Tea cup visual & click reaction animation (`assets/studli/icon-tea.svg`).
-3. **Screen 21:** Backup wax seal stamp redraw (`assets/studli/screen-21-stamp.svg`).
-
-> **MANDATE:** Do **NOT** modify or attempt to redraw these three items until the user explicitly provides reference artwork and requests the change.
-
----
-
-## 5. Verification & Health Check Gates
+## 4. Verification & Health Check Gates
 
 Before concluding any session or turn, you must run and verify:
 
@@ -61,7 +50,7 @@ $env:JAVA_HOME = "D:\SDK\java\jdk-17.0.20.1+1"
 $env:Path = "D:\SDK\flutter\bin;D:\SDK\java\jdk-17.0.20.1+1\bin;D:\SDK\android\platform-tools;$env:Path"
 flutter analyze
 
-# 2. Automated Test Suite (Must pass all 23 tests)
+# 2. Automated Test Suite (full suite must pass)
 flutter test
 ```
 

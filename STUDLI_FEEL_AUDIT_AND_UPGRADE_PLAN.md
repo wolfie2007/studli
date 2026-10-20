@@ -211,7 +211,7 @@ Priority legend: **P0** = platform/compliance/correctness; **P1** = perceived sm
 
 **Evidence.** `tea_cup.dart`: day-long `repeat()` ticker (correctly paused on TickerMode/offscreen/reduced, `:52–109`), steam = 3 wisps × 26 points with **per-frame Path allocation** (`:229–267`), cup variant swap every 125 ms, visibility test schedules a post-frame callback per scroll tick (`:88–109`). Also the `studli/motion` power-save channel is unused (F1).
 
-**Fix (P3).** Cache steam geometry per phase step (quantize), cap repaint rate under `MotionScope.lite` (e.g. 30 fps) or power-save, and auto-demote when `powerSaving` reports true (F1 wiring). Keep the artwork and reactions untouched (Screen 15 deferral).
+**Fix (P3).** Cache steam geometry per phase step (quantize), cap repaint rate under `MotionScope.lite` (e.g. 30 fps) or power-save, and auto-demote when `powerSaving` reports true (F1 wiring). Preserve the approved cup artwork and reactions while adding the cap.
 
 ### F16 — P3 — Opening timeline compression + per-frame painter alloc
 
@@ -311,7 +311,7 @@ Response budget (visual change on touch-down; no dead taps) → continuity (spri
 ## 6. Upgrade Plan
 
 **Guardrails for the implementing agent**
-1. **Do not touch** the three deferred artworks (Screen 4 illustration, Screen 15 tea cup visuals/reactions, Screen 21 wax seal) — AGENTS.md mandate.
+1. **Preserve the artwork language** (Screen 4 search art, Screen 15 tea cup, Screen 21 wax seal); all three are active product surfaces now — AGENTS.md mandate.
 2. **Coordinate** on files the timetable agent is editing today: `lib/ui/library_shell.dart`, `lib/ui/settings_page.dart`, `lib/ui/design.dart`, `lib/ui/app_icon.dart`, `lib/core/library_store.dart`, `lib/core/backup_service.dart`, `lib/core/platform_bridge.dart`, `android/.../MainActivity.kt`, `AndroidManifest.xml`. Prefer landing platform/manifest + motion.dart-only changes first (low collision), then rebase the rest.
 3. No new dependencies except (a) `haptic_feedback ^0.8.0` (justified in F9) or a ≤40-line native addition to the existing channel; (b) dev-only `vector_graphics_compiler` if `.vec` assets are adopted. Everything else is code, not packages.
 4. Every phase ends with: `flutter analyze` 0 issues, `flutter test` all green (69 + new), previews regenerated, and a device pass per §6.4. Update `PROJECT_STATE.md` as usual (not done in this session by instruction).
@@ -424,7 +424,7 @@ Key `file:line` anchors used above (all from the working tree as of 2026-10-16):
 
 Known-unverified (to close during Phase 0/1): actual Hz on owner hardware; jank percentages; whether `SnapshotWidget` helps on the target device; OEM frame-governor behavior on owner's phone; iOS behavior (no iOS project yet).
 
-**Deferred artworks untouched and out of scope by mandate:** Screen 4 empty-state art (`assets/studli/screen-04-1.svg`), Screen 15 tea cup visual/reactions (`assets/studli/icon-tea.svg` + `tea_cup.dart` artwork), Screen 21 wax seal (`assets/studli/screen-21-stamp.svg`).
+**Artwork status:** all three former deferrals are active surfaces - Screen 4 search art, the Screen 15 `TeaCup` reactions, and the Screen 21 wax seal.
 
 ---
 

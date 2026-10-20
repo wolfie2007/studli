@@ -1,10 +1,10 @@
 import 'dart:math' as math;
 import 'package:flutter/material.dart';
 import 'dart:io';
-import 'package:flutter/services.dart';
 import 'package:flutter_svg/flutter_svg.dart';
 import 'package:google_sign_in/google_sign_in.dart';
 import '../core/library_store.dart';
+import '../core/app_failure.dart';
 import 'app_icon.dart';
 import 'motion.dart';
 export 'motion.dart';
@@ -16,6 +16,15 @@ const paper = Color(0xfffffefc),
     accent = Color(0xffeb603c),
     tint = Color(0xfffbece5);
 const warmCharcoal = Color(0xff201f1d);
+
+/// The semantic error / destructive tone.
+///
+/// Studli's palette is warm paper, so a stock Material red would look pasted
+/// on. Light mode uses a desaturated brick (5.3:1 on paper) and dark mode
+/// lifts it to a warm ember (7.0:1 on charcoal). One tone, two readings, and
+/// the same tone marks destructive actions and validation errors (U1/C4).
+const brick = Color(0xffc0392b);
+const ember = Color(0xffff8a68);
 ImageProvider boundedImage(File file, {int maxEdge = 2400}) => ResizeImage(
   FileImage(file),
   width: maxEdge,
@@ -28,14 +37,17 @@ ThemeData libraryTheme(Brightness brightness) {
   final bg = dark ? warmCharcoal : paper;
   final muted = dark ? const Color(0xffb6b0a5) : const Color(0xff77746f);
   final line = dark ? const Color(0xff45423d) : const Color(0xffe9e7e1);
+  final danger = dark ? ember : brick;
   final scheme = ColorScheme(
     brightness: brightness,
     primary: fg,
     onPrimary: bg,
     secondary: accent,
     onSecondary: ink,
-    error: fg,
-    onError: bg,
+    error: danger,
+    onError: dark ? warmCharcoal : paper,
+    errorContainer: dark ? const Color(0xff3b241d) : const Color(0xfffbe4dc),
+    onErrorContainer: dark ? ember : const Color(0xff8d2b20),
     surface: bg,
     onSurface: fg,
     onSurfaceVariant: muted,
@@ -43,6 +55,12 @@ ThemeData libraryTheme(Brightness brightness) {
     surfaceContainerHighest: dark
         ? const Color(0xff302e2a)
         : const Color(0xfff7f6f2),
+    // A raised surface needs to read as raised in both themes, so the
+    // snack bar and other inverse surfaces follow the theme rather than
+    // staying on the light-mode ink (C5).
+    inverseSurface: dark ? const Color(0xfff4f1eb) : ink,
+    onInverseSurface: dark ? warmCharcoal : paper,
+    inversePrimary: accent,
   );
   final base = ThemeData(
     useMaterial3: true,
@@ -132,7 +150,15 @@ ThemeData libraryTheme(Brightness brightness) {
         borderSide: BorderSide(color: fg),
       ),
       labelStyle: TextStyle(fontSize: 14, color: muted),
-      errorStyle: TextStyle(color: fg),
+      errorStyle: TextStyle(color: danger, fontWeight: FontWeight.w600),
+      errorBorder: OutlineInputBorder(
+        borderRadius: BorderRadius.circular(16),
+        borderSide: BorderSide(color: danger),
+      ),
+      focusedErrorBorder: OutlineInputBorder(
+        borderRadius: BorderRadius.circular(16),
+        borderSide: BorderSide(color: danger),
+      ),
     ),
     filledButtonTheme: FilledButtonThemeData(
       style: FilledButton.styleFrom(
@@ -166,14 +192,14 @@ ThemeData libraryTheme(Brightness brightness) {
         ),
       ),
     ),
-    snackBarTheme: const SnackBarThemeData(
-      backgroundColor: ink,
+    snackBarTheme: SnackBarThemeData(
+      backgroundColor: scheme.inverseSurface,
       contentTextStyle: TextStyle(
         fontFamily: 'Satoshi',
-        color: paper,
+        color: scheme.onInverseSurface,
         fontSize: 13,
       ),
-      actionTextColor: Color(0xffff8a68),
+      actionTextColor: accent,
       behavior: SnackBarBehavior.floating,
     ),
     bottomSheetTheme: BottomSheetThemeData(
@@ -626,22 +652,35 @@ class PageHeading extends StatelessWidget {
   final String title;
   final String? subtitle;
   final Widget? leading, trailing;
+
+  /// Whether the title is announced as a heading.
+  ///
+  /// A screen reader should treat a page title as structure, not as another
+  /// anonymous block of text, and it should never read as a button (AX2).
+  /// Pages whose app bar already carries the title as its heading turn this
+  /// off so the name is not announced twice.
+  final bool isHeading;
+
   const PageHeading(
     this.title, {
     super.key,
     this.subtitle,
     this.leading,
     this.trailing,
+    this.isHeading = true,
   });
-  Widget heading(BuildContext context) => LayoutBuilder(
-    builder: (context, constraints) => Text(
-      title,
-      style: Theme.of(context).textTheme.headlineMedium?.copyWith(
-        fontSize:
-            constraints.maxWidth < 300 &&
-                MediaQuery.textScalerOf(context).scale(31) > 43
-            ? 28
-            : 31,
+  Widget _title(BuildContext context) => LayoutBuilder(
+    builder: (context, constraints) => Semantics(
+      header: isHeading,
+      child: Text(
+        title,
+        style: Theme.of(context).textTheme.headlineMedium?.copyWith(
+          fontSize:
+              constraints.maxWidth < 300 &&
+                  MediaQuery.textScalerOf(context).scale(31) > 43
+              ? 28
+              : 31,
+        ),
       ),
     ),
   );
@@ -655,7 +694,7 @@ class PageHeading extends StatelessWidget {
         ? Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              heading(context),
+              _title(context),
               Row(
                 children: [
                   Expanded(
@@ -682,7 +721,7 @@ class PageHeading extends StatelessWidget {
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    heading(context),
+                    _title(context),
                     if (subtitle != null) ...[
                       const SizedBox(height: 7),
                       Text(
@@ -770,6 +809,18 @@ class EmptyState extends StatelessWidget {
       ],
     ),
   );
+}
+
+/// The bottom padding a scrolling surface needs so its last row clears the
+/// floating chrome and the system keyboard.
+///
+/// The chrome is dimmed while the keyboard is up, but it is still there, so
+/// its room is always reserved; a platform that reports the keyboard as an
+/// inset adds that too (V6).
+double listBottomPadding(BuildContext context, {double chrome = 112}) {
+  final keyboard = MediaQuery.viewInsetsOf(context).bottom;
+  final safe = MediaQuery.paddingOf(context).bottom;
+  return chrome + safe + (keyboard > 0 ? keyboard : 0);
 }
 
 class SearchEntry extends StatelessWidget {
@@ -941,9 +992,60 @@ String readableError(Object error) {
       _ => 'Google sign-in could not finish. Try again.',
     };
   }
-  return error is PlatformException
-      ? error.message ?? 'This action could not finish.'
-      : error is FormatException
-      ? error.message
-      : 'This operation could not finish. Your saved library is retained. Try again.';
+  return AppFailure.from(error).message;
+}
+
+/// One visual style for every failure: the brick tone, a line of copy, and
+/// optionally the way out. Failures are named, not guessed (C4).
+class FailureNotice extends StatelessWidget {
+  final AppFailure failure;
+  final Widget? action;
+  const FailureNotice({super.key, required this.failure, this.action});
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    return Container(
+      width: double.infinity,
+      padding: const EdgeInsets.all(16),
+      decoration: BoxDecoration(
+        color: scheme.errorContainer,
+        borderRadius: BorderRadius.circular(16),
+        border: Border.all(color: scheme.error.withValues(alpha: .35)),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              SketchIcon(Sketch.info, size: 20, color: scheme.onErrorContainer),
+              const SizedBox(width: 12),
+              Expanded(
+                child: Text(
+                  failure.message,
+                  style: Theme.of(context).textTheme.bodyLarge?.copyWith(
+                    color: scheme.onErrorContainer,
+                  ),
+                ),
+              ),
+            ],
+          ),
+          if (failure.detail != null) ...[
+            const SizedBox(height: 8),
+            Text(
+              failure.detail!,
+              style: Theme.of(context).textTheme.bodyMedium?.copyWith(
+                color: scheme.onErrorContainer,
+              ),
+            ),
+          ],
+          if (action != null) ...[
+            const SizedBox(height: 12),
+            Align(alignment: Alignment.centerLeft, child: action),
+          ],
+        ],
+      ),
+    );
+  }
 }

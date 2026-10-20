@@ -1,9 +1,11 @@
 import 'dart:io';
 import 'dart:convert';
 import 'package:crypto/crypto.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:sqflite_common_ffi/sqflite_ffi.dart';
 import 'package:archive/archive_io.dart';
+import 'package:study_library/core/app_failure.dart';
 import 'package:study_library/core/library_store.dart';
 import 'package:study_library/core/models.dart';
 import 'package:study_library/core/search_engine.dart';
@@ -38,8 +40,75 @@ void main() {
       expect(notifications, 1);
     },
   );
-  test('note whitespace and formatting offsets survive persistence', () async {
-    final id = await store.saveNote(
+  test(
+    'the index status splits work in progress from work that gave up',
+    () async {
+      final id = await store.saveNote(
+        subjectId: subject,
+        title: 'Lecture notes',
+        body: 'Mitochondria make energy.',
+      );
+      // A note is complete; a file that could not be read is failed.
+      await store.db.update(
+        'materials',
+        {'state': 'failed'},
+        where: 'id=?',
+        whereArgs: [id],
+      );
+      var status = await store.indexStatus();
+      expect(status.failed, 1);
+      expect(status.waiting, 0);
+      expect(status.hasFailures, isTrue);
+      // A failed item is not pending: it will never finish on its own (L3).
+      expect(await store.count(pending: true), 0);
+
+      await store.db.update(
+        'materials',
+        {'state': 'queued'},
+        where: 'id=?',
+        whereArgs: [id],
+      );
+      status = await store.indexStatus();
+      expect(status.waiting, 1);
+      expect(status.failed, 0);
+      expect(await store.count(pending: true), 1);
+
+      await store.db.update(
+        'materials',
+        {'state': 'failed'},
+        where: 'id=?',
+        whereArgs: [id],
+      );
+      expect(await store.requeueFailed(), 1);
+      status = await store.indexStatus();
+      expect(status.waiting, 1);
+      expect(status.failed, 0);
+      expect(await store.requeueFailed(), 0);
+    },
+  );
+  test('failures are named, not guessed', () {
+    expect(
+      AppFailure.from(PlatformException(code: 'permission_denied')).kind,
+      FailureKind.permission,
+    );
+    expect(
+      AppFailure.from(
+        PlatformException(code: 'network', message: 'no connection'),
+      ).kind,
+      FailureKind.network,
+    );
+    expect(
+      AppFailure.from(const FileSystemException('no such file')).kind,
+      FailureKind.missing,
+    );
+    expect(
+      AppFailure.from(const FormatException('Choose a subject.')).message,
+      'Choose a subject.',
+    );
+    expect(AppFailure.from(const FormatException('x')).kind, FailureKind.unknown);
+    expect(AppFailure(FailureKind.password).message, contains('password'));
+  });
+  test('note whitespace and formatting offsets survive persistence', () async {    final id = await store.saveNote(
       subjectId: subject,
       title: 'Indented revision',
       body: '  Safe state\n',

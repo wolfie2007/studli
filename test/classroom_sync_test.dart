@@ -1,12 +1,31 @@
 import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
+import 'package:googleapis_auth/googleapis_auth.dart';
 import 'package:sqflite_common_ffi/sqflite_ffi.dart';
 import 'package:study_library/core/library_store.dart';
 import 'package:study_library/core/models.dart';
+import 'package:study_library/features/classroom_sync/classroom_controller.dart';
 import 'package:study_library/features/classroom_sync/classroom_models.dart';
+import 'package:study_library/features/classroom_sync/google_classroom_clients.dart';
 import 'package:study_library/features/classroom_sync/sync_engine.dart';
 import 'package:study_library/features/classroom_sync/sync_repository.dart';
+
+/// A Google account side that always fails, so the controller's failure
+/// handling can be tested without reaching Google (CS2).
+class _FailingSession implements ClassroomSession {
+  final Object error;
+  _FailingSession(this.error);
+
+  @override
+  Future<AuthClient> connect() async => throw error;
+
+  @override
+  Future<AuthClient?> silentClient() async => throw error;
+
+  @override
+  Future<void> disconnect() async {}
+}
 
 RemoteAttachment attachment(
   String id, {
@@ -64,7 +83,9 @@ void main() {
         localDocumentsByMd5: const {'abc': 'manual-local-id'},
       );
       expect(plan.downloads, isEmpty);
-      expect(plan.contentDuplicates, {'copy': 'manual-local-id'});
+      expect(plan.contentDuplicates.keys, ['copy']);
+      expect(plan.contentDuplicates['copy']!.localMaterialId, 'manual-local-id');
+      expect(plan.contentDuplicates['copy']!.attachment.remoteFileId, 'copy');
     });
 
     test('tombstones always win over remote presence and content hashes', () {
@@ -230,6 +251,96 @@ void main() {
         expect(archived.course.name, 'Old Chemistry');
         expect(archived.course.teacherName, 'Dr. Sarah Smith');
         expect(archived.course.courseState, 'ARCHIVED');
+      } finally {
+        await store.db.close();
+        await directory.delete(recursive: true);
+      }
+    },
+  );
+  test(
+    'a file already in the library is found by its stored hash and can be copied into the course subject',
+    () async {
+      final directory = await Directory.systemTemp.createTemp(
+        'studli-classroom-hash-test',
+      );
+      final store = LibraryStore(directory, factory: databaseFactoryFfi);
+      await store.initialize();
+      try {
+        final home = await store.saveSubject('Biology');
+        final course = await store.saveSubject('Advanced molecular biology');
+        final file = File('${directory.path}/tiny.pdf');
+        await file.writeAsBytes('%PDF-1.4\n%%EOF'.codeUnits);
+        final localId = await store.importFile(
+          IncomingFile(
+            path: file.path,
+            name: 'tiny.pdf',
+            size: await file.length(),
+            type: 'pdf',
+          ),
+          subjectId: home,
+          title: 'Tiny',
+        );
+        expect(localId, isNotNull);
+        final repository = ClassroomSyncRepository(store);
+
+        // The stored hash answers the preview without reading the disk (CS3).
+        final digest = (await store.db.query(
+          'materials',
+          columns: ['md5'],
+          where: 'id=?',
+          whereArgs: [localId],
+        )).single['md5'] as String;
+        expect(digest, isNotEmpty);
+        expect(
+          await repository.localDocumentsByMd5([
+            Md5Candidate(digest, await file.length()),
+          ]),
+          {digest: localId},
+        );
+
+        // The course subject gets its own copy of the file (CS1).
+        final copyId = await store.copyMaterial(localId!, course);
+        final copy = await store.item(copyId);
+        expect(copy!.subjectId, course);
+        expect(copy.fileId, isNot(localId == copyId ? copy.fileId : null));
+        expect(
+          (await store.materials(subjectId: course)).map((m) => m.id),
+          contains(copyId),
+        );
+        final original = await store.item(localId);
+        expect(original!.subjectId, home);
+      } finally {
+        await store.db.close();
+        await directory.delete(recursive: true);
+      }
+    },
+  );
+
+  test(
+    'a failed connect leaves the page ready to try again, and an expired token asks to reconnect',
+    () async {
+      final directory = await Directory.systemTemp.createTemp(
+        'studli-classroom-phase-test',
+      );
+      final store = LibraryStore(directory, factory: databaseFactoryFfi);
+      await store.initialize();
+      try {
+        final plain = ClassroomSyncController(
+          store,
+          session: _FailingSession(const FormatException('no connection')),
+        );
+        await plain.connect();
+        expect(plain.phase, ClassroomSyncPhase.notConnected);
+        expect(plain.error, isNotNull);
+
+        final expired = ClassroomSyncController(
+          store,
+          session: _FailingSession(
+            const SyncHttpFailure('invalid_grant', statusCode: 401),
+          ),
+        );
+        await expired.connect();
+        expect(expired.phase, ClassroomSyncPhase.needsReconnect);
       } finally {
         await store.db.close();
         await directory.delete(recursive: true);

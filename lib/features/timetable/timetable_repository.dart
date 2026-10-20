@@ -164,6 +164,10 @@ class TimetableRepository {
   /// Compact reminder list for the native scheduler. Studli computes the dates
   /// here, so the background side only has to place alarms — it never repeats
   /// the week/parity/override logic. Times are absolute epoch milliseconds.
+  ///
+  /// The wall-clock fields ([day] and [startMin]) travel with every entry so
+  /// the native side can re-resolve the same local time after a timezone or
+  /// clock change, without waiting for the app to run again (TR1).
   Future<List<Map<String, Object?>>> reminderPayload({
     int days = 14,
     int limit = 60,
@@ -189,6 +193,8 @@ class TimetableRepository {
         'id': '${occurrence.entry.id}#${occurrence.day}',
         'at': at.millisecondsSinceEpoch,
         'start': start.millisecondsSinceEpoch,
+        'day': occurrence.day,
+        'startMin': occurrence.startMin,
         'title': occurrence.entry.title,
         'room': occurrence.room,
         'lead': lead,

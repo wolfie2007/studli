@@ -137,6 +137,9 @@ class _NoteEditorPageState extends State<NoteEditorPage>
   String? subject, error;
   Timer? debounce;
   bool busy = false, dirty = false, allowPop = false, loaded = false;
+
+  /// A draft was open when the editor loaded, so the body says so.
+  bool draftRestored = false;
   String get draftKey => 'draft:${widget.item?.id ?? 'new'}';
   String get document =>
       jsonEncode({'spans': body.spans, 'attachments': attachments});
@@ -352,6 +355,7 @@ class _NoteEditorPageState extends State<NoteEditorPage>
     setState(() {
       loaded = true;
       dirty = draft != null;
+      draftRestored = draft != null;
     });
   }
 
@@ -365,14 +369,23 @@ class _NoteEditorPageState extends State<NoteEditorPage>
     debounce = Timer(const Duration(milliseconds: 450), persistDraft);
   }
 
-  Future<void> persistDraft() => widget.store.lock.synchronized(
-    () => widget.store.putValue(draftKey, {
+  /// A note with no words and no images has nothing worth keeping, so it is
+  /// never stored as a draft. That also stops an emptied note from
+  /// shadowing the saved one when the editor is reopened (M6).
+  bool get empty => body.text.trim().isEmpty && attachments.isEmpty;
+
+  Future<void> persistDraft() => widget.store.lock.synchronized(() async {
+    if (empty) {
+      await widget.store.removeValue(draftKey);
+      return;
+    }
+    await widget.store.putValue(draftKey, {
       'title': title.text,
       'body': body.text,
       'subjectId': subject,
       'document': document,
-    }),
-  );
+    });
+  });
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
     if (state != AppLifecycleState.resumed && dirty) persistDraft();
@@ -395,29 +408,64 @@ class _NoteEditorPageState extends State<NoteEditorPage>
     super.dispose();
   }
 
+  /// Leaving the editor never commits silently.
+  ///
+  /// The note is autosaved as a draft, so the choice is explicit: keep the
+  /// draft, or throw it away. "Done" is the only commit (M6).
   Future<void> back() async {
     if (busy) return;
-    if (dirty) {
-      await persistDraft();
-      if (subject != null &&
-          (body.text.trim().isNotEmpty || attachments.isNotEmpty)) {
-        try {
-          await widget.store.saveNote(
-            id: widget.item?.id,
-            subjectId: subject!,
-            title: title.text.trim().isEmpty ? 'Untitled note' : title.text,
-            body: body.text.trim().isEmpty
-                ? 'Attached study images.'
-                : body.text,
-            document: document,
-            details: widget.item?.details ?? '',
-          );
-          dirty = false;
-        } catch (_) {
-          // If auto-save encounters an issue, draft is safely persisted.
-        }
-      }
+    if (!dirty) {
+      await leave();
+      return;
     }
+    if (!mounted) return;
+    final choice = await studliDialog<String>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: const Text('Leave this note?'),
+        content: Text(
+          widget.item == null
+              ? 'This note is not in your library yet. Your words are kept as a draft on this phone.'
+              : 'Your changes are kept as a draft on this phone. The saved note stays as it was.',
+        ),
+        actions: [
+          PressScale(
+            child: TextButton(
+              onPressed: () => Navigator.pop(context, 'keep'),
+              child: const Text('Keep editing'),
+            ),
+          ),
+          PressScale(
+            child: TextButton(
+              onPressed: () => Navigator.pop(context, 'discard'),
+              child: const Text('Discard changes'),
+            ),
+          ),
+          PressScale(
+            child: FilledButton(
+              onPressed: () => Navigator.pop(context, 'save'),
+              child: const Text('Save and close'),
+            ),
+          ),
+        ],
+      ),
+    );
+    if (choice == null || !mounted) return;
+    if (choice == 'discard') {
+      await discard();
+      return;
+    }
+    if (choice == 'save') {
+      await save();
+    }
+  }
+
+  /// Throws the draft away. A saved note keeps its content; a new note is
+  /// simply never created.
+  Future<void> discard() async {
+    debounce?.cancel();
+    await widget.store.removeValue(draftKey);
+    dirty = false;
     await leave();
   }
 
@@ -433,10 +481,64 @@ class _NoteEditorPageState extends State<NoteEditorPage>
     if (busy) return;
     if (subject == null) {
       await chooseSubject();
-      if (subject == null) return;
+      if (subject == null || !mounted) return;
     }
-    if (body.text.trim().isEmpty && attachments.isEmpty) {
-      setState(() => error = 'Write something or add an image before saving.');
+    if (empty) {
+      if (widget.item == null) {
+        setState(() => error = 'Write something or add an image before saving.');
+        return;
+      }
+      final messenger = ScaffoldMessenger.of(context);
+      // The note has been emptied. The honest outcome is to remove it
+      // rather than to keep a note that says nothing (M6).
+      final remove = await studliDialog<bool>(
+        context: context,
+        builder: (context) => AlertDialog(
+          title: const Text('Delete this note?'),
+          content: const Text(
+            'It is empty now. You can undo this for a few seconds.',
+          ),
+          actions: [
+            PressScale(
+              child: TextButton(
+                onPressed: () => Navigator.pop(context, false),
+                child: const Text('Keep editing'),
+              ),
+            ),
+            PressScale(
+              child: FilledButton(
+                onPressed: () => Navigator.pop(context, true),
+                child: const Text('Delete note'),
+              ),
+            ),
+          ],
+        ),
+      );
+      if (remove != true || !mounted) return;
+      final id = widget.item!.id;
+      await widget.store.deleteItem(id);
+      await widget.store.removeValue(draftKey);
+      dirty = false;
+      messenger.removeCurrentSnackBar();
+      messenger.showSnackBar(
+        SnackBar(
+          content: const Text('Note deleted.'),
+          duration: Motion.undo,
+          dismissDirection: DismissDirection.horizontal,
+          action: SnackBarAction(
+            label: 'Undo',
+            onPressed: () async {
+              final undone = await widget.store.undoDelete(id);
+              if (!undone) {
+                messenger.showSnackBar(
+                  const SnackBar(content: Text('The Undo period has ended.')),
+                );
+              }
+            },
+          ),
+        ),
+      );
+      await leave();
       return;
     }
     debounce?.cancel();
@@ -1211,8 +1313,7 @@ class _NoteEditorPageState extends State<NoteEditorPage>
             ),
           ),
         ],
-      ),
-      body: !loaded
+      ),      body: !loaded
           ? const Center(
               child: DelayedLoader(child: CircularProgressIndicator()),
             )
@@ -1237,6 +1338,14 @@ class _NoteEditorPageState extends State<NoteEditorPage>
                         counterText: '',
                       ),
                     ),
+                    if (draftRestored)
+                      Padding(
+                        padding: const EdgeInsets.only(bottom: 14),
+                        child: Text(
+                          'A draft from this phone is open here. Press Done to save it to your library.',
+                          style: Theme.of(context).textTheme.bodyMedium,
+                        ),
+                      ),
                     Wrap(
                       spacing: 13,
                       crossAxisAlignment: WrapCrossAlignment.center,

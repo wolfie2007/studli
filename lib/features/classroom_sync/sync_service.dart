@@ -82,17 +82,21 @@ class ClassroomSyncService {
       }
     });
     final stored = await repository.remoteItems(courseId);
-    final md5s = hydrated.map((item) => item.md5Checksum).whereType<String>();
-    final localHashes = await repository.localDocumentsByMd5(md5s);
+    final localHashes = await repository.localDocumentsByMd5(
+      hydrated
+          .where((item) => item.md5Checksum != null)
+          .map((item) => Md5Candidate(item.md5Checksum!, item.size)),
+    );
     final plan = const ClassroomDiffEngine().diff(
       remote: hydrated,
       stored: stored,
       localDocumentsByMd5: localHashes,
     );
     await repository.savePlan(courseId, plan);
-    for (final item in hydrated) {
-      final duplicate = plan.contentDuplicates[item.remoteFileId];
-      if (duplicate != null) await repository.saveDuplicate(item, duplicate);
+    // A duplicate is not finished yet: the course subject still needs its
+    // own copy of the file, so the row waits for the sync (CS1).
+    for (final duplicate in plan.contentDuplicates.values) {
+      await repository.saveDuplicate(duplicate.attachment, duplicate);
     }
     _progress.add(
       SyncProgress(
@@ -182,6 +186,21 @@ class ClassroomSyncService {
         );
       }
     });
+    // A file that is already in the library still has to reach the course
+    // subject before the sync can honestly say it is done (CS1).
+    for (final duplicate in plan.contentDuplicates.values) {
+      try {
+        await _linkDuplicate(duplicate, course.subjectId!);
+        completed++;
+      } catch (error) {
+        failures++;
+        await repository.setItemStatus(
+          duplicate.attachment,
+          RemoteItemStatus.failed,
+          error: error.toString(),
+        );
+      }
+    }
     final phase = failures == 0
         ? ClassroomSyncPhase.upToDate
         : ClassroomSyncPhase.partialFailure;
@@ -195,6 +214,31 @@ class ClassroomSyncService {
     );
     _progress.add(result);
     return result;
+  }
+
+  /// Puts a file that is already in the library into the course subject.
+  ///
+  /// The bytes exist, but a sync that reports "done" while the course subject
+  /// is empty leaves the student hunting for a file that was never there
+  /// (CS1).
+  Future<void> _linkDuplicate(
+    ContentDuplicate duplicate,
+    String subjectId,
+  ) async {
+    final original = await store.item(duplicate.localMaterialId);
+    if (original == null) {
+      throw const FormatException(
+        'The matching file is no longer in the library.',
+      );
+    }
+    final localId = original.subjectId == subjectId
+        ? original.id
+        : await store.copyMaterial(original.id, subjectId);
+    await repository.setItemStatus(
+      duplicate.attachment,
+      RemoteItemStatus.done,
+      localDocId: localId,
+    );
   }
 
   Future<void> _downloadAndImport(
@@ -247,7 +291,7 @@ class ClassroomSyncService {
       if (localId == null) {
         final rows = await store.db.query(
           'materials',
-          columns: ['id'],
+          columns: ['id', 'subjectId'],
           where: 'hash=? AND deletedUntil IS NULL',
           whereArgs: [sha],
           limit: 1,
@@ -255,7 +299,13 @@ class ClassroomSyncService {
         if (rows.isEmpty) {
           throw const FormatException('The imported file could not be linked.');
         }
-        localId = rows.single['id'] as String;
+        final existing = rows.single;
+        // The bytes are already in the library. The course subject still
+        // needs its own copy, or the sync would report a file the student
+        // cannot find there (CS1).
+        localId = existing['subjectId'] == subjectId
+            ? existing['id'] as String
+            : await store.copyMaterial(existing['id'] as String, subjectId);
         isNew = false;
       }
       await repository.setItemStatus(

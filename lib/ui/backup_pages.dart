@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 import 'package:path/path.dart' as p;
 import '../core/library_store.dart';
 import '../core/models.dart';
+import '../core/app_failure.dart';
 import '../core/backup_service.dart';
 import '../core/platform_bridge.dart';
 import 'design.dart';
@@ -23,7 +24,7 @@ class _CreateBackupPageState extends State<CreateBackupPage> {
   int packagingItem = 0, packagingTotal = 0;
   Timer? packagingClock;
   File? backup;
-  String? error;
+  AppFailure? error;
   Map<String, dynamic> receipt = {};
   Future<void> discardBackup() async {
     final file = backup;
@@ -85,7 +86,7 @@ class _CreateBackupPageState extends State<CreateBackupPage> {
         });
       }
     } catch (e) {
-      if (mounted) setState(() => error = readableError(e));
+      if (mounted) setState(() => error = AppFailure.from(e));
     } finally {
       packagingClock?.cancel();
       if (!mounted || !saved) await discardBackup();
@@ -126,7 +127,7 @@ class _CreateBackupPageState extends State<CreateBackupPage> {
         child: ConstrainedBox(
           constraints: const BoxConstraints(maxWidth: 620),
           child: ListView(
-            padding: const EdgeInsets.all(24),
+            padding: const EdgeInsets.fromLTRB(24, 24, 24, 16),
             children: [
               Text(
                 saved
@@ -137,16 +138,10 @@ class _CreateBackupPageState extends State<CreateBackupPage> {
                 style: Theme.of(context).textTheme.headlineMedium,
               ),
               const SizedBox(height: 24),
-              if (saved)
-                const Align(
-                  alignment: Alignment.centerLeft,
-                  child: ThemedStudliArt('studli-backup-art', width: 150),
-                )
-              else
-                const Align(
-                  alignment: Alignment.centerLeft,
-                  child: ThemedStudliArt('studli-backup-art', width: 150),
-                ),
+              const Align(
+                alignment: Alignment.centerLeft,
+                child: ThemedStudliArt('studli-backup-art', width: 150),
+              ),
               const SizedBox(height: 24),
               if (saved) ...[
                 const Align(alignment: Alignment.centerLeft, child: _WaxSeal()),
@@ -187,7 +182,7 @@ class _CreateBackupPageState extends State<CreateBackupPage> {
                 ),
               ] else ...[
                 const Text(
-                  'One file containing your subjects, PDFs, screenshots, notes and favorites.',
+                  'One file with your subjects, PDFs, screenshots, notes and favorites.',
                 ),
                 const SizedBox(height: 20),
                 FutureBuilder<int>(
@@ -195,7 +190,7 @@ class _CreateBackupPageState extends State<CreateBackupPage> {
                   builder: (context, s) => PressScale(
                     child: ListTile(
                       contentPadding: EdgeInsets.zero,
-                      title: const Text('Items to include'),
+                      title: const Text('Materials to include'),
                       trailing: Text('${s.data ?? 0}'),
                     ),
                   ),
@@ -212,41 +207,30 @@ class _CreateBackupPageState extends State<CreateBackupPage> {
                 ),
                 const SizedBox(height: 16),
                 const Text(
-                  'Choose where to save the backup. It is not cloud sync.',
+                  'The file goes exactly where you put it. Studli never uploads it.',
                 ),
-                const SizedBox(height: 24),
+                const SizedBox(height: 20),
+                // The risks of this one safety net, said plainly (V5/L7/BK1).
+                _BackupNotice(
+                  icon: Sketch.private,
+                  title: 'The backup file is not encrypted.',
+                  body:
+                      'Anyone who opens the file can read your notes and PDFs. Keep it somewhere only you can reach.',
+                ),
+                const SizedBox(height: 12),
+                _BackupNotice(
+                  icon: Sketch.info,
+                  title: 'Android backup and device transfer are off.',
+                  body:
+                      'Studli is never copied by the system, so a lost or replaced phone loses the library unless you make a backup here.',
+                ),
                 if (error != null) ...[
-                  Text(error!),
-                  const SizedBox(height: 16),
-                  const Text(
-                    'Your library and last good backup are still available.',
-                  ),
-                  const SizedBox(height: 16),
-                ],
-                PressScale(
-                  child: FilledButton(
-                    onPressed: busy ? null : create,
-                    child: Text(
-                      busy
-                          ? 'Packaging item $packagingItem of $packagingTotal…'
-                          : error != null
-                          ? 'Choose another location'
-                          : 'Choose location & back up',
-                    ),
-                  ),
-                ),
-                if (busy) ...[
                   const SizedBox(height: 20),
-                  TweenAnimationBuilder<double>(
-                    tween: Tween(
-                      end: packagingTotal == 0
-                          ? 0
-                          : packagingItem / packagingTotal,
+                  FailureNotice(
+                    failure: error!,
+                    action: const Text(
+                      'Your library and last good backup are still available.',
                     ),
-                    duration: const Duration(milliseconds: 180),
-                    curve: Curves.easeOutCubic,
-                    builder: (context, value, _) =>
-                        LinearProgressIndicator(value: value),
                   ),
                 ],
               ],
@@ -254,8 +238,95 @@ class _CreateBackupPageState extends State<CreateBackupPage> {
           ),
         ),
       ),
+      // The primary action stays at the bottom of the screen instead of
+      // floating in the middle of a long page (V5).
+      bottomNavigationBar: saved
+          ? null
+          : SafeArea(
+              child: Padding(
+                padding: const EdgeInsets.fromLTRB(24, 0, 24, 16),
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    if (busy) ...[
+                      TweenAnimationBuilder<double>(
+                        tween: Tween(
+                          end: packagingTotal == 0
+                              ? 0
+                              : packagingItem / packagingTotal,
+                        ),
+                        duration: const Duration(milliseconds: 180),
+                        curve: Curves.easeOutCubic,
+                        builder: (context, value, _) =>
+                            LinearProgressIndicator(value: value),
+                      ),
+                      const SizedBox(height: 14),
+                    ],
+                    PressScale(
+                      child: FilledButton(
+                        onPressed: busy ? null : create,
+                        child: Text(
+                          busy
+                              ? 'Packaging material $packagingItem of $packagingTotal…'
+                              : error != null
+                              ? 'Choose another location'
+                              : 'Choose location & back up',
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ),
     ),
   );
+}
+
+/// One risk, stated plainly. The backup page is where a person decides
+/// whether to trust the file with their notes, so the warnings read like
+/// warnings rather than footnotes (V5/L7/BK1).
+class _BackupNotice extends StatelessWidget {
+  final Sketch icon;
+  final String title, body;
+  const _BackupNotice({
+    required this.icon,
+    required this.title,
+    required this.body,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    return Container(
+      width: double.infinity,
+      padding: const EdgeInsets.all(16),
+      decoration: BoxDecoration(
+        color: scheme.surfaceContainerHighest,
+        borderRadius: BorderRadius.circular(16),
+        border: Border.all(color: scheme.outline),
+      ),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          SketchIcon(icon, size: 20),
+          const SizedBox(width: 12),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(title, style: Theme.of(context).textTheme.titleMedium),
+                const SizedBox(height: 6),
+                Text(
+                  body,
+                  style: Theme.of(context).textTheme.bodyMedium,
+                ),
+              ],
+            ),
+          ),
+        ],
+      ),
+    );
+  }
 }
 
 class _WaxSeal extends StatelessWidget {
@@ -327,7 +398,7 @@ class _RestoreBackupPageState extends State<RestoreBackupPage> {
       useProfile = false,
       importConflicts = false,
       keepDuplicates = false;
-  String? error;
+  AppFailure? error;
   Map<String, int>? result;
   int existing = 0, progress = 0;
   bool cancel = false;
@@ -350,7 +421,7 @@ class _RestoreBackupPageState extends State<RestoreBackupPage> {
         await found.dispose();
       }
     } catch (e) {
-      if (mounted) setState(() => error = readableError(e));
+      if (mounted) setState(() => error = AppFailure.from(e));
     } finally {
       if (mounted) setState(() => busy = false);
     }
@@ -368,38 +439,38 @@ class _RestoreBackupPageState extends State<RestoreBackupPage> {
       final confirmed = await studliDialog<bool>(
         context: context,
         builder: (context) => AlertDialog(
-          title: const Text('Replace this library?'),
-          content: Text(
-            'All $existing current materials will be replaced by this backup. Your local details stay unless you explicitly selected the backup details.',
-          ),
-          actions: [
-            PressScale(
-              child: TextButton(
-                onPressed: () async {
-                  Navigator.pop(context, false);
-                  await Navigator.push(
-                    this.context,
-                    MaterialPageRoute(
-                      builder: (_) => CreateBackupPage(store: widget.store),
-                    ),
-                  );
-                },
-                child: const Text('Back up current library'),
-              ),
+            title: const Text('Replace your whole library?'),
+            content: Text(
+              'This deletes all $existing current ${existing == 1 ? 'material' : 'materials'} and puts the backup in their place. Your name and settings stay unless you choose the backup details.',
             ),
-            PressScale(
-              child: TextButton(
-                onPressed: () => Navigator.pop(context, false),
-                child: const Text('Cancel'),
+            actions: [
+              PressScale(
+                child: TextButton(
+                  onPressed: () async {
+                    Navigator.pop(context, false);
+                    await Navigator.push(
+                      this.context,
+                      MaterialPageRoute(
+                        builder: (_) => CreateBackupPage(store: widget.store),
+                      ),
+                    );
+                  },
+                  child: const Text('Back up current library'),
+                ),
               ),
-            ),
-            PressScale(
-              child: TextButton(
-                onPressed: () => Navigator.pop(context, true),
-                child: const Text('Replace library'),
+              PressScale(
+                child: TextButton(
+                  onPressed: () => Navigator.pop(context, false),
+                  child: const Text('Cancel'),
+                ),
               ),
-            ),
-          ],
+              PressScale(
+                child: TextButton(
+                  onPressed: () => Navigator.pop(context, true),
+                  child: const Text('Replace everything'),
+                ),
+              ),
+            ],
         ),
       );
       if (confirmed != true) return;
@@ -425,7 +496,7 @@ class _RestoreBackupPageState extends State<RestoreBackupPage> {
       if (mounted) setState(() => result = restored);
       unawaited(WidgetSync.flush());
     } catch (e) {
-      if (mounted) setState(() => error = readableError(e));
+      if (mounted) setState(() => error = AppFailure.from(e));
     } finally {
       if (mounted) setState(() => busy = false);
     }
@@ -461,7 +532,7 @@ class _RestoreBackupPageState extends State<RestoreBackupPage> {
             const SuccessCheck(),
             const SizedBox(height: 20),
             Text(
-              '${result!['created']} added · ${result!['skipped']} skipped · ${result!['conflicts']} conflicts reviewed by your chosen rule.',
+              '${result!['created']} added · ${result!['skipped']} skipped · ${result!['conflicts']} already here.',
             ),
             Text(
               '${countLabel(result!['subjects']!, 'subject')} in backup · ${countLabel(result!['favorites']!, 'favorite')}',
@@ -503,9 +574,9 @@ class _RestoreBackupPageState extends State<RestoreBackupPage> {
                   PressScale(
                     child: RadioListTile(
                       value: false,
-                      title: const Text('Merge with this library'),
+                      title: const Text('Add to this library'),
                       subtitle: const Text(
-                        'Keep current materials. Repeated records are skipped.',
+                        'Your current library is kept. Only what is missing is added.',
                       ),
                       contentPadding: EdgeInsets.zero,
                     ),
@@ -513,9 +584,9 @@ class _RestoreBackupPageState extends State<RestoreBackupPage> {
                   PressScale(
                     child: RadioListTile(
                       value: true,
-                      title: const Text('Replace this library'),
+                      title: const Text('Use the backup instead'),
                       subtitle: Text(
-                        'Replace $existing current materials after verification.',
+                        'Your $existing current ${existing == 1 ? 'material is' : 'materials are'} replaced by the backup.',
                       ),
                       contentPadding: EdgeInsets.zero,
                     ),
@@ -523,6 +594,29 @@ class _RestoreBackupPageState extends State<RestoreBackupPage> {
                 ],
               ),
             ),
+            if (replace && existing > 0)
+              Padding(
+                padding: const EdgeInsets.only(top: 12),
+                child: Row(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    SketchIcon(
+                      Sketch.info,
+                      size: 18,
+                      color: Theme.of(context).colorScheme.error,
+                    ),
+                    const SizedBox(width: 10),
+                    Expanded(
+                      child: Text(
+                        'This deletes $existing current ${existing == 1 ? 'material' : 'materials'}. Back up first if you want to keep ${existing == 1 ? 'it' : 'them'}.',
+                        style: TextStyle(
+                          color: Theme.of(context).colorScheme.error,
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
             if (preview!.full)
               PressScale(
                 child: CheckboxListTile(
@@ -539,14 +633,14 @@ class _RestoreBackupPageState extends State<RestoreBackupPage> {
               ),
             ExpansionTile(
               tilePadding: EdgeInsets.zero,
-              title: const Text('Duplicates & conflicts'),
+              title: const Text('When something is already here'),
               children: [
                 PressScale(
                   child: SwitchListTile(
                     contentPadding: EdgeInsets.zero,
-                    title: const Text('Import conflicting versions separately'),
+                    title: const Text('Keep both versions when they differ'),
                     subtitle: const Text(
-                      'Off: keep the current version of an already known record.',
+                      'On: a changed file is added next to the one you already have. Off: your current copy is kept.',
                     ),
                     value: importConflicts,
                     onChanged: busy
@@ -557,9 +651,9 @@ class _RestoreBackupPageState extends State<RestoreBackupPage> {
                 PressScale(
                   child: SwitchListTile(
                     contentPadding: EdgeInsets.zero,
-                    title: const Text('Keep exact duplicate files'),
+                    title: const Text('Keep a second copy of files you already have'),
                     subtitle: const Text(
-                      'Distinct notes are kept. Matching subject names stay separate unless they share an origin.',
+                      'On: the same file is added again. Off: it is skipped and nothing changes.',
                     ),
                     value: keepDuplicates,
                     onChanged: busy
@@ -601,18 +695,21 @@ class _RestoreBackupPageState extends State<RestoreBackupPage> {
           ],
           if (error != null) ...[
             const SizedBox(height: 24),
-            Text(error!),
-            if (preview == null)
-              PressScale(
-                child: TextButton(
-                  onPressed: () {
-                    final navigator = Navigator.of(context);
-                    navigator.pop();
-                    chooseRestore(navigator.context, widget.store);
-                  },
-                  child: const Text('Choose another backup'),
-                ),
-              ),
+            FailureNotice(
+              failure: error!,
+              action: preview == null
+                  ? PressScale(
+                      child: TextButton(
+                        onPressed: () {
+                          final navigator = Navigator.of(context);
+                          navigator.pop();
+                          chooseRestore(navigator.context, widget.store);
+                        },
+                        child: const Text('Choose another backup'),
+                      ),
+                    )
+                  : null,
+            ),
           ],
         ],
       ),

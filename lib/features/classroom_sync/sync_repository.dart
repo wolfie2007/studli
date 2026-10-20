@@ -139,20 +139,56 @@ class ClassroomSyncRepository implements SyncLocalGateway {
           .toList();
 
   @override
-  Future<Map<String, String>> localDocumentsByMd5(Iterable<String> md5s) async {
-    final wanted = md5s.where((value) => value.isNotEmpty).toSet();
+  Future<Map<String, String>> localDocumentsByMd5(
+    Iterable<Md5Candidate> candidates,
+  ) async {
+    final wanted = candidates.where((c) => c.md5.isNotEmpty).toList();
     if (wanted.isEmpty) return {};
     final result = <String, String>{};
-    final rows = await store.db.query(
+    final sizes = <String, int?>{
+      for (final candidate in wanted) candidate.md5: candidate.size,
+    };
+
+    // The hash each material was imported with answers the preview without
+    // touching the disk at all (CS3).
+    final stored = await store.db.query(
       'materials',
-      columns: ['id', 'fileId'],
-      where: 'fileId IS NOT NULL AND deletedUntil IS NULL',
+      columns: ['id', 'md5'],
+      where: 'fileId IS NOT NULL AND deletedUntil IS NULL AND md5 IS NOT NULL',
     );
-    for (final row in rows) {
+    for (final row in stored) {
+      final digest = row['md5'] as String;
+      if (sizes.containsKey(digest)) result[digest] = row['id'] as String;
+    }
+    if (result.length == wanted.length) return result;
+
+    // Material imported before the hash was stored. Only files whose size
+    // could match are read, and the result is kept for next time.
+    final missing = wanted.where((c) => !result.containsKey(c.md5)).toList();
+    final sizesWanted = <int>{
+      for (final candidate in missing)
+        if (candidate.size != null) candidate.size!,
+    };
+    final unknown = await store.db.query(
+      'materials',
+      columns: ['id', 'fileId', 'size'],
+      where: 'fileId IS NOT NULL AND deletedUntil IS NULL AND md5 IS NULL',
+    );
+    for (final row in unknown) {
+      final size = row['size'] as int? ?? 0;
+      if (sizesWanted.isNotEmpty && !sizesWanted.contains(size)) continue;
       final file = store.fileFor(row['fileId'] as String);
       if (!await file.exists()) continue;
       final digest = (await md5.bind(file.openRead()).first).toString();
-      if (wanted.contains(digest)) result[digest] = row['id'] as String;
+      await store.db.update(
+        'materials',
+        {'md5': digest},
+        where: 'id=?',
+        whereArgs: [row['id']],
+      );
+      for (final candidate in missing) {
+        if (candidate.md5 == digest) result[digest] = row['id'] as String;
+      }
       if (result.length == wanted.length) break;
     }
     return result;
@@ -184,18 +220,25 @@ class ClassroomSyncRepository implements SyncLocalGateway {
     });
   }
 
-  Future<void> saveDuplicate(RemoteAttachment item, String localDocId) =>
-      store.lock.synchronized(
-        () => store.db.transaction(
-          (tx) => _upsertItem(
-            tx,
-            item,
-            RemoteItemStatus.done,
-            localDocId: localDocId,
-            isNew: false,
-          ),
-        ),
-      );
+  /// Records a remote file whose bytes are already in the library.
+  ///
+  /// The row waits as [RemoteItemStatus.pending] until the course subject
+  /// has its own copy, so a duplicate is never reported as done while the
+  /// student still cannot find the file in the course (CS1).
+  Future<void> saveDuplicate(
+    RemoteAttachment item,
+    ContentDuplicate duplicate,
+  ) => store.lock.synchronized(
+    () => store.db.transaction(
+      (tx) => _upsertItem(
+        tx,
+        item,
+        RemoteItemStatus.pending,
+        localDocId: duplicate.localMaterialId,
+        isNew: false,
+      ),
+    ),
+  );
 
   Future<void> setItemStatus(
     RemoteAttachment item,

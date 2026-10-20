@@ -5,6 +5,7 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'core/library_store.dart';
 import 'core/indexer.dart';
+import 'core/platform_bridge.dart';
 import 'ui/design.dart';
 import 'ui/cold_launch.dart';
 import 'ui/opening.dart';
@@ -113,6 +114,19 @@ class _StudyLibraryAppState extends State<StudyLibraryApp> {
   late final lightTheme = libraryTheme(Brightness.light);
   late final darkTheme = libraryTheme(Brightness.dark);
 
+  /// The appearance the launch window already shows, so the native side is
+  /// only told when it actually changes (V9).
+  Brightness? launchBrightness;
+
+  void syncLaunchTheme(Brightness brightness) {
+    if (launchBrightness == brightness) return;
+    launchBrightness = brightness;
+    unawaited(
+      PlatformBridge.setLaunchTheme(dark: brightness == Brightness.dark)
+          .catchError((_) {}),
+    );
+  }
+
   @override
   void initState() {
     super.initState();
@@ -185,33 +199,46 @@ class _StudyLibraryAppState extends State<StudyLibraryApp> {
         ? Duration.zero
         : Motion.slow,
     debugShowCheckedModeBanner: false,
-    builder: (context, child) => MotionScope(
-      lite: lite,
-      haptics: haptics,
-      child: MediaQuery(
-        data: MediaQuery.of(context).copyWith(
-          disableAnimations:
-              MediaQuery.disableAnimationsOf(context) ||
-              motion == 'reduced',
-        ),
-        child: AnnotatedRegion<SystemUiOverlayStyle>(
-          value: SystemUiOverlayStyle(
-            statusBarColor: Colors.transparent,
-            statusBarIconBrightness:
-                Theme.of(context).brightness == Brightness.dark
-                ? Brightness.light
-                : Brightness.dark,
-            systemNavigationBarColor: Theme.of(context).colorScheme.surface,
-            systemNavigationBarIconBrightness:
-                Theme.of(context).brightness == Brightness.dark
-                ? Brightness.light
-                : Brightness.dark,
-            systemNavigationBarContrastEnforced: false,
+    builder: (context, child) {
+      // The launch window is painted before Flutter runs, so it follows the
+      // appearance the app itself is in (V9).
+      syncLaunchTheme(
+        switch (theme) {
+          'light' => Brightness.light,
+          'dark' => Brightness.dark,
+          _ => MediaQuery.platformBrightnessOf(context),
+        },
+      );
+      return MotionScope(
+        lite: lite,
+        haptics: haptics,
+        child: MediaQuery(
+          data: MediaQuery.of(context).copyWith(
+            disableAnimations:
+                MediaQuery.disableAnimationsOf(context) ||
+                motion == 'reduced',
           ),
-          child: child!,
+          child: AnnotatedRegion<SystemUiOverlayStyle>(
+            value: SystemUiOverlayStyle(
+              statusBarColor: Colors.transparent,
+              statusBarIconBrightness: Theme.of(
+                context,
+              ).brightness == Brightness.dark
+                  ? Brightness.light
+                  : Brightness.dark,
+              systemNavigationBarColor: Theme.of(context).colorScheme.surface,
+              systemNavigationBarIconBrightness: Theme.of(
+                context,
+              ).brightness == Brightness.dark
+                  ? Brightness.light
+                  : Brightness.dark,
+              systemNavigationBarContrastEnforced: false,
+            ),
+            child: child!,
+          ),
         ),
-      ),
-    ),
+      );
+    },
     theme: lightTheme,
     darkTheme: darkTheme,
     themeMode: switch (theme) {

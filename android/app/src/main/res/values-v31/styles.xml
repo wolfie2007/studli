@@ -5,4 +5,19 @@
         <item name="android:windowSplashScreenAnimatedIcon">@drawable/studli_mark</item>
         <item name="android:windowSplashScreenAnimationDuration">300</item>
     </style>
+
+    <!-- The app's own appearance decides the splash, not the system's night
+         mode, so the launch window never flashes the wrong colour (V9). -->
+    <style name="LaunchThemeAppLight" parent="@android:style/Theme.Light.NoTitleBar">
+        <item name="android:windowBackground">@color/launch_paper_light</item>
+        <item name="android:windowSplashScreenBackground">@color/launch_paper_light</item>
+        <item name="android:windowSplashScreenAnimatedIcon">@drawable/studli_mark</item>
+        <item name="android:windowSplashScreenAnimationDuration">300</item>
+    </style>
+    <style name="LaunchThemeAppDark" parent="@android:style/Theme.Black.NoTitleBar">
+        <item name="android:windowBackground">@color/launch_charcoal</item>
+        <item name="android:windowSplashScreenBackground">@color/launch_charcoal</item>
+        <item name="android:windowSplashScreenAnimatedIcon">@drawable/studli_mark</item>
+        <item name="android:windowSplashScreenAnimationDuration">300</item>
+    </style>
 </resources>

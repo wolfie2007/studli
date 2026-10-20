@@ -24,13 +24,23 @@ class LibraryIndexer with WidgetsBindingObserver {
   Timer? progressNotification;
   final ValueNotifier<int> progressNotifier = ValueNotifier<int>(0);
 
+  /// Rows waiting for their completion notice. The progress value is
+  /// throttled, but every item must still hear about its own finish (L5).
+  final _pendingNotifications = <String>{};
+
   void notifyProgress([String? materialId]) {
+    if (materialId != null) _pendingNotifications.add(materialId);
     progressNotification ??= Timer(const Duration(milliseconds: 300), () {
       progressNotification = null;
-      if (!closed) {
-        progressNotifier.value++;
-        if (materialId != null) store.notifyItemChanged(materialId);
+      if (closed) {
+        _pendingNotifications.clear();
+        return;
       }
+      progressNotifier.value++;
+      for (final id in _pendingNotifications) {
+        store.notifyItemChanged(id);
+      }
+      _pendingNotifications.clear();
     });
   }
 
@@ -71,6 +81,19 @@ class LibraryIndexer with WidgetsBindingObserver {
     store.notifyItemChanged(id);
     progressNotifier.value++;
     kick();
+  }
+
+  /// Puts every failed item back on the queue (L3/X7).
+  ///
+  /// A failed item will never finish on its own, so the user needs one clear
+  /// way to try again instead of a per-item hunt.
+  Future<int> retryFailed() async {
+    final count = await store.requeueFailed();
+    if (count > 0) {
+      progressNotifier.value++;
+      kick();
+    }
+    return count;
   }
 
   Future<void> _run() async {

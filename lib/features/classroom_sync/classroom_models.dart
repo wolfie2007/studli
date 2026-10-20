@@ -103,8 +103,46 @@ class RemoteAttachment {
   }
 }
 
-class StoredRemoteItem {
-  final String remoteFileId;
+/// A remote file whose bytes are already in the library.
+///
+/// The file still has to reach the course subject, so a duplicate is not
+/// "handled" until the course has its own copy (CS1).
+class ContentDuplicate {
+  final RemoteAttachment attachment;
+  final String localMaterialId;
+  const ContentDuplicate(this.attachment, this.localMaterialId);
+}
+
+/// A remote file the preview is looking for.
+///
+/// The size narrows the local search: a candidate whose size cannot match is
+/// never read from disk (CS3).
+class Md5Candidate {
+  final String md5;
+  final int? size;
+  const Md5Candidate(this.md5, [this.size]);
+}
+
+/// Whether a failure means the Google connection has to be renewed.
+///
+/// A revoked or expired refresh token surfaces as `invalid_grant` or a 401.
+/// Neither contains "auth", so these used to be shown as an ordinary file
+/// error while the page sat in "Connecting" (CS2).
+bool isAuthFailure(Object error) {
+  if (error is SyncHttpFailure && error.statusCode == 401) return true;
+  final message = error.toString().toLowerCase();
+  return message.contains('invalid_grant') ||
+      message.contains('unauthorized') ||
+      message.contains('401') ||
+      message.contains('invalid credentials') ||
+      message.contains('token expired') ||
+      message.contains('token has been expired') ||
+      message.contains('revoked') ||
+      message.contains('reconnect') ||
+      message.contains('auth');
+}
+
+class StoredRemoteItem {  final String remoteFileId;
   final String courseId;
   final String? localDocId;
   final RemoteItemStatus status;
@@ -126,7 +164,7 @@ class SyncPlan {
   final List<RemoteAttachment> unavailable;
   final List<RemoteAttachment> tombstoned;
   final List<RemoteAttachment> alreadyKnown;
-  final Map<String, String> contentDuplicates;
+  final Map<String, ContentDuplicate> contentDuplicates;
 
   const SyncPlan({
     this.downloads = const [],
@@ -137,7 +175,7 @@ class SyncPlan {
     this.contentDuplicates = const {},
   });
 
-  int get fileCount => downloads.length;
+  int get fileCount => downloads.length + contentDuplicates.length;
   int get knownBytes =>
       downloads.fold(0, (sum, item) => sum + (item.size ?? 0));
   int get unknownSizeCount =>

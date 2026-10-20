@@ -15,4 +15,14 @@
     <style name="NormalTheme" parent="@android:style/Theme.Light.NoTitleBar">
         <item name="android:windowBackground">@color/launch_paper</item>
     </style>
+
+    <!-- The launch window follows the appearance chosen inside the app, not
+         the system's night mode, so a person who chose dark never sees a
+         white flash (V9). These are deliberately not night-qualified. -->
+    <style name="LaunchThemeAppLight" parent="@android:style/Theme.Light.NoTitleBar">
+        <item name="android:windowBackground">@drawable/launch_background_light</item>
+    </style>
+    <style name="LaunchThemeAppDark" parent="@android:style/Theme.Black.NoTitleBar">
+        <item name="android:windowBackground">@drawable/launch_background_charcoal</item>
+    </style>
 </resources>

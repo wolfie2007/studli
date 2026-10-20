@@ -143,6 +143,10 @@ void main() {
     await tester.enterText(find.byType(TextField).first, 'binary treess');
     await capture('search');
     expect(find.text('Sorting cheat sheet'), findsOneWidget);
+    // The floating chrome steps aside while a text field has focus, so the
+    // keyboard is dismissed first and the tab is switched after it (V6).
+    FocusManager.instance.primaryFocus?.unfocus();
+    await settle();
     await tester.tap(find.bySemanticsLabel('Favorites').first);
     await capture('favorites');
     expect(tester.testTextInput.isVisible, isFalse);

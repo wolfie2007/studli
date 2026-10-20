@@ -86,6 +86,48 @@ class _LibraryShellState extends State<LibraryShell>
   bool librarySelectionActive = false;
   ScrollController? libraryScroll;
   StudliSelectionActions? libraryActions;
+
+  /// What the text indexer still owes the library. The badge and the search
+  /// line read the same numbers, so they cannot disagree (L3/X7).
+  IndexStatus indexStatus = const IndexStatus();
+  bool _indexStatusLoading = false;
+  bool _indexStatusStale = false;
+
+  /// Whether a text field currently holds the focus.
+  ///
+  /// The keyboard is shown by the platform, but the window is resized rather
+  /// than reporting an inset, so the focus is what tells the shell that the
+  /// keyboard is up (V6).
+  bool _textFieldFocused = false;
+
+  void focusChanged() {
+    final focus = FocusManager.instance.primaryFocus;
+    final editing =
+        focus?.context?.findAncestorWidgetOfExactType<EditableText>() != null;
+    if (editing == _textFieldFocused || !mounted) return;
+    setState(() => _textFieldFocused = editing);
+  }
+
+  Future<void> refreshIndexStatus() async {
+    if (_indexStatusLoading) {
+      _indexStatusStale = true;
+      return;
+    }
+    _indexStatusLoading = true;
+    try {
+      do {
+        _indexStatusStale = false;
+        final status = await widget.store.indexStatus();
+        if (!mounted) return;
+        if (status.waiting != indexStatus.waiting ||
+            status.failed != indexStatus.failed) {
+          setState(() => indexStatus = status);
+        }
+      } while (_indexStatusStale);
+    } finally {
+      _indexStatusLoading = false;
+    }
+  }
   final libraryChrome = <Route<dynamic>, _LibraryChrome>{};
   final savedSubjectId = RestorableStringN(null);
   final savedSubjectScroll = RestorableDouble(0);
@@ -196,8 +238,11 @@ class _LibraryShellState extends State<LibraryShell>
     widget.store.subjectsNotifier.addListener(_onDataChanged);
     widget.store.timetableNotifier.addListener(_onDataChanged);
     widget.store.timetableNotifier.addListener(syncReminders);
+    widget.indexer.progressNotifier.addListener(refreshIndexStatus);
+    FocusManager.instance.addListener(focusChanged);
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (mounted) syncReminders();
+      unawaited(refreshIndexStatus());
     });
     PlatformBridge.channel.setMethodCallHandler((call) async {
       if (call.method == 'shareReady') await shares();
@@ -314,6 +359,8 @@ class _LibraryShellState extends State<LibraryShell>
     widget.store.subjectsNotifier.removeListener(_onDataChanged);
     widget.store.timetableNotifier.removeListener(_onDataChanged);
     widget.store.timetableNotifier.removeListener(syncReminders);
+    widget.indexer.progressNotifier.removeListener(refreshIndexStatus);
+    FocusManager.instance.removeListener(focusChanged);
     PlatformBridge.channel.setMethodCallHandler(null);
     WidgetsBinding.instance.removeObserver(this);
     super.dispose();
@@ -330,6 +377,7 @@ class _LibraryShellState extends State<LibraryShell>
 
   void _onDataChanged() {
     WidgetSync.request();
+    unawaited(refreshIndexStatus());
   }
 
   Future<void> _processDeepLink(String url) async {
@@ -527,6 +575,14 @@ class _LibraryShellState extends State<LibraryShell>
 
   @override
   Widget build(BuildContext context) {
+    // The floating chrome steps back while the keyboard is up.
+    //
+    // The window is resized for the keyboard on this platform, so the inset
+    // is never reported and the focus of a text field is the honest signal.
+    // The chrome dims rather than disappears: it still has to be there to
+    // switch tabs from the keyboard (V6).
+    final typing = _textFieldFocused;
+    final keyboardOpen = MediaQuery.viewInsetsOf(context).bottom > 0;
     if (!widget.store.onboarded) {
       return OnboardingPage(
         store: widget.store,
@@ -612,10 +668,17 @@ class _LibraryShellState extends State<LibraryShell>
                     bottom: MediaQuery.viewInsetsOf(context).bottom,
                     child: IgnorePointer(
                       child: AnimatedOpacity(
-                        opacity: tab != 0 || libraryDockVisible ? 1 : 0,
+                        opacity:
+                            (tab != 0 || libraryDockVisible) &&
+                                !typing &&
+                                !keyboardOpen
+                            ? 1
+                            : 0,
                         duration: Motion.time(
                           context,
-                          tab != 0 || libraryDockVisible
+                          (tab != 0 || libraryDockVisible) &&
+                                  !typing &&
+                                  !keyboardOpen
                               ? Motion.navIn
                               : Motion.navOut,
                         ),
@@ -624,19 +687,26 @@ class _LibraryShellState extends State<LibraryShell>
                       ),
                     ),
                   ),
-                  // The nav bar floats above the system keyboard automatically:
-                  // bottom offset = current keyboard inset (animates per-frame).
-                  // When keyboard is closed viewInsetsOf.bottom == 0 and
-                  // SafeArea inside StudliNav adds the home-indicator gap.
+                  // The floating chrome steps aside while the keyboard is up.
+                  // It used to ride above the keyboard and cover the results
+                  // being typed, which made the bottom of every list
+                  // unreachable (V6). The window is resized for the keyboard
+                  // on this platform, so the focus of a text field is the
+                  // honest signal.
                   Positioned(
                     left: 0,
                     right: 0,
-                    bottom: MediaQuery.viewInsetsOf(context).bottom,
+                    bottom: keyboardOpen
+                        ? 0
+                        : MediaQuery.viewInsetsOf(context).bottom,
                     child: StudliNav(
-                      visible: tab != 0 || libraryDockVisible,
+                      visible:
+                          !typing &&
+                          !keyboardOpen &&
+                          (tab != 0 || libraryDockVisible),
                       selected: tab,
                       onSelected: select,
-                      searchBadge: widget.indexer.jobs.isNotEmpty,
+                      searchBadge: indexStatus.busy,
                       progress: pager,
                       selection: librarySelectionActive ? libraryActions : null,
                       onDragStart: beginNavDrag,
@@ -811,6 +881,60 @@ class _RestoredSubjectState extends State<_RestoredSubject> {
       );
     },
   );
+}
+
+/// The Library's add button offers the two things a person can start with:
+/// a file, or a home for files. Before this, adding a file meant finding a
+/// subject first, which made the most common first action the longest one
+/// (X1).
+Future<void> addChoice(
+  BuildContext context,
+  LibraryStore store,
+  LibraryIndexer indexer, {
+  String? subjectId,
+}) async {
+  final choice = await sheet<String>(
+    context,
+    Column(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        sheetHeader(context, 'Add to your library'),
+        PressScale(
+          child: ListTile(
+            contentPadding: const EdgeInsets.symmetric(
+              horizontal: 24,
+              vertical: 10,
+            ),
+            leading: const SketchIcon(Sketch.pdf),
+            title: const Text('Add material'),
+            subtitle: const Text('PDFs, photos, notes or a whole folder'),
+            trailing: const SketchIcon(Sketch.arrow, size: 20),
+            onTap: () => Navigator.pop(context, 'material'),
+          ),
+        ),
+        PressScale(
+          child: ListTile(
+            contentPadding: const EdgeInsets.symmetric(
+              horizontal: 24,
+              vertical: 10,
+            ),
+            leading: const SketchIcon(Sketch.book),
+            title: const Text('Create a subject'),
+            subtitle: const Text('A home for the files you keep'),
+            trailing: const SketchIcon(Sketch.arrow, size: 20),
+            onTap: () => Navigator.pop(context, 'subject'),
+          ),
+        ),
+        const SizedBox(height: 24),
+      ],
+    ),
+  );
+  if (choice == null || !context.mounted) return;
+  if (choice == 'subject') {
+    await editSubject(context, store);
+    return;
+  }
+  await addMaterial(context, store, indexer, subjectId: subjectId);
 }
 
 Future<void> addMaterial(
@@ -1223,7 +1347,7 @@ class _LibraryHomeState extends State<LibraryHome>
                         overflow: TextOverflow.ellipsis,
                       ),
                       Text(
-                        '${subject.count} ${subject.count == 1 ? 'item' : 'items'}${subject.newCount > 0 ? ' · ${subject.newCount} new' : ''}',
+                        '${countLabel(subject.count, 'material')}${subject.newCount > 0 ? ' · ${subject.newCount} new' : ''}',
                         style: Theme.of(context).textTheme.bodySmall?.copyWith(
                           color: Theme.of(context).colorScheme.onSurfaceVariant,
                         ),
@@ -1411,7 +1535,7 @@ class _LibraryHomeState extends State<LibraryHome>
         },
         key: const PageStorageKey('library'),
         padding: EdgeInsets.only(
-          bottom: 112 + MediaQuery.paddingOf(context).bottom,
+          bottom: listBottomPadding(context),
         ),
         header: Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -1421,11 +1545,11 @@ class _LibraryHomeState extends State<LibraryHome>
               leading: HeaderMonogram(key: HeaderMonogram.headerKey),
               subtitle: subjects.isEmpty
                   ? 'A little room for your material'
-                  : '${countLabel(subjects.length, 'subject')} · ${countLabel(subjects.fold<int>(0, (n, s) => n + s.count), 'item')}',
+                  : '${countLabel(subjects.length, 'subject')} · ${countLabel(subjects.fold<int>(0, (n, s) => n + s.count), 'material')}',
               trailing: SketchButton(
                 Sketch.add,
-                label: 'Create subject',
-                onPressed: () => editSubject(context, store),
+                label: 'Add to your library',
+                onPressed: () => addChoice(context, store, indexer),
               ),
             ),
             SearchEntry('Search everything', onTap: () => onNavigate?.call(1)),
@@ -1473,6 +1597,7 @@ class _LibraryHomeState extends State<LibraryHome>
                             MaterialPageRoute(
                               builder: (_) => AllSubjectsPage(
                                 store: store,
+                                indexer: indexer,
                                 onOpen: (s) => open(context, s),
                               ),
                             ),
@@ -1604,8 +1729,14 @@ class _LibraryHomeState extends State<LibraryHome>
 
 class AllSubjectsPage extends StatefulWidget {
   final LibraryStore store;
+  final LibraryIndexer indexer;
   final ValueChanged<Subject> onOpen;
-  const AllSubjectsPage({super.key, required this.store, required this.onOpen});
+  const AllSubjectsPage({
+    super.key,
+    required this.store,
+    required this.indexer,
+    required this.onOpen,
+  });
   @override
   State<AllSubjectsPage> createState() => _AllSubjectsPageState();
 }
@@ -1641,8 +1772,24 @@ class _AllSubjectsPageState extends State<AllSubjectsPage> {
   Widget build(BuildContext context) {
     final needle = normalize(query.text);
     return Scaffold(
-      appBar: AppBar(title: const Text('All subjects')),
+      appBar: AppBar(
+        title: const Text('All subjects'),
+        // The page lists subjects, so it also needs the entry point for
+        // putting something on a subject (X1).
+        actions: [
+          SketchButton(
+            Sketch.add,
+            label: 'Add to your library',
+            onPressed: () =>
+                addChoice(context, widget.store, widget.indexer),
+          ),
+          const SizedBox(width: 12),
+        ],
+      ),
       body: ListView(
+        // The keyboard covers the bottom of this page, so the last subject
+        // needs room to clear it (V6).
+        padding: EdgeInsets.only(bottom: listBottomPadding(context)),
         children: [
           const PageHeading('Your whole shelf.'),
           Padding(
@@ -2193,7 +2340,7 @@ class _MaterialsListState extends State<MaterialsList> {
                 children: [
                   sheetHeader(
                     context,
-                    'Move ${countLabel(ids.length, 'file')}',
+                    'Move ${countLabel(ids.length, 'material')}',
                   ),
                   SubjectSelector(
                     store: widget.store,
@@ -2205,7 +2352,7 @@ class _MaterialsListState extends State<MaterialsList> {
                       onPressed: destination == null
                           ? null
                           : () => Navigator.pop(context, true),
-                      child: const Text('Move files'),
+                      child: const Text('Move materials'),
                     ),
                   ),
                 ],
@@ -2221,7 +2368,7 @@ class _MaterialsListState extends State<MaterialsList> {
         final ok = await studliDialog<bool>(
           context: context,
           builder: (context) => AlertDialog(
-            title: Text('Delete ${countLabel(ids.length, 'file')}?'),
+            title: Text('Delete ${countLabel(ids.length, 'material')}?'),
             content: const Text(
               'This removes their Studli copies. The originals are untouched.',
             ),
@@ -2229,13 +2376,13 @@ class _MaterialsListState extends State<MaterialsList> {
               PressScale(
                 child: TextButton(
                   onPressed: () => Navigator.pop(context, false),
-                  child: const Text('Keep files'),
+                  child: const Text('Keep them'),
                 ),
               ),
               PressScale(
                 child: FilledButton(
                   onPressed: () => Navigator.pop(context, true),
-                  child: const Text('Delete files'),
+                  child: const Text('Delete materials'),
                 ),
               ),
             ],
@@ -2246,7 +2393,7 @@ class _MaterialsListState extends State<MaterialsList> {
         if (mounted) {
           feedback(
             context,
-            '${countLabel(ids.length, 'file')} deleted.',
+            '${countLabel(ids.length, 'material')} deleted.',
             action: SnackBarAction(
               label: 'Undo',
               onPressed: () async {
@@ -2306,11 +2453,9 @@ class _MaterialsListState extends State<MaterialsList> {
           ),
           keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
           padding: EdgeInsets.only(
-            bottom: widget.subject != null
-                ? (widget.onNavigate == null
-                      ? 24
-                      : 112 + MediaQuery.paddingOf(context).bottom)
-                : 112 + MediaQuery.paddingOf(context).bottom,
+            bottom: widget.subject != null && widget.onNavigate == null
+                ? listBottomPadding(context, chrome: 24)
+                : listBottomPadding(context),
           ),
           children: [
             PageHeading(
@@ -2321,7 +2466,7 @@ class _MaterialsListState extends State<MaterialsList> {
                   : currentSubject?.name ?? 'Materials',
               subtitle: widget.favorites
                   ? '${items.length} saved for quick access'
-                  : '${countLabel(currentSubject?.count ?? 0, 'item')}${(currentSubject?.noteCount ?? 0) > 0 ? ' · ${countLabel(currentSubject!.noteCount, 'note')}' : ''}',
+                  : '${countLabel(currentSubject?.count ?? 0, 'material')}${(currentSubject?.noteCount ?? 0) > 0 ? ' · ${countLabel(currentSubject!.noteCount, 'note')}' : ''}',
               // The app bar keeps the single add affordance (V4): a second
               // "+" in the heading was the same action twice on one screen.
             ),
@@ -2479,6 +2624,10 @@ class _MaterialsListState extends State<MaterialsList> {
       },
       child: Scaffold(
         appBar: AppBar(
+          // The page heading below carries the subject name as the heading,
+          // so the app bar's morphing title stays decoration and the name is
+          // announced once (AX2).
+          excludeHeaderSemantics: true,
           title: ValueListenableBuilder<double>(
             valueListenable: collapse,
             builder: (context, t, _) {

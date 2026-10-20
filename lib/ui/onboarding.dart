@@ -46,7 +46,7 @@ class _OnboardingPageState extends State<OnboardingPage>
     ),
     (
       'Find the line.\nEven with a typo.',
-      'Search inside your files, see the matching words and open the exact PDF page.',
+      'Search inside your materials, see the matching words and open the exact PDF page.',
       'screen-04-0',
     ),
     (
@@ -249,7 +249,7 @@ class _OnboardingPageState extends State<OnboardingPage>
                                 ),
                                 Text(
                                   step == 4
-                                      ? 'Choose PDFs in Files or screenshots in Photos. Studli imports a copy of the items you select. You can do this later from your library.'
+                                      ? 'Choose PDFs in Files or screenshots in Photos. Studli imports a copy of each file you select. You can do this later from your library.'
                                       : 'An occasional reminder to keep a local backup. No streaks, study pressure or daily nudges.',
                                   style: Theme.of(context).textTheme.bodyLarge,
                                 ),

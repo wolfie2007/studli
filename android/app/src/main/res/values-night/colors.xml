@@ -1,6 +1,10 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <color name="launch_paper">#161616</color>
+    <!-- The app's own appearance decides the launch window, so these two
+         are the same in both system themes (V9). -->
+    <color name="launch_paper_light">#FFFEFC</color>
+    <color name="launch_charcoal">#201F1D</color>
 
     <!-- Studli Dark Design Tokens -->
     <color name="widget_surface">#161616</color>

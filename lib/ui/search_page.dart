@@ -36,7 +36,8 @@ class SearchPageState extends State<SearchPage> {
   bool favorites = false, loading = false, exact = false;
   bool refreshNeeded = false, openingReader = false;
   bool clearingRecent = false;
-  int days = 0, epoch = 0, limit = 30, pending = 0;
+  int days = 0, epoch = 0, limit = 30;
+  IndexStatus indexStatus = const IndexStatus();
   SearchResults results = const SearchResults([]);
   String? error;
   List<String> recent = [];
@@ -117,13 +118,24 @@ class SearchPageState extends State<SearchPage> {
     debounce = Timer(const Duration(milliseconds: 400), run);
   }
 
-  Future<void> loadRecent() async {
-    final value = await widget.store.value('queries');
-    final count = await widget.store.count(pending: true);
+  /// Puts every item whose text indexing gave up back on the queue (L3/X7).
+  Future<void> retryFailed() async {
+    final count = await widget.indexer.retryFailed();
+    if (!mounted) return;
+    feedback(
+      context,
+      count == 0
+          ? 'Nothing to retry.'
+          : 'Indexing queued for $count ${count == 1 ? 'material' : 'materials'}.',
+    );
+  }
+
+  Future<void> loadRecent() async {    final value = await widget.store.value('queries');
+    final status = await widget.store.indexStatus();
     if (mounted) {
       setState(() {
         recent = (value as List? ?? []).cast<String>();
-        pending = count;
+        indexStatus = status;
       });
     }
   }
@@ -199,11 +211,11 @@ class SearchPageState extends State<SearchPage> {
               .millisecondsSinceEpoch,
         ),
       );
-      final indexing = await widget.store.count(pending: true);
+      final status = await widget.store.indexStatus();
       if (mounted && token == epoch) {
         setState(() {
           results = found;
-          pending = indexing;
+          indexStatus = status;
           loading = false;
           error = null;
         });
@@ -394,7 +406,7 @@ class SearchPageState extends State<SearchPage> {
           },
           textInputAction: TextInputAction.search,
           decoration: InputDecoration(
-            hintText: 'Search inside your files',
+            hintText: 'Search inside your materials',
             // shrink-wrapped: the 48 slot must not stretch the 20px glyph, and
             // an unwrapped Center would grow to the field's full width and
             // squeeze the input down to zero.
@@ -580,17 +592,43 @@ class SearchPageState extends State<SearchPage> {
             padding: EdgeInsets.fromLTRB(22, 0, 22, 14),
             child: Text('Some broad matches were limited. Add another word.'),
           ),
-        if (pending > 0)
+        if (indexStatus.busy)
           Padding(
             padding: const EdgeInsets.fromLTRB(22, 0, 22, 14),
             child: Text(
-              '$pending materials still need text indexing. Their titles are searchable now.',
+              '${indexStatus.waiting} ${indexStatus.waiting == 1 ? 'material needs' : 'materials need'} text indexing. Their titles are searchable now.',
+            ),
+          ),
+        if (indexStatus.hasFailures)
+          Padding(
+            padding: const EdgeInsets.fromLTRB(22, 0, 22, 14),
+            child: Row(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Expanded(
+                  child: Text(
+                    '${indexStatus.failed} ${indexStatus.failed == 1 ? 'material could' : 'materials could'} not be indexed. Their text will not appear in search.',
+                    style: TextStyle(
+                      color: Theme.of(context).colorScheme.error,
+                    ),
+                  ),
+                ),
+                const SizedBox(width: 12),
+                PressScale(
+                  child: TextButton(
+                    onPressed: retryFailed,
+                    child: const Text('Retry'),
+                  ),
+                ),
+              ],
             ),
           ),
         if (!loading && results.hits.isEmpty)
           EmptyState(
             title: 'Nothing found for “${query.text}”.',
-            body: pending > 0
+            body: indexStatus.hasFailures
+                ? 'Some content could not be indexed. Retry it, then search again.'
+                : indexStatus.busy
                 ? 'Some content is not indexed yet. Try a title or retry indexing from material details.'
                 : subjectId != null
                 ? 'Try another word or search all subjects.'
@@ -658,12 +696,7 @@ class SearchPageState extends State<SearchPage> {
             ),
           ),
       ],
-      SizedBox(
-        height:
-            112 +
-            MediaQuery.paddingOf(context).bottom +
-            MediaQuery.viewInsetsOf(context).bottom,
-      ),
+      SizedBox(height: listBottomPadding(context)),
     ];
     final body = ListView.builder(
       controller: widget.scrollController,
@@ -791,6 +824,42 @@ class TypeFilters extends StatelessWidget {
   }
 }
 
+/// One action in a result header. Icon-only, so it carries its own label
+/// for anyone who cannot see the glyph.
+class _ResultAction extends StatelessWidget {
+  final Sketch icon;
+  final String label;
+  final VoidCallback onPressed;
+  final bool filled;
+  const _ResultAction({
+    required this.icon,
+    required this.label,
+    required this.onPressed,
+    this.filled = false,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    return PressScale(
+      child: IconButton(
+        onPressed: onPressed,
+        tooltip: label,
+        icon: SketchIcon(
+          icon,
+          size: 20,
+          filled: filled,
+          color: filled ? scheme.secondary : scheme.onSurfaceVariant,
+        ),
+        splashRadius: 24,
+        visualDensity: VisualDensity.compact,
+        constraints: const BoxConstraints(minWidth: 44, minHeight: 44),
+        padding: EdgeInsets.zero,
+      ),
+    );
+  }
+}
+
 class SearchResultCard extends StatefulWidget {
   final LibraryStore store;
   final String query;
@@ -817,6 +886,12 @@ class _SearchResultCardState extends State<SearchResultCard> {
   bool expanded = false;
   Future<List<Map<String, Object?>>>? stored;
 
+  /// The star flips the moment it is tapped. The refreshed search results
+  /// arrive a beat later and would otherwise make it look unresponsive.
+  bool? starred;
+
+  bool get isFavorite => starred ?? widget.item.favorite;
+
   @override
   void initState() {
     super.initState();
@@ -829,6 +904,10 @@ class _SearchResultCardState extends State<SearchResultCard> {
     if (old.item.id != widget.item.id ||
         old.hit?.pages.length != widget.hit?.pages.length) {
       resolvePages();
+    }
+    if (old.item.id != widget.item.id ||
+        old.item.favorite != widget.item.favorite) {
+      starred = null;
     }
   }
 
@@ -977,42 +1056,69 @@ class _SearchResultCardState extends State<SearchResultCard> {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Builder(
-            builder: (_) => PressScale(
-              child: InkWell(
-                onTap: () => go(null),
-                onLongPress: widget.onMore,
-                child: Row(
-                  children: [
-                    SketchIcon(
-                      widget.item.type == 'pdf'
-                          ? Sketch.pdf
-                          : widget.item.type == 'image'
-                          ? Sketch.image
-                          : Sketch.note,
-                      size: 24,
-                    ),
-                    const SizedBox(width: 10),
-                    Expanded(
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Text(
-                            widget.item.title,
-                            style: Theme.of(context).textTheme.titleMedium,
+          Row(
+            children: [
+              Expanded(
+                child: PressScale(
+                  child: InkWell(
+                    onTap: () => go(null),
+                    onLongPress: widget.onMore,
+                    child: Row(
+                      children: [
+                        SketchIcon(
+                          widget.item.type == 'pdf'
+                              ? Sketch.pdf
+                              : widget.item.type == 'image'
+                              ? Sketch.image
+                              : Sketch.note,
+                          size: 24,
+                        ),
+                        const SizedBox(width: 10),
+                        Expanded(
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Text(
+                                widget.item.title,
+                                style: Theme.of(
+                                  context,
+                                ).textTheme.titleMedium,
+                              ),
+                              const SizedBox(height: 5),
+                              Text(
+                                '${widget.item.subjectName} · ${hit.pages.isEmpty ? typeLabel : countLabel(hit.pages.length, 'matching page')}',
+                                style: Theme.of(
+                                  context,
+                                ).textTheme.bodyMedium,
+                              ),
+                            ],
                           ),
-                          const SizedBox(height: 5),
-                          Text(
-                            '${widget.item.subjectName} · ${hit.pages.isEmpty ? typeLabel : countLabel(hit.pages.length, 'matching page')}',
-                            style: Theme.of(context).textTheme.bodyMedium,
-                          ),
-                        ],
-                      ),
+                        ),
+                      ],
                     ),
-                  ],
+                  ),
                 ),
               ),
-            ),
+              // The result header carries its own actions: search is where
+              // people organise, so starring must not need a long-press
+              // nobody knows about (U2).
+              _ResultAction(
+                icon: Sketch.heart,
+                label: isFavorite
+                    ? 'Remove from favorites'
+                    : 'Add to favorites',
+                filled: isFavorite,
+                onPressed: () {
+                  setState(() => starred = !isFavorite);
+                  widget.onFavorite();
+                },
+              ),
+              _ResultAction(
+                icon: Sketch.more,
+                label: 'More actions',
+                onPressed: widget.onMore,
+              ),
+            ],
           ),
           if (stored == null)
             rows(context, null)

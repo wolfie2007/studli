@@ -13,7 +13,7 @@ import 'sync_service.dart';
 
 class ClassroomSyncController extends ChangeNotifier {
   final LibraryStore store;
-  final GoogleClassroomSession session;
+  final ClassroomSession session;
   late final ClassroomSyncRepository repository;
   AuthClient? _client;
   ClassroomSyncService? _service;
@@ -25,7 +25,7 @@ class ClassroomSyncController extends ChangeNotifier {
   Object? error;
   bool busy = false;
 
-  ClassroomSyncController(this.store, {GoogleClassroomSession? session})
+  ClassroomSyncController(this.store, {ClassroomSession? session})
     : session = session ?? GoogleClassroomSession() {
     repository = ClassroomSyncRepository(store);
   }
@@ -211,15 +211,19 @@ class ClassroomSyncController extends ChangeNotifier {
     if (busy) return;
     busy = true;
     error = null;
+    // The phase the page was in before the action started. A failed action
+    // must not leave the page stuck in a phase it never reached (CS2).
+    final previous = phase;
     notifyListeners();
     try {
       await action();
     } catch (caught) {
       error = caught;
-      if (caught.toString().toLowerCase().contains('auth') ||
-          caught.toString().toLowerCase().contains('reconnect')) {
-        phase = ClassroomSyncPhase.needsReconnect;
-      }
+      phase = isAuthFailure(caught)
+          ? ClassroomSyncPhase.needsReconnect
+          : previous == ClassroomSyncPhase.connecting
+          ? ClassroomSyncPhase.notConnected
+          : previous;
     } finally {
       busy = false;
       notifyListeners();

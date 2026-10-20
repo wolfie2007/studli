@@ -13,6 +13,8 @@ import android.os.Build
 import android.provider.Settings
 import android.provider.DocumentsContract
 import android.content.pm.PackageManager
+import android.graphics.Color
+import android.graphics.drawable.ColorDrawable
 import androidx.core.app.NotificationManagerCompat
 import android.os.StatFs
 import android.provider.OpenableColumns
@@ -45,16 +47,40 @@ class MainActivity : FlutterActivity() {
     private var notificationReply: MethodChannel.Result? = null
     private val preferences by lazy { getSharedPreferences("incoming", MODE_PRIVATE) }
 
+    /**
+     * The appearance the app itself is in, kept outside the library database
+     * so the launch window can be painted before Flutter runs. The system
+     * night mode only decides the window when the app has never run (V9).
+     */
+    private val launchPreferences by lazy { getSharedPreferences("studli-launch", MODE_PRIVATE) }
+    private var launchDark = false
+
+    private fun launchColor(dark: Boolean): Int =
+        if (dark) Color.parseColor("#201F1D") else Color.parseColor("#FFFEFC")
+
+    /** Paints the launch window in the app's own appearance. */
+    private fun applyLaunchBackground() {
+        val color = launchColor(launchDark)
+        try { window.setBackgroundDrawable(ColorDrawable(color)) } catch (_: Exception) {}
+        if (Build.VERSION.SDK_INT >= 31) {
+            try {
+                splashScreen.setOnExitAnimationListener { view ->
+                    view.setBackgroundColor(color)
+                    if (firstFlutterFrame) releaseLaunchSplash(view) else launchSplash = view
+                }
+            } catch (_: Exception) {}
+        }
+    }
     override fun onCreate(savedInstanceState: Bundle?) {
+        launchDark = launchPreferences.getBoolean("dark", false)
         super.onCreate(savedInstanceState)
+        // Flutter swaps in its own NormalTheme while the activity starts, so
+        // the launch appearance is chosen again afterwards: the window and
+        // the system splash are painted from this theme (V9).
+        setTheme(if (launchDark) R.style.LaunchThemeAppDark else R.style.LaunchThemeAppLight)
         // Android 12's default exit can expose an unpainted SurfaceView. Hold
         // its matching paper until Flutter has actually submitted its frame.
-        if (Build.VERSION.SDK_INT >= 31) {
-            splashScreen.setOnExitAnimationListener { view ->
-                view.setBackgroundColor(resources.getColor(R.color.launch_paper, theme))
-                if (firstFlutterFrame) releaseLaunchSplash(view) else launchSplash = view
-            }
-        }
+        applyLaunchBackground()
         backupPicker = savedInstanceState?.getBoolean("studliBackupPicker") ?: false
         saveSource = savedInstanceState?.getString("studliSaveSource")?.let { path ->
             try { internalFile(path) } catch (_: Exception) { null }
@@ -187,9 +213,11 @@ class MainActivity : FlutterActivity() {
                             id = id,
                             at = (item["at"] as? Number)?.toLong() ?: 0L,
                             start = (item["start"] as? Number)?.toLong() ?: 0L,
-                            title = item["title"] as? String ?: "Class",
-                            room = item["room"] as? String ?: "",
+                            title = (item["title"] as? String) ?: "Class",
+                            room = (item["room"] as? String) ?: "",
                             lead = (item["lead"] as? Number)?.toInt() ?: lead,
+                            day = (item["day"] as? Number)?.toLong() ?: -1L,
+                            startMin = (item["startMin"] as? Number)?.toInt() ?: -1,
                         )
                     }
                     worker.execute {
@@ -252,10 +280,16 @@ class MainActivity : FlutterActivity() {
                     val images = call.argument<Boolean>("images") == true
                     val picker = Intent(if (images && Build.VERSION.SDK_INT >= 33) android.provider.MediaStore.ACTION_PICK_IMAGES else Intent.ACTION_OPEN_DOCUMENT).apply {
                         if (!(images && Build.VERSION.SDK_INT >= 33)) addCategory(Intent.CATEGORY_OPENABLE)
-                        type = if (images) "image/*" else "*/*"
+                        // A restore pick is only ever a Studli archive. Offering
+                        // every file type meant a photo could be chosen and
+                        // then rejected after a copy (L6).
+                        type = if (images) "image/*" else if (backupPicker) "application/zip" else "*/*"
                         putExtra(Intent.EXTRA_ALLOW_MULTIPLE, !backupPicker)
                         if (images && Build.VERSION.SDK_INT >= 33) putExtra(android.provider.MediaStore.EXTRA_PICK_IMAGES_MAX, minOf(100, android.provider.MediaStore.getPickImagesMaxLimit()))
-                        if (!images && !backupPicker) putExtra(Intent.EXTRA_MIME_TYPES, arrayOf("application/pdf", "image/png", "image/jpeg", "image/webp"))
+                        if (backupPicker) putExtra(
+                            Intent.EXTRA_MIME_TYPES,
+                            arrayOf("application/zip", "application/x-zip-compressed", "application/octet-stream"),
+                        ) else if (!images) putExtra(Intent.EXTRA_MIME_TYPES, arrayOf("application/pdf", "image/png", "image/jpeg", "image/webp"))
                         addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION)
                     }
                     try { startActivityForResult(picker, 601) }
@@ -271,6 +305,16 @@ class MainActivity : FlutterActivity() {
                     runOnUiThread { result.success(null) }
                 }
                 "freeSpace" -> result.success(StatFs(filesDir.path).availableBytes)
+                "setLaunchTheme" -> {
+                    // The app's own appearance, remembered for the next cold
+                    // start so the launch window never flashes the wrong
+                    // colour (V9).
+                    val dark = call.argument<Boolean>("dark") == true
+                    launchDark = dark
+                    launchPreferences.edit(commit = true) { putBoolean("dark", dark) }
+                    applyLaunchBackground()
+                    result.success(null)
+                }
                 "save" -> {
                     if (pending != null) { result.error("busy", "A picker is already open.", null); return@setMethodCallHandler }
                     try {

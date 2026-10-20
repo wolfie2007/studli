@@ -4,6 +4,7 @@ import 'package:flutter/material.dart' hide DataRow;
 import 'package:path/path.dart' as p;
 import 'package:pdfrx/pdfrx.dart';
 import '../core/library_store.dart';
+import '../core/app_failure.dart';
 import '../core/models.dart';
 import '../core/indexer.dart';
 import '../core/platform_bridge.dart';
@@ -14,10 +15,6 @@ import 'subject_forms.dart';
 import 'search_page.dart';
 import 'motion_image_viewer.dart';
 import '../services/widget_sync.dart';
-
-/// Why a document could not be opened. A locked file and a damaged file are
-/// different problems with different ways out (L4).
-enum _ReaderFailure { password, corrupt }
 
 class _PasswordDialog extends StatefulWidget {
   final bool retry;
@@ -197,9 +194,10 @@ class _ReaderPageState extends State<ReaderPage>
   Timer? debounce;
   int passwordAttempts = 0;
 
-  /// Why the document could not be opened (L4). A locked file and a damaged
-  /// file are different problems and must not share one message.
-  _ReaderFailure? failure;
+  /// Why the document could not be opened (L4/C4). A locked file, a damaged
+  /// file and a file that is gone are different problems and must not share
+  /// one message.
+  FailureKind? failure;
 
   /// The password prompt was dismissed rather than answered.
   bool passwordCancelled = false;
@@ -475,7 +473,7 @@ class _ReaderPageState extends State<ReaderPage>
       // The reader dismissed the prompt. That is not a broken file (L4): the
       // document stays locked and the screen offers the prompt again.
       passwordCancelled = true;
-      failure = _ReaderFailure.password;
+      failure = FailureKind.password;
     }
     return value;
   }
@@ -890,18 +888,30 @@ class _ReaderPageState extends State<ReaderPage>
         WidgetsBinding.instance.addPostFrameCallback((_) {
           if (mounted && !pdfReady) setState(() => pdfReady = true);
         });
-        // A locked file and a damaged file are not the same failure (L4).
+        // A locked file, a damaged file and a missing file are not the same
+        // failure (L4/C4).
         final locked =
-            failure == _ReaderFailure.password ||
+            failure == FailureKind.password ||
             passwordCancelled ||
             error is PdfPasswordException;
-        failure = locked ? _ReaderFailure.password : _ReaderFailure.corrupt;
+        final gone = !locked && missing;
+        failure = locked
+            ? FailureKind.password
+            : gone
+            ? FailureKind.missing
+            : FailureKind.corrupt;
         return EmptyState(
-          title: locked ? 'This PDF is locked.' : 'This PDF could not open.',
+          title: locked
+              ? 'This PDF is locked.'
+              : gone
+              ? 'This PDF is gone.'
+              : 'This PDF could not open.',
           body: locked
               ? passwordCancelled
                   ? 'You closed the password prompt. Enter it to read this file.'
                   : 'This file needs a password before it can be read here.'
+              : gone
+              ? 'The copy on this phone is no longer here. Choose the original file again.'
               : 'The copy on this phone may be damaged. Choose the original file again.',
           icon: Sketch.pdf,
           action: locked
@@ -939,17 +949,19 @@ class _ReaderPageState extends State<ReaderPage>
   /// count and offers the two real ways forward (L4). An "Opening…" that
   /// never resolves was a dead control.
   Widget failureDock() {
-    final locked = failure == _ReaderFailure.password;
+    final locked = failure == FailureKind.password;
+    final gone = failure == FailureKind.missing;
+    final headline = locked
+        ? 'This PDF is locked.'
+        : gone
+        ? 'This PDF is gone.'
+        : 'This PDF could not open.';
     return Column(
       mainAxisSize: MainAxisSize.min,
       children: [
         Padding(
           padding: const EdgeInsets.only(top: 8),
-          child: Text(
-            locked ? 'This PDF is locked.' : 'This PDF could not open.',
-            textAlign: TextAlign.center,
-            style: const TextStyle(fontSize: 13),
-          ),
+          child: Text(headline, textAlign: TextAlign.center, style: const TextStyle(fontSize: 13)),
         ),
         Row(
           mainAxisAlignment: MainAxisAlignment.center,
@@ -1021,7 +1033,7 @@ class _ReaderPageState extends State<ReaderPage>
                             EmptyState(
                               title: 'This file is unavailable.',
                               body:
-                                  'Studli can no longer open ${item.filename}. Your other subjects and files are still here.',
+                                  'Studli can no longer open ${item.filename}. Your other subjects and materials are still here.',
                               icon: Sketch.pdf,
                               action: PressScale(
                                 child: FilledButton(
@@ -1039,7 +1051,7 @@ class _ReaderPageState extends State<ReaderPage>
                                   item,
                                   onDeleted: back,
                                 ),
-                                child: const Text('Remove missing item'),
+                                child: const Text('Remove missing material'),
                               ),
                             ),
                           ],
@@ -1590,7 +1602,7 @@ Future<void> materialActions(
         final confirmed = await studliDialog<bool>(
           context: context,
           builder: (context) => AlertDialog(
-            title: const Text('Delete this file?'),
+            title: const Text('Delete this material?'),
             content: Text(
               '${item.title} will be removed from ${item.subjectName} and Studli. The original file is untouched.',
             ),
@@ -1598,13 +1610,13 @@ Future<void> materialActions(
               PressScale(
                 child: TextButton(
                   onPressed: () => Navigator.pop(context, false),
-                  child: const Text('Keep file'),
+                  child: const Text('Keep it'),
                 ),
               ),
               PressScale(
                 child: FilledButton(
                   onPressed: () => Navigator.pop(context, true),
-                  child: const Text('Delete file'),
+                  child: const Text('Delete material'),
                 ),
               ),
             ],
@@ -1705,7 +1717,7 @@ class _MaterialEditorState extends State<_MaterialEditor> {
       children: [
         sheetHeader(
           context,
-          widget.moveOnly ? 'Move material' : 'Edit material',
+          widget.moveOnly ? 'Move this material' : 'Edit material',
         ),
         Padding(
           padding: const EdgeInsets.fromLTRB(22, 0, 22, 28),
@@ -1723,7 +1735,7 @@ class _MaterialEditorState extends State<_MaterialEditor> {
                 SubjectSelector(
                   store: widget.store,
                   value: subject,
-                  title: 'Move this file to…',
+                  title: 'Move this material to…',
                   onChanged: (v) => setState(() => subject = v),
                 )
               else ...[
@@ -1753,7 +1765,7 @@ class _MaterialEditorState extends State<_MaterialEditor> {
                       busy
                           ? 'Saving…'
                           : widget.moveOnly
-                          ? 'Move file'
+                          ? 'Move material'
                           : 'Save changes',
                     ),
                   ),

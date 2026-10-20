@@ -54,7 +54,7 @@ class SubjectBook extends StatelessWidget {
             style: Theme.of(context).textTheme.titleMedium,
           ),
           subtitle: Text(
-            '${subject.count} ${subject.count == 1 ? 'item' : 'items'}${subject.newCount > 0 ? ' · ${subject.newCount} new' : ''}',
+            '${countLabel(subject.count, 'material')}${subject.newCount > 0 ? ' · ${subject.newCount} new' : ''}',
           ),
           trailing: const SketchIcon(Sketch.arrow, size: 20),
           onTap: onTap,
@@ -75,7 +75,7 @@ class SubjectBook extends StatelessWidget {
           ),
           child: Semantics(
             button: onTap != null,
-            label: '${subject.name}, ${countLabel(subject.count, 'item')}',
+            label: '${subject.name}, ${countLabel(subject.count, 'material')}',
             excludeSemantics: true,
             onTap: onTap,
             onLongPress: onLongPress,

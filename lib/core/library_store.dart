@@ -26,6 +26,7 @@ const materialColumns = [
   'fileId',
   'size',
   'hash',
+  'md5',
   'added',
   'modified',
   'opened',
@@ -191,8 +192,16 @@ class LibraryStore extends ChangeNotifier {
   Future<Database> openDatabaseAt(Directory directory) => factory.openDatabase(
     p.join(directory.path, 'library.db'),
     options: OpenDatabaseOptions(
-      version: 6,
+      version: 7,
       onUpgrade: (d, old, _) async {
+        if (old < 7) {
+          // The content hash Google Drive reports. Stored per material so a
+          // Classroom preview can recognise a duplicate without reading the
+          // whole library again (CS3).
+          try {
+            await d.execute("ALTER TABLE materials ADD COLUMN md5 TEXT");
+          } catch (_) {}
+        }
         if (old < 6) {
           try {
             await d.execute(
@@ -230,7 +239,7 @@ class LibraryStore extends ChangeNotifier {
           'CREATE TABLE subjects(id TEXT PRIMARY KEY,name TEXT NOT NULL,semester TEXT NOT NULL DEFAULT \'\',normalized TEXT NOT NULL,sort INTEGER NOT NULL,cover TEXT NOT NULL DEFAULT \'paper\',UNIQUE(normalized,semester))',
         );
         await d.execute(
-          'CREATE TABLE materials(id TEXT PRIMARY KEY,subjectId TEXT NOT NULL REFERENCES subjects(id),type TEXT NOT NULL CHECK(type IN (\'pdf\',\'image\',\'note\')),title TEXT NOT NULL,filename TEXT NOT NULL,details TEXT NOT NULL,body TEXT NOT NULL,fileId TEXT,size INTEGER NOT NULL,hash TEXT NOT NULL,added INTEGER NOT NULL,modified INTEGER NOT NULL,opened INTEGER,favorite INTEGER NOT NULL DEFAULT 0,favorited INTEGER,revision INTEGER NOT NULL DEFAULT 1,page INTEGER NOT NULL DEFAULT 1,state TEXT NOT NULL,indexed INTEGER NOT NULL DEFAULT 0,total INTEGER NOT NULL DEFAULT 0,deletedUntil INTEGER,document TEXT NOT NULL DEFAULT \'{}\')',
+          'CREATE TABLE materials(id TEXT PRIMARY KEY,subjectId TEXT NOT NULL REFERENCES subjects(id),type TEXT NOT NULL CHECK(type IN (\'pdf\',\'image\',\'note\')),title TEXT NOT NULL,filename TEXT NOT NULL,details TEXT NOT NULL,body TEXT NOT NULL,fileId TEXT,size INTEGER NOT NULL,hash TEXT NOT NULL,md5 TEXT,added INTEGER NOT NULL,modified INTEGER NOT NULL,opened INTEGER,favorite INTEGER NOT NULL DEFAULT 0,favorited INTEGER,revision INTEGER NOT NULL DEFAULT 1,page INTEGER NOT NULL DEFAULT 1,state TEXT NOT NULL,indexed INTEGER NOT NULL DEFAULT 0,total INTEGER NOT NULL DEFAULT 0,deletedUntil INTEGER,document TEXT NOT NULL DEFAULT \'{}\')',
         );
         await d.execute(
           'CREATE INDEX material_subject ON materials(subjectId,deletedUntil,added)',
@@ -275,6 +284,14 @@ class LibraryStore extends ChangeNotifier {
         'value': jsonEncode(value),
       }, conflictAlgorithm: ConflictAlgorithm.replace)
       .then((_) {});
+
+  /// Removes a stored value.
+  ///
+  /// Drafts are removed rather than blanked, so an emptied note never
+  /// shadows the saved one when the editor is reopened (M6).
+  Future<void> removeValue(String key) async {
+    await db.delete('meta', where: 'key=?', whereArgs: [key]);
+  }
   Future<void> saveProfile(DataRow data) => lock.synchronized(() async {
     final name = (data['name'] as String? ?? '').trim();
     if (name.length > 60) {
@@ -472,13 +489,48 @@ class LibraryStore extends ChangeNotifier {
     return rows.isEmpty ? null : MaterialItem(rows.first);
   }
 
+  /// Counts every live item, or only the ones the text indexer still owes.
+  ///
+  /// "Pending" means queued or in flight. A failed item is not pending: it
+  /// will never finish on its own, so it gets its own count and its own
+  /// retry (L3/X7).
   Future<int> count({bool pending = false}) async =>
       Sqflite.firstIntValue(
         await db.rawQuery(
-          'SELECT COUNT(*) FROM materials WHERE deletedUntil IS NULL ${pending ? "AND state IN ('queued','indexing','failed')" : ''}',
+          'SELECT COUNT(*) FROM materials WHERE deletedUntil IS NULL ${pending ? "AND state IN ('queued','indexing')" : ''}',
         ),
       ) ??
       0;
+
+  /// The live split between work in progress and work that gave up.
+  Future<IndexStatus> indexStatus() async {
+    final row = (await db.rawQuery(
+      'SELECT COALESCE(SUM(CASE WHEN state IN (\'queued\',\'indexing\') THEN 1 ELSE 0 END),0) AS waiting,'
+      'COALESCE(SUM(CASE WHEN state=\'failed\' THEN 1 ELSE 0 END),0) AS failed'
+      ' FROM materials WHERE deletedUntil IS NULL',
+    )).first;
+    return IndexStatus(
+      waiting: row['waiting'] as int? ?? 0,
+      failed: row['failed'] as int? ?? 0,
+    );
+  }
+
+  /// Puts every failed item back on the queue in one commit.
+  ///
+  /// The retry is the user's answer to a failure, so it must be one action
+  /// and one notification rather than a loop of per-item writes (L3/X7).
+  Future<int> requeueFailed() async {
+    final count = await lock.synchronized(() async {
+      final updated = await db.update(
+        'materials',
+        {'state': 'queued', 'indexed': 0},
+        where: "state='failed' AND deletedUntil IS NULL",
+      );
+      if (updated > 0) changed();
+      return updated;
+    });
+    return count;
+  }
 
   Future<void> checkSubject(DatabaseExecutor tx, String subject) async {
     if ((await tx.query(
@@ -736,6 +788,10 @@ class LibraryStore extends ChangeNotifier {
           'The copy could not be verified. Select the file again.',
         );
       }
+      // The hash Google Drive reports, kept beside the material so a
+      // Classroom preview can recognise this file without reading the
+      // library again (CS3).
+      final md5Digest = (await md5.bind(staged.openRead()).first).toString();
       final handle = await staged.open(mode: FileMode.append);
       await handle.flush();
       await handle.close();
@@ -752,6 +808,7 @@ class LibraryStore extends ChangeNotifier {
         'fileId': fileId,
         'size': size,
         'hash': digest,
+        'md5': md5Digest,
         'added': now,
         'modified': now,
         'opened': null,
@@ -776,6 +833,56 @@ class LibraryStore extends ChangeNotifier {
       rethrow;
     }
   });
+
+  /// Copies a material into another subject.
+  ///
+  /// The file bytes are copied as well, so removing either copy leaves the
+  /// other untouched. This is how a Classroom file that is already in the
+  /// library still ends up in the course subject (CS1).
+  Future<String> copyMaterial(String id, String subjectId) =>
+      lock.synchronized(() async {
+        final original = await item(id);
+        if (original == null) {
+          throw const FormatException('This material is no longer in the library.');
+        }
+        await checkSubject(db, subjectId);
+        var fileId = original.fileId;
+        if (fileId != null) {
+          final source = fileFor(fileId);
+          if (!await source.exists()) {
+            throw const FormatException(
+              'The original file is unavailable. Relink it before copying.',
+            );
+          }
+          final copy = uuid.v4();
+          await source.copy(fileFor(copy).path);
+          fileId = copy;
+        }
+        final now = DateTime.now().millisecondsSinceEpoch;
+        final note = original.type == 'note';
+        final data = <String, Object?>{
+          ...original.data,
+          'id': uuid.v4(),
+          'subjectId': subjectId,
+          'fileId': fileId,
+          'added': now,
+          'modified': now,
+          'revision': 1,
+          'state': note ? 'complete' : 'queued',
+          'indexed': note ? 1 : 0,
+          'total': note ? 1 : 0,
+          'page': 1,
+          'deletedUntil': null,
+        };
+        data.remove('subjectName');
+        data.remove('syncNew');
+        await db.transaction((tx) async {
+          await tx.insert('materials', data);
+          await indexMetadata(tx, data);
+        });
+        changed();
+        return data['id'] as String;
+      });
 
   Future<void> updateItem(String id, DataRow changes) =>
       lock.synchronized(() async {

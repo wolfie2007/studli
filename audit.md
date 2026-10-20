@@ -139,16 +139,18 @@ Status: **Confirmed** (seen on `emulator-5554` and/or in code) · **Needs verifi
 - **Fix:** Keep the app-bar `+` (persistent while scrolling) and remove the heading one, or vice versa.
 - **Fixed (Session 35):** The heading `+` was removed; the app bar keeps the single, always-visible add action. Verified on `emulator-5554`.
 
-#### V5 · Backup page buries the primary action and hides that the file is unencrypted · **P2** · Confirmed
+#### V5 · Backup page buries the primary action and hides that the file is unencrypted · **P2** · Fixed (Session 36)
 - **Evidence:** `screenshots/audit-dark-backup.png`; copy at `lib/ui/backup_pages.dart:190`; encryption statement only buried in `PrivacyPage` (`lib/ui/settings_page.dart:932`).
 - **Details:** “Choose location & back up” sits mid-page above a large void; copy repeats the app-bar title; “It is not cloud sync” is awkward; nothing on this screen says the archive is **not encrypted** even though it contains private notes/PDFs.
 - **Fix:** Bottom-anchor the CTA; state “The backup file is not encrypted — keep it somewhere safe”; tighten subtitle copy.
+- **Fixed (Session 36):** The primary action is pinned to the bottom of the screen instead of floating mid-page, the copy is tightened ("The file goes exactly where you put it. Studli never uploads it."), and two plain notices now say what the file is and is not: "The backup file is not encrypted." and "Android backup and device transfer are off."
 
-#### V6 · Search results clip behind the floating nav bar and the bar rides above the keyboard · **P2** · Confirmed
+#### V6 · Search results clip behind the floating nav bar and the bar rides above the keyboard · **P2** · Fixed (Session 36)
 - **Evidence:** `screenshots/audit-search-results.png` (nav pill floats over the keyboard and over the second result), `screenshots/audit-dark-search.png` (last row cut behind the bar).
 - **Cause:** `Scaffold(resizeToAvoidBottomInset: false)` with the nav positioned at `MediaQuery.viewInsetsOf(context).bottom` and content padded for the closed state only (`lib/ui/library_shell.dart:543-546, 631-645`).
 - **Impact:** While typing, the nav bar consumes ~100 px and hides results; the last row is never fully reachable without extra scrolling.
 - **Fix:** Hide/dim the nav while the search field has focus (or when `viewInsets.bottom > 0`), and add keyboard-aware bottom padding.
+- **Fixed (Session 36):** The floating chrome steps aside while a text field has focus, so the nav no longer rides above the keyboard and covers the results being typed, and the lists pad themselves past the chrome and past a keyboard the platform reports as an inset. The window is resized for the keyboard on this device rather than reporting an inset, so the focus of a text field is the signal the shell uses. Consequence: switching tabs from the keyboard now needs the keyboard dismissed first; the visual test was updated to match.
 
 #### V7 · Timetable room reads as a countdown · **P2** · Confirmed
 - **Evidence:** `screenshots/audit-timetable.png`, `screenshots/audit-dark-schedule.png` (“D-1 · Lecture”), produced at `lib/features/timetable/timetable_pages.dart:208-212`.
@@ -161,10 +163,11 @@ Status: **Confirmed** (seen on `emulator-5554` and/or in code) · **Needs verifi
 - **Impact:** Legible but glaring on OLED and stylistically detached; dark chrome otherwise uses theme tokens.
 - **Fix:** Tokenise the highlight (e.g. accent at ~14-18 % over `surfaceContainerHighest`) and derive the matched text colour from the theme.
 
-#### V9 · Cold-start window ignores the in-app Appearance setting · **P3** · Needs verification on a release build
+#### V9 · Cold-start window ignores the in-app Appearance setting · **P3** · Fixed (Session 36)
 - **Evidence:** `screenshots/audit26.png`, `screenshots/audit47.png` (white launch screen while `settings.theme = "dark"` in `library.db`). Native theme exists (`android/app/src/main/res/values-night/styles.xml`) but follows the **system** night mode, not Studli’s saved theme.
 - **Impact:** Users who chose dark in-app still get a bright flash at launch.
 - **Fix:** Either mirror the selected theme into the launch window on resume/exit (PlatformBridge), or accept and document; at minimum verify in a release build because debug startup dominates the visible time.
+- **Fixed (Session 36):** The app appearance is mirrored into the launch window (`PlatformBridge.setLaunchTheme`); the native side keeps it in SharedPreferences, paints the activity window and the splash exit frame in it, and picks a light or dark launch theme at start. The Android 12+ system splash itself is owned by the platform and still shows the system night mode on this API 35 emulator; the app window and the cold-launch screen follow the in-app choice from the first app frame.
 
 ---
 
@@ -183,10 +186,11 @@ Status: **Confirmed** (seen on `emulator-5554` and/or in code) · **Needs verifi
 - **Fix:** Return rows immediately (minus per-file stats), resolve existence lazily per visible row or cache it; add a skeleton/loader instead of an empty body.
 - **Fixed (Session 35):** `materials()` takes `verifyFiles`; lists read the database only and probe the disk afterwards with `missingFileIds` (batched, 24 at a time), so the first frame never waits on storage. A quiet row skeleton covers the load, and a row whose file has gone shows “Unavailable · Tap to relink” once the probe returns. The import, search-index, image-viewer and deep-link paths use the same non-blocking read.
 
-#### L3 · “Still need text indexing” never clears and disagrees with the nav badge · **P2** · Confirmed (code)
+#### L3 · “Still need text indexing” never clears and disagrees with the nav badge · **P2** · Fixed (Session 36)
 - **Evidence:** `count(pending: true)` includes `failed` (`lib/core/library_store.dart:439-445`) and the search copy promises titles are searchable meanwhile (`lib/ui/search_page.dart:578-584`); the nav badge uses `indexer.jobs.isNotEmpty` (`lib/ui/library_shell.dart:639`).
 - **Impact:** Permanently failed items make a count that never drops, and “failed” users never see an actionable retry on that line.
 - **Fix:** Split `queued`/`indexing` from `failed`; surface failed items with a retry entry point and a distinct message.
+- **Fixed (Session 36):** "Pending" now means queued or indexing only. A failed item is counted separately, gets its own message and a Retry action, and can be requeued in one action (`LibraryStore.requeueFailed`). The nav badge and the search line read the same `IndexStatus`, so they can no longer disagree.
 
 #### L4 · Reader error state is generic and its dock never leaves “Opening…” · **P1** · Fixed (Session 35)
 - **Evidence:** `screenshots/audit-reader.png` (cancelled password → “This PDF could not open. The copy may be damaged. Choose the original file again.”; bottom dock still “Opening…”). Code: generic `errorBannerBuilder` (`lib/ui/reader_page.dart:848-863`) and `total == 0 → 'Opening…'` in both dock layouts (`reader_page.dart:1184-1186, 1233-1237`).
@@ -194,20 +198,23 @@ Status: **Confirmed** (seen on `emulator-5554` and/or in code) · **Needs verifi
 - **Fix:** Distinguish password-cancel/incorrect-password from corrupt/missing files; in an error state replace the dock with retry/relink actions. Consider a “document needs a password” persistent state.
 - **Fixed (Session 35):** The reader keeps a small failure taxonomy (`password` vs `corrupt`). A cancelled prompt now reads “This PDF is locked. You closed the password prompt. Enter it to read this file.” instead of calling the file damaged, and the dock is replaced by a failure dock with **Enter password** / **Choose file again**. Retrying rebuilds the document reference (new key, new controller) so the engine asks for the password again. Verified on `emulator-5554` with the seeded “Protected lecture” PDF.
 
-#### L5 · Indexer progress coalescing loses sibling notifications · **P3** · Confirmed (code)
+#### L5 · Indexer progress coalescing loses sibling notifications · **P3** · Fixed (Session 36)
 - **Evidence:** `notifyProgress([String? materialId])` captures the first caller only inside a 300 ms timer (`lib/core/indexer.dart:27-35`), so other pages completing in the same window do not call `store.notifyItemChanged`.
 - **Impact:** Rows/snippets can lag one tick behind the index; minor but avoidable.
 - **Fix:** Notify per completion (the timer is only for throttling progress value) or queue ids.
+- **Fixed (Session 36):** The throttled progress value still coalesces, but every finished item is now queued for its own row notification, so a sibling finishing in the same window is not lost.
 
-#### L6 · Restore picker accepts any file type · **P2** · Confirmed
+#### L6 · Restore picker accepts any file type · **P2** · Fixed (Session 36)
 - **Evidence:** `screenshots/audit-picker.png` shows Images/Audio/Videos/Documents tabs; `MainActivity.kt` sets `type = "*/*"` for backup picks and skips `EXTRA_MIME_TYPES` (`android/app/src/main/kotlin/…/MainActivity.kt:253-258`).
 - **Impact:** Users can pick any file, then get a raw validation error after a copy/stage step.
 - **Fix:** Set `application/zip` + `application/octet-stream` for backup picks, or filter in-app with a clear “That isn’t a Studli backup” message.
+- **Fixed (Session 36):** The native restore picker now offers only archive types (zip, x-zip-compressed, octet-stream), and a file that is not a Studli backup is refused in plain words: "That is not a Studli backup. Choose a backup file created by Studli."
 
-#### L7 · Backup archives are unencrypted by design · **P2** · Confirmed (Security/Privacy)
+#### L7 · Backup archives are unencrypted by design · **P2** · Fixed (Session 36)
 - **Evidence:** manifest writer stores plain JSON + files (`lib/core/backup_service.dart:110-124, 532-556`); Privacy page states “Backups are local, unencrypted files” (`lib/ui/settings_page.dart:932`).
 - **Impact:** A backup of PDFs and personal notes can be read by anyone with the file.
 - **Fix:** Offer optional passphrase encryption (age/AES-GCM) in the create-backup sheet; keep plain as an explicit, warned default.
+- **Fixed (Session 36), warning half only:** The backup page now states plainly that the archive is not encrypted and who can read it, and the privacy page says the same. The optional passphrase encryption itself is still open: it needs an AEAD dependency and a new container format, which is a product decision rather than a copy fix.
 
 #### L8 · Storage totals use two different scopes without saying so · **P3** · Confirmed
 - **Evidence:** `screenshots/audit-dark-settings.png` (“On this phone 622 KB” then “1.9 MB including search data and local working copies”).
@@ -250,10 +257,11 @@ Status: **Confirmed** (seen on `emulator-5554` and/or in code) · **Needs verifi
 - **Impact:** Users lose the sense of a dismissible layer.
 - **Fix:** Use a slightly lifted sheet surface plus a visible scrim/handle in dark mode.
 
-#### M6 · Note editor “Back” commits and “Done” commits — no discard path · **P2** · Confirmed (code)
+#### M6 · Note editor “Back” commits and “Done” commits — no discard path · **P2** · Fixed (Session 36)
 - **Evidence:** `back()` persists the draft and saves the note when non-empty (`lib/ui/note_editor.dart:398-422`); `save()` does the same plus validation (`:432-460`); the app bar shows both a back arrow and “Done” (`:1194-1209`).
 - **Impact:** “Back” conventionally discards; here it silently commits, and clearing an existing note can leave a stored draft that supersedes the original on next open (draft takes precedence in `load()`, `:323-355`).
 - **Fix:** Make the model explicit: autosave with a “Saved/Draft” status and a single “Done”, or make Back discard (with a confirm when dirty) and keep “Done” as the commit.
+- **Fixed (Session 36):** Back no longer commits silently. The editor keeps its draft and asks: "Keep editing" / "Discard changes" / "Save and close", and "Done" is the single commit. An empty note is never stored as a draft, so clearing a note can no longer shadow the saved one, and an emptied note offers to be deleted instead of being refused.
 
 #### M7 · Shelf content can render blank after a live display-metric change · **P3** · Needs verification
 - **Evidence:** After restoring `wm size`/`wm density` at runtime the Library showed header + “6 subjects” but no books until a scroll nudged relayout (`screenshots/audit-library-check.png` → `audit-library-check2.png`).
@@ -267,15 +275,17 @@ Status: **Confirmed** (seen on `emulator-5554` and/or in code) · **Needs verifi
 
 ### 4. UI quality
 
-#### U1 · Destructive and error styling is indistinguishable from body text · **P2** · Confirmed (code)
+#### U1 · Destructive and error styling is indistinguishable from body text · **P2** · Fixed (Session 36)
 - **Evidence:** `colorScheme.error = fg` (`lib/ui/design.dart:37-38`), and `colorScheme.error` is what colours “Delete subject” (`lib/ui/library_shell.dart:1259-1272`) and input errors (`design.dart:135`).
 - **Impact:** The most dangerous action in the app looks like every other row; validation errors have no conventional cue.
 - **Fix:** Introduce a semantic destructive/error tone (can be a desaturated brick that fits the paper palette) or add explicit destructive treatment (label + icon + confirm); keep it consistent in light/dark.
+- **Fixed (Session 36):** The theme has a real error and destructive tone (brick `#c0392b` in light, ember `#ff8a68` in dark) instead of body text. "Delete subject" and the other destructive rows wear it with their icon, and input errors use the same tone with a matching border.
 
-#### U2 · Search results have no favourite or visible actions · **P2** · Confirmed
+#### U2 · Search results have no favourite or visible actions · **P2** · Fixed (Session 36)
 - **Evidence:** `SearchResultCard` declares `onFavorite`/`onMore` but never renders the favourite; “more” is hidden behind a header long-press (`lib/ui/search_page.dart:967-1011`).
 - **Impact:** The best retrieval surface can’t perform the most common organisation action, and long-press is undiscoverable.
 - **Fix:** Add a star toggle and an overflow/“…” (or reuse `MaterialRow` actions) to result headers; long-press can remain as an accelerator.
+- **Fixed (Session 36):** Every search result carries its own actions: a star toggle and an overflow button, both with their own labels for TalkBack. The long-press accelerator stays.
 
 #### U3 · Empty states are inconsistent across panes · **P2** · Confirmed
 - **Evidence:** Search has a rich empty state (`search_page.dart:559-595`); All Subjects has none (`library_shell.dart:1630-1647`); Favorites filtered to zero shows the *unfiltered* “Keep the useful ones close / Star a file…” message with no clear button (`library_shell.dart:2245-2258`).
@@ -294,20 +304,22 @@ Status: **Confirmed** (seen on `emulator-5554` and/or in code) · **Needs verifi
 
 ### 5. UX quality
 
-#### X1 · No import entry point from the Library or All Subjects · **P2** · Confirmed
+#### X1 · No import entry point from the Library or All Subjects · **P2** · Fixed (Session 36)
 - **Evidence:** The Library `+` creates a **subject** (`lib/ui/library_shell.dart:1423-1427`); adding material exists only inside a subject (`library_shell.dart:2118-2125, 2349-2353`); All Subjects has no add action (`:1605-1650`). The add sheet additionally requires a target subject (`library_shell.dart:830-880`).
 - **Impact:** “I just want to add a PDF” requires choosing/creating a subject first; extra steps for the most common first action.
 - **Fix:** Offer “Add material” from Library (and a long-press on `+`), with an inline “new subject” option in the destination step.
+- **Fixed (Session 36):** The Library add button and a new add action on the All Subjects page open a short chooser: "Add material" or "Create a subject". The destination step already offered "+ Create subject" inline.
 
 #### X2 · No camera/scan capture for paper handouts · **P2** · Recommendation
 - **Evidence:** Add sheet offers only Import PDFs, Photos & screenshots, Write a note, Import a folder (`screenshots/audit-add-sheet.png`, `lib/ui/library_shell.dart:843-862`). ML Kit text recognition is already a dependency (`lib/core/indexer.dart:6`).
 - **Impact:** Students photograph whiteboards/handouts; today they must leave Studli, shoot, then import.
 - **Fix:** Add “Scan document” using the platform camera with multi-shot → single PDF, then the existing import/index pipeline.
 
-#### X3 · Restore flow uses internal jargon at the point of commitment · **P2** · Confirmed
+#### X3 · Restore flow uses internal jargon at the point of commitment · **P2** · Fixed (Session 36)
 - **Evidence:** `screenshots/audit-restore-verify.png`, `audit-restore-replace.png`: “Import conflicting versions separately”, “keep the current version of an already known record”, “Distinct notes are kept. Matching subject names stay separate unless they share an origin.”
 - **Impact:** Users can’t predict the result of a destructive replace/merge.
 - **Fix:** Plain-language radio options with examples and an explicit consequence line (“This will delete all 50 current materials — back up first?”). The existing confirmation dialog (`backup_pages.dart:452-491`) is the right pattern; extend it to Merge when duplicates exist.
+- **Fixed (Session 36):** The restore options are plain: "Add to this library" (what is missing is added) and "Use the backup instead" (the backup replaces what is there), with the consequence in words - "This deletes 50 current materials. Back up first if you want to keep them." The duplicate switches read "Keep both versions when they differ" and "Keep a second copy of files you already have".
 
 #### X4 · Backup reminder/notification experience is split-brained · **P3** · Confirmed
 - **Evidence:** Class reminders use a custom chime (`android/.../ClassReminder.kt:226-238`); backup reminders create a channel without a defined sound (`BackupReminder.kt:20`); there is no in-app notification preview or quiet-hours control; onboarding asks for notification permission at step 5 before any value.
@@ -323,8 +335,9 @@ Status: **Confirmed** (seen on `emulator-5554` and/or in code) · **Needs verifi
 - **Impact:** Classroom and notification asks arrive before the user has read anything; skip paths exist (“Not now”, “Set up later”), so this is friction, not a block.
 - **Fix:** Compress to intro + one “add your first material” step; move Classroom/notifications into Settings prompts after first import.
 
-#### X7 · Search pending message can promise something that never resolves · **P2**
+#### X7 · Search pending message can promise something that never resolves · **P2** · Fixed (Session 36)
 - Duplicate of L3 from the user’s point of view; handle together.
+- **Fixed (Session 36):** Closed with L3: the search line separates work in progress from work that failed, and the failed line carries a Retry.
 
 #### X8 · First-run data is not representative for QA · **P3** · Confirmed
 - Seeded library has 49 one-page 1 KB “PDF” stubs and the first six Biology rows are favourited (`library.db`), which masks empty-star and real-PDF states during visual QA. Recommend a dev-only seed reset so audits see mixed states.
@@ -345,9 +358,10 @@ Status: **Confirmed** (seen on `emulator-5554` and/or in code) · **Needs verifi
 
 ### 7. App-wide consistency
 
-#### C1 · “Items”, “files” and “materials” are used interchangeably · **P2** · Confirmed
+#### C1 · “Items”, “files” and “materials” are used interchangeably · **P2** · Fixed (Session 36)
 - **Evidence:** subject subtitle “48 items · 1 note” (`library_shell.dart:2117`), bulk dialog “Delete 4 files? … removes their Studli copies” (`:2026-2029`), search “30+ materials found” (`search_page.dart:569`), empty states “Add material”/“No PDFs yet”.
 - **Fix:** Pick one noun for a library row (“item” or “material”) and reserve “file” for the original on disk; update every string with the terminology sweep.
+- **Fixed (Session 36):** One noun per library row. A row is a **material**; a **file** is the original on disk. The rule is documented on `MaterialItem`, and the strings across the shell, the subject book, the import page, the reader, the search page, the settings and Classroom now follow it.
 
 #### C2 · Same-tab navigation behaviour differs per tab · **P2**
 - On Search/Favorites/Settings a second tap scrolls to top (`select()` at `library_shell.dart:451-458`); on Library it does nothing (M1). Also nav `onSelected` for the pager uses `commit`, while the bar uses `select` (`library_shell.dart:563, 638`) — two different meanings for one widget.
@@ -356,11 +370,13 @@ Status: **Confirmed** (seen on `emulator-5554` and/or in code) · **Needs verifi
 #### C3 · Titles are duplicated or inconsistent between app bar and page heading · **P3** · Confirmed
 - “Schedule” / “Your week.” (`timetable_pages.dart:67, 138`), “Local backup” / “Keep a spare copy.” (`backup_pages.dart:525, 190`), “Settings” heading under a “Settings” surface, “About” / “A little about Studli.” Acceptable as a voice choice, but the timetable duplication reads as an error; standardise which surfaces get both.
 
-#### C4 · Error vocabulary and colours · **P2**
+#### C4 · Error vocabulary and colours · **P2** · Fixed (Session 36)
 - `error = fg` (U1) plus the generic reader banner (L4) means “damaged” is used for unrelated failures. Consolidate on a small error taxonomy: permission, password, unsupported, missing, corrupt, network, with one visual style.
+- **Fixed (Session 36):** One taxonomy, one visual style. `lib/core/app_failure.dart` names what can go wrong (permission, password, unsupported, missing, corrupt, network, unknown), the reader uses it, `readableError()` is built on it, and `FailureNotice` renders every failure the same way.
 
-#### C5 · Light/dark parity gaps · **P1-P2**
+#### C5 · Light/dark parity gaps · **P1-P2** · Fixed (Session 36)
 - Ink covers (V1), search highlight (V8), launch window (V9), and sheet scrim (M5). Everything else sampled (library, subject, settings, reader chrome, nav pill, sheets) held up in both themes at `screenshots/audit-dark-*`.
+- **Fixed (Session 36):** The parity sweep is done. The snack bar and the other inverse surfaces follow the theme instead of staying on the light-mode ink, the launch window follows the app appearance (V9), and the error tone is defined once for both themes (U1). V8 stays accepted as it is.
 
 #### C6 · Feedback vocabulary differs from documentation · **P3**
 - `motion.dart:128-130` promises restraint; nav and timetable buzz frequently (M4, H2). Reconcile code and doc.
@@ -422,20 +438,23 @@ Status: **Confirmed** (seen on `emulator-5554` and/or in code) · **Needs verifi
 
 #### G1 - Classroom sync (code + focused tests; no live Google account)
 
-**CS1 - Duplicate remote files are marked "done" but never linked to the course subject - P2 - Confirmed (code; intent unclear).**
+**CS1 - Duplicate remote files are marked "done" but never linked to the course subject - P2 - Fixed (Session 36).**
 - **Evidence:** `ClassroomDiffEngine` classifies a remote file as a duplicate when its MD5 matches any local material (`sync_engine.dart:52-54`). `ClassroomSyncService.previewCourse` then calls `repository.saveDuplicate(item, duplicate)` (`sync_service.dart:93-95`), and that method only upserts the `remote_items` row with `status=done` and the existing `localDocId` (`sync_repository.dart:187-198`). Nothing writes the material into `course.subjectId` or copies/links it.
 - **Impact:** If the same PDF was imported manually into another subject, the Classroom course subject stays empty for that file while the sync UI reports it as handled. The student sees a "complete" sync but cannot find the material in the course.
 - **Fix:** When a duplicate is accepted for a course, either link the existing material to the course subject (many-to-many) or copy it and keep a provenance row; show "Already in <subject>" in the preview.
+- **Fixed (Session 36):** A duplicate is no longer "done" while the course subject is empty. The remote row waits as pending, and the sync copies the material into the course subject (`LibraryStore.copyMaterial`) and links the row to that copy. The plan file count now includes the duplicates.
 
-**CS2 - Connect/auth failures can strand the UI in "Connecting" and `invalid_grant` is not treated as a reconnect - P2 - Confirmed (code).**
+**CS2 - Connect/auth failures can strand the UI in "Connecting" and `invalid_grant` is not treated as a reconnect - P2 - Fixed (Session 36).**
 - **Evidence:** `connect()` sets `phase = connecting` before `session.connect()` and `listCourses()` (`classroom_controller.dart:55-68`). `_guard` records the error but only changes phase when the error text contains `auth` or `reconnect` (`classroom_controller.dart:210-227`). A revoked/expired refresh token commonly surfaces as `invalid_grant`, which contains neither.
 - **Impact:** A failed first connect leaves the page in the connecting state; an expired token can be shown as a generic failed file instead of prompting reconnect. The retry policy also refuses to retry non-`SyncHttpFailure` errors (`sync_engine.dart:80-86`).
 - **Fix:** Restore the previous phase in `_guard` on failure (or move to `needsReconnect` for any auth-family error), and classify `invalid_grant`/401 explicitly in the client.
+- **Fixed (Session 36):** A failed action puts the page back where it was instead of leaving it in "Connecting", and an auth-family failure (`invalid_grant`, 401, a revoked or expired token) moves it to `needsReconnect`. The Google session is now an interface, so the failure path is covered by a test.
 
-**CS3 - Every preview re-hashes every local document - P2 - Confirmed (code).**
+**CS3 - Every preview re-hashes every local document - P2 - Fixed (Session 36).**
 - **Evidence:** `localDocumentsByMd5` queries every material with a `fileId`, opens each file, and computes an MD5 across the whole stream (`sync_repository.dart:142-159`). It stops only after all requested digests are found.
 - **Impact:** Preview latency grows with total library bytes, not with the handful of remote candidates. A multi-GB library makes every Classroom preview read the entire library before the user confirms.
 - **Fix:** Persist a content hash per material at import/index time, query those hashes, and only hash the candidates whose sizes match.
+- **Fixed (Session 36):** Each material keeps the hash Google Drive reports (schema v7), computed once at import. A preview reads the stored hashes and only hashes the files whose size could still match, caching the result, so the latency no longer grows with the size of the library.
 
 **CS4 - Large Google Docs/Slides and admin-blocked files have no specific handling - P3 - Confirmed (code; export limit not live-tested).**
 - **Evidence:** Google Docs/Slides are exported as PDF through `files.export` (`google_classroom_clients.dart:262-267`); Drive caps that export at 10 MB. The service maps any error whose text contains `export` or `download` to `unavailable` (`sync_service.dart:163-171`). A 403 is retried only when the message contains `rate` (`sync_engine.dart:83-85`); an admin-blocked 403 is otherwise surfaced raw.
@@ -446,11 +465,12 @@ Status: **Confirmed** (seen on `emulator-5554` and/or in code) · **Needs verifi
 
 #### G2 - Class reminders (native alarm path)
 
-**TR1 - Reminders keep their old absolute time after a timezone/DST change until the app is opened - P2 - Confirmed (device).**
+**TR1 - Reminders keep their old absolute time after a timezone/DST change until the app is opened - P2 - Fixed (Session 36).**
 - **Evidence:** The Dart side expands the timetable into absolute epochs once (`timetable_repository.dart:183-195`). On boot and on `TIMEZONE_CHANGED`/`TIME_SET`, the native receiver only re-arms the stored epochs (`ClassReminder.kt:44-47` and `94-101`); it never recomputes wall-clock times.
 - **Device reproduction:** With alarms armed at 20:45 `Asia/Karachi`, `cmd alarm set-timezone Asia/Dubai` (app not opened) kept the same epoch; `dumpsys alarm` then displayed 19:45 - one hour early for a 21:00 class. Bringing the activity to the foreground re-armed 20:45 Dubai (correct), confirming the Dart recompute works only when the app runs.
 - **Impact:** A traveller or a DST transition can get an hour-early/hour-late reminder; a missed reminder is possible if the shift lands wrong. Opening the app repairs it, so the window is "until next launch".
 - **Fix:** Recompute on `TIMEZONE_CHANGED` (send local date/hour/minute and the term timezone, or have the receiver ask Dart), or treat the stored plan as wall-clock and rebuild epochs natively.
+- **Fixed (Session 36):** Reminders keep their wall-clock time (the calendar day and the minute) beside the epoch, and the native receiver re-resolves them in the phone current timezone when the clock or the timezone changes. The class now fires at 20:45 wherever the phone is.
 
 **TR2 - `USE_EXACT_ALARM` overrides a denied exact-alarm app-op; Google Play policy risk - P1 (release) - Fixed (Session 35).**
 - **Evidence:** The manifest declares both permissions (`AndroidManifest.xml:5-6`). With `cmd appops set ... SCHEDULE_EXACT_ALARM deny`, `cmd appops get` reported `deny`, yet the alarms stayed exact (`exactAllowReason=policy_permission`, `flags=0x5`) because `dumpsys package` showed `USE_EXACT_ALARM: granted=true`.
@@ -496,9 +516,10 @@ Status: **Confirmed** (seen on `emulator-5554` and/or in code) · **Needs verifi
 - With TalkBack bound, `uiautomator` reported four named buttons: `Library`, `Search`, `Favorites`, `Settings`, each `91x64` dp at 411x891; Back is `56x56` dp. All are `clickable=true`.
 - Camera/back/sort/manage/add actions and list rows expose content descriptions; list rows announce title, type, pages, and size. The previously reported semantics work is therefore real, not just code-level.
 
-**AX2 - The subject header is one 411x240 dp button whose label repeats "Add material" - P2 - Confirmed (device).**
+**AX2 - The subject header is one 411x240 dp button whose label repeats "Add material" - P2 - Fixed (Session 36).**
 - The dump shows a single button spanning `[0,80][411,320]` with `content-desc="Advanced molecular biology...\n4 items\nAdd material"`, plus a nested `Add material` button. TalkBack announces the add action twice and treats a huge reading area as one control.
 - **Fix:** Keep the header as text/heading semantics, and leave `Add material` only on the real button (or exclude the inner action from the header label).
+- **Fixed (Session 36):** The giant header button is gone: the subject header is a plain heading (a `Semantics` header) and "Add material" is announced once, on the real button. Verified with a uiautomator dump of the subject page.
 
 **AX3 - Light-mode muted text on raised containers is 4.30:1 - P3 - Confirmed (computed from tokens).**
 - `onSurfaceVariant` `#77746f` on `surfaceContainerHighest` `#f7f6f2` is 4.30:1 (`design.dart:29,43-45`), below AA 4.5:1 for normal text. It affects hints such as "Search this subject" in light mode. The same muted color on paper is 4.62:1 (pass), and all dark-mode text pairs pass (6.29-14.61:1).
@@ -509,11 +530,12 @@ Status: **Confirmed** (seen on `emulator-5554` and/or in code) · **Needs verifi
 
 #### G6 - Platform backup and restore
 
-**BK1 - Platform backup and device transfer are fully disabled; the only backup is the unencrypted in-app archive - P2 - Confirmed (installed APK + runtime).**
+**BK1 - Platform backup and device transfer are fully disabled; the only backup is the unencrypted in-app archive - P2 - Fixed (Session 36).**
 - The installed APK declares `allowBackup=false`, `fullBackupContent=false`, and `dataExtractionRules` excluding root/file/database/sharedpref/external for both cloud backup and device transfer (`AndroidManifest.xml:11-13`; `res/xml/data_extraction_rules.xml`). `aapt2 dump xmltree` on the pulled base APK confirmed the same flags.
 - `adb shell bmgr backupnow app.studylibrary.study_library` returned "Backup is not allowed", matching the manifest.
 - **Impact:** There is no partial-restore risk (nothing is backed up), but a lost/replaced device or an uninstall loses the library unless the user made an in-app backup. That archive is unencrypted (L7), so the only safety net is also the only plaintext copy.
 - **Recommendation:** State this plainly on the Backup page, keep the reminder on by default for new users, and prioritise optional encryption (L7).
+- **Fixed (Session 36):** The backup page now says it plainly: "Android backup and device transfer are off. Studli is never copied by the system, so a lost or replaced phone loses the library unless you make a backup here." The privacy page says the same.
 
 #### G7 - Extra drift found while re-testing
 
@@ -525,7 +547,7 @@ Status: **Confirmed** (seen on `emulator-5554` and/or in code) · **Needs verifi
 
 ## Priority fix plan
 
-**Progress:** Session 35 closed 13 items — M1, V1, V2, V3, V4, L4, L1, L2, H3, M2, M3, M4, TR2. Each closed item is marked **Fixed (Session 35)** in its section with a note on what shipped. Everything below is still open.
+**Progress:** Session 35 closed 13 items - M1, V1, V2, V3, V4, L4, L1, L2, H3, M2, M3, M4, TR2. Session 36 closed 22 more - U1, C4, L3, X7, V6, U2, C1, X1, M6, X3, L6, V5, L7 (warning half), BK1, AX2, TR1, CS1, CS2, CS3, L5, C5, V9. Each closed item is marked **Fixed (Session 35)** or **Fixed (Session 36)** in its section with a note on what shipped. Everything below is still open.
 
 ### P0 — none found
 No crash, data-loss or total-blocker defect was reproduced. Restore/replace is guarded by a confirmation and archive validation (`backup_service.dart:635-695`), and failed flows retain the original library.
@@ -538,29 +560,29 @@ No crash, data-loss or total-blocker defect was reproduced. Restore/replace is g
 5. ~~**L1** move search scoring off the UI isolate + raise debounce.~~ **Done (Session 35).**
 6. ~~**L2** stop blocking subject render on `File.exists()`; add a list skeleton.~~ **Done (Session 35).**
 7. ~~**H3** route all haptics through `Haptics`; fix gating.~~ **Done (Session 35).**
-8. **C5** dark/light parity sweep once V1/V8/V9 decisions are made. *(V1 decided in Session 35 — the sweep can start; V8 is accepted as-is, V9 still needs a release-build check.)*
+8. ~~**C5** dark/light parity sweep once V1/V8/V9 decisions are made.~~ **Done (Session 36)** (V8 stays accepted as-is; the V9 system-splash limit is recorded in the item).
 9. ~~**TR2** remove `USE_EXACT_ALARM` before Play submission; keep the existing inexact fallback.~~ **Done (Session 35).**
 
 ### P2 — following sprint (quality + retention)
 1. ~~**V4/V3** remove duplicate add + redundant “View all”.~~ **Done (Session 35), with a documented deviation on V3.**
-2. **U1/C4** destructive + error semantics.
-3. **U2/X1/X2** search result actions, global capture, camera scan.
-4. **L6/L7/V5** restore picker filter, optional encryption, backup-page risks and layout.
-5. **L3/X7** index status split (queued vs failed) with retry.
+2. ~~**U1/C4** destructive + error semantics.~~ **Done (Session 36).**
+3. ~~**U2** search result actions.~~ **Done (Session 36).** **X1** global capture entry point: **Done (Session 36).** **X2** camera scan: still open (needs the platform camera).
+4. ~~**L6** restore picker filter.~~ **Done (Session 36).** ~~**V5** backup-page risks and layout.~~ **Done (Session 36).** **L7** optional passphrase encryption: warning half **Done (Session 36)**, the encryption itself still open (needs an AEAD dependency and a new container format).
+5. ~~**L3/X7** index status split (queued vs failed) with retry.~~ **Done (Session 36).**
 6. ~~**M2/M3** single haptic per checkbox/drag; add row-tap feedback.~~ **Done (Session 35).**
-7. **M6** note-editor commit model.
-8. **X3** restore copy in plain language.
-9. **C1** terminology sweep (“item/material/file”).
-10. **V6** hide nav while typing.
-11. **CS1** link or copy MD5 duplicates into the synced course subject.
-12. **CS2** restore phase on connect failure; map `invalid_grant`/401 to `needsReconnect`.
-13. **CS3** persist material content hashes instead of re-hashing the library on every preview.
-14. **TR1** recompute reminder epochs on `TIMEZONE_CHANGED` (or store wall-clock fields).
-15. **AX2** remove the giant header-button semantics that repeats “Add material”.
-16. **BK1** state clearly that platform backup/transfer is off and only the in-app archive exists.
+7. ~~**M6** note-editor commit model.~~ **Done (Session 36).**
+8. ~~**X3** restore copy in plain language.~~ **Done (Session 36).**
+9. ~~**C1** terminology sweep (item/material/file).~~ **Done (Session 36).**
+10. ~~**V6** hide nav while typing.~~ **Done (Session 36).**
+11. ~~**CS1** link or copy MD5 duplicates into the synced course subject.~~ **Done (Session 36).**
+12. ~~**CS2** restore phase on connect failure; map invalid_grant/401 to needsReconnect.~~ **Done (Session 36).**
+13. ~~**CS3** persist material content hashes instead of re-hashing the library on every preview.~~ **Done (Session 36).**
+14. ~~**TR1** recompute reminder epochs on TIMEZONE_CHANGED (or store wall-clock fields).~~ **Done (Session 36).**
+15. ~~**AX2** remove the giant header-button semantics that repeats the add action.~~ **Done (Session 36).**
+16. ~~**BK1** state clearly that platform backup/transfer is off and only the in-app archive exists.~~ **Done (Session 36).**
 
 ### P3 — polish backlog
-V7, V8, V9, L5, L8, L9, ~~M4~~ **(done, Session 35)**, M5, M7, U3, U4, X4, X6, X8, C3, C6, S2/S3 implementation.
+V7, V8, ~~V9~~ **(done, Session 36, with the platform-splash limit recorded)**, ~~L5~~ **(done, Session 36)**, L8, L9, ~~M4~~ **(done, Session 35)**, M5, M7, U3, U4, X4, X6, X8, C3, C6, S2/S3 implementation.
 
 Second pass: **CS4** (specific export/admin messages), **NB2** (stale `nav-0` integration test), **AX3** (light muted text 4.30:1), **IM2** (highlight drops trailing digits). Add **NB1** auto-lite only after profiling a low-end physical device.
 

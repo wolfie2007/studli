@@ -73,6 +73,11 @@ class Subject {
   String get label => semester.isEmpty ? name : '$name · $semester';
 }
 
+/// One row in the library: a PDF, an image or a note.
+///
+/// Terminology (C1): a library row is a **material**. A **file** is the
+/// original on disk — the thing picked from the phone, or the copy that is
+/// removed from a subject. "Item" is not used in user-facing copy.
 class MaterialItem {
   final DataRow data;
   const MaterialItem(this.data);
@@ -116,6 +121,24 @@ class MaterialItem {
     'failed' => 'Text indexing paused. Tap Retry in details.',
     _ => 'Titles and details searchable',
   };
+}
+
+/// What the text indexer still owes the library.
+///
+/// "Waiting" is work in progress; "failed" is work that gave up. They are
+/// different promises and must not share one count (L3/X7).
+class IndexStatus {
+  final int waiting;
+  final int failed;
+  const IndexStatus({this.waiting = 0, this.failed = 0});
+
+  /// True while anything is still queued or being read.
+  bool get busy => waiting > 0;
+
+  /// True when something needs a retry before its text is searchable.
+  bool get hasFailures => failed > 0;
+
+  bool get isEmpty => waiting == 0 && failed == 0;
 }
 
 class SearchHit {

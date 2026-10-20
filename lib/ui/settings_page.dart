@@ -594,7 +594,7 @@ class IndexProgressPage extends StatelessWidget {
                       : finished
                       ? 'Some files need attention.'
                       : 'Refreshing your search.',
-                  subtitle: '$done of ${countLabel(files.length, 'file')}',
+                  subtitle: '$done of ${countLabel(files.length, 'material')}',
                 ),
                 Padding(
                   padding: const EdgeInsets.all(24),
@@ -780,7 +780,7 @@ class StoragePage extends StatelessWidget {
                           ? 'Screenshots'
                           : 'Notes',
                     ),
-                    subtitle: Text(countLabel(row['count'] as int, 'item')),
+                    subtitle: Text(countLabel(row['count'] as int, 'material')),
                     trailing: Text(formatBytes(row['bytes'] as int)),
                   ),
                 ),
@@ -929,7 +929,7 @@ class PrivacyPage extends StatelessWidget {
         const Padding(
           padding: EdgeInsets.all(24),
           child: Text(
-            'No account, cloud sync, ads or content uploads. Imported files are private copies. English OCR runs on this phone; handwriting and formulas may contain recognition mistakes. Indexing pauses in the background and resumes when reopening. Backups are local, unencrypted files. Keep a copy outside this phone to protect against losing the device. Sharing is always a destination you choose.',
+            'No account, cloud sync, ads or content uploads. Imported files are private copies. English OCR runs on this phone; handwriting and formulas may contain recognition mistakes. Indexing pauses in the background and resumes when reopening. Backups are local, unencrypted files — keep a copy somewhere only you can reach. Android backup and device transfer are turned off, so this app file is the only copy that leaves the phone. Sharing is always a destination you choose.',
           ),
         ),
       ],

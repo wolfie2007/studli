@@ -15,7 +15,9 @@ abstract interface class DriveGateway {
 
 abstract interface class SyncLocalGateway {
   Future<List<StoredRemoteItem>> remoteItems(String courseId);
-  Future<Map<String, String>> localDocumentsByMd5(Iterable<String> md5s);
+  Future<Map<String, String>> localDocumentsByMd5(
+    Iterable<Md5Candidate> candidates,
+  );
 }
 
 class ClassroomDiffEngine {
@@ -34,7 +36,7 @@ class ClassroomDiffEngine {
     final unavailable = <RemoteAttachment>[];
     final tombstoned = <RemoteAttachment>[];
     final alreadyKnown = <RemoteAttachment>[];
-    final duplicates = <String, String>{};
+    final duplicates = <String, ContentDuplicate>{};
     final seen = <String>{};
 
     for (final item in remote) {
@@ -51,7 +53,10 @@ class ClassroomDiffEngine {
         unavailable.add(item);
       } else if (item.md5Checksum != null &&
           localDocumentsByMd5.containsKey(item.md5Checksum)) {
-        duplicates[item.remoteFileId] = localDocumentsByMd5[item.md5Checksum]!;
+        duplicates[item.remoteFileId] = ContentDuplicate(
+          item,
+          localDocumentsByMd5[item.md5Checksum]!,
+        );
       } else {
         downloads.add(item);
       }

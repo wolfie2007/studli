@@ -580,10 +580,20 @@ Future<Map<String, Object?>> _validateArchive(
   }
   final input = InputFileStream(source);
   try {
-    final directory = ZipDirectory()..read(input);
+    ZipDirectory directory;
+    try {
+      directory = ZipDirectory()..read(input);
+    } catch (_) {
+      // Not a zip at all: the picker was wrong or the file is something else.
+      throw const FormatException(
+        'That is not a Studli backup. Choose a backup file created by Studli.',
+      );
+    }
     if (directory.fileHeaders.isEmpty ||
         directory.fileHeaders.length > 100000) {
-      throw const FormatException('Unsupported or oversized backup archive.');
+      throw const FormatException(
+        'That is not a Studli backup. Choose a backup file created by Studli.',
+      );
     }
     final names = <String>{};
     var expanded = 0, metadata = 0;
@@ -635,7 +645,7 @@ Future<Map<String, Object?>> _validateArchive(
     if (manifest['format'] != 'study-library-backup' ||
         manifest['schema'] != 1) {
       throw const FormatException(
-        'This backup version is not supported. Update the app or select another backup.',
+        'That is not a Studli backup, or it was made by another app. Choose a backup file created by Studli.',
       );
     }
     if (!opaqueId(manifest['origin']) ||

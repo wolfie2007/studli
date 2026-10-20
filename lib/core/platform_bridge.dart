@@ -92,4 +92,12 @@ class PlatformBridge {
       false;
   static Future<int> freeSpace(String path) async =>
       await channel.invokeMethod<int>('freeSpace', {'path': path}) ?? 0;
+
+  /// Mirrors the in-app appearance into the native launch window.
+  ///
+  /// The launch window is painted before Flutter runs, so it used to follow
+  /// the system night mode and flashed white at a person who chose dark in
+  /// the app (V9).
+  static Future<void> setLaunchTheme({required bool dark}) =>
+      channel.invokeMethod('setLaunchTheme', {'dark': dark});
 }

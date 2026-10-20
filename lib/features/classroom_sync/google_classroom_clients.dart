@@ -11,7 +11,17 @@ import 'classroom_config.dart';
 import 'classroom_models.dart';
 import 'sync_engine.dart';
 
-class GoogleClassroomSession {
+/// The Google account side of a Classroom connection.
+///
+/// Kept as an interface so the controller's failure handling can be tested
+/// without reaching Google (CS2).
+abstract interface class ClassroomSession {
+  Future<AuthClient> connect();
+  Future<AuthClient?> silentClient();
+  Future<void> disconnect();
+}
+
+class GoogleClassroomSession implements ClassroomSession {
   static bool _initialized = false;
   final GoogleSignIn signIn;
   GoogleClassroomSession({GoogleSignIn? signIn})
@@ -28,6 +38,7 @@ class GoogleClassroomSession {
     _initialized = true;
   }
 
+  @override
   Future<AuthClient> connect() async {
     await initialize();
     final account = await signIn.authenticate(
@@ -43,6 +54,7 @@ class GoogleClassroomSession {
     return authorization.authClient(scopes: ClassroomConfig.scopes);
   }
 
+  @override
   Future<AuthClient?> silentClient() async {
     await initialize();
     final attempt = signIn.attemptLightweightAuthentication();
@@ -54,6 +66,7 @@ class GoogleClassroomSession {
     return authorization?.authClient(scopes: ClassroomConfig.scopes);
   }
 
+  @override
   Future<void> disconnect() async {
     if (!_initialized && ClassroomConfig.serverClientId.isNotEmpty) {
       await initialize();

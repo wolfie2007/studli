@@ -246,7 +246,7 @@ class _ImportPageState extends State<ImportPage> {
       appBar: AppBar(
         leading: SketchButton(Sketch.back, label: 'Back', onPressed: back),
         title: Text(
-          'Import ${entries.length} ${entries.length == 1 ? 'material' : 'materials'}',
+          'Import ${entries.length} ${entries.length == 1 ? 'file' : 'files'}',
         ),
       ),
       body: Center(
@@ -257,7 +257,7 @@ class _ImportPageState extends State<ImportPage> {
             children: [
               Text(
                 entries.any((e) => e.done)
-                    ? 'Your files are in.'
+                    ? 'Your materials are in.'
                     : entries.every((e) => e.file.type == 'image')
                     ? 'Save to your shelf.'
                     : 'Check your import.',
@@ -266,8 +266,8 @@ class _ImportPageState extends State<ImportPage> {
               const SizedBox(height: 10),
               Text(
                 entries.any((e) => e.done)
-                    ? 'You can open saved files now. Their contents join search as each one finishes.'
-                    : '${countLabel(entries.where((e) => e.duplicate == null && e.selected).length, 'new file')} · ${countLabel(entries.where((e) => e.duplicate != null).length, 'duplicate')}',
+                    ? 'You can open saved materials now. Their contents join search as each one finishes.'
+                    : '${countLabel(entries.where((e) => e.duplicate == null && e.selected).length, 'new material')} · ${countLabel(entries.where((e) => e.duplicate != null).length, 'duplicate')}',
                 style: Theme.of(context).textTheme.bodyLarge,
               ),
               const SizedBox(height: 24),
@@ -459,7 +459,7 @@ class _ImportPageState extends State<ImportPage> {
               PressScale(
                 child: SwitchListTile(
                   contentPadding: EdgeInsets.zero,
-                  title: const Text('Keep exact duplicate files'),
+                  title: const Text('Keep exact duplicate materials'),
                   subtitle: const Text(
                     'Off: skip bytes already saved in this library.',
                   ),
@@ -504,7 +504,7 @@ class _ImportPageState extends State<ImportPage> {
                 ),
                 const SizedBox(height: 12),
                 Text(
-                  'Saving ${processed + 1} of ${entries.where((e) => e.selected).length}. Verified files become available immediately.',
+                  'Saving ${processed + 1} of ${entries.where((e) => e.selected).length}. Verified materials become available immediately.',
                 ),
                 PressScale(
                   child: TextButton(
@@ -543,7 +543,7 @@ class _ImportPageState extends State<ImportPage> {
                                   e.selected &&
                                   (e.duplicate == null || e.choice != 'skip'),
                             )
-                          ? 'Save ${countLabel(entries.where((e) => e.selected && (e.duplicate == null || e.choice != 'skip')).length, 'file')}'
+                          ? 'Save ${countLabel(entries.where((e) => e.selected && (e.duplicate == null || e.choice != 'skip')).length, 'material')}'
                           : 'Finish import',
                     ),
                   ),

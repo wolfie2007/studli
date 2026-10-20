@@ -178,7 +178,7 @@ class _ClassroomSyncPageState extends State<ClassroomSyncPage> {
         ? 'Google needs you again.'
         : 'Classroom stays optional.',
     body: controller.phase == ClassroomSyncPhase.needsReconnect
-        ? 'Your downloaded files are safe. Reconnect to resume one-way downloads.'
+        ? 'Your downloaded materials are safe. Reconnect to resume one-way downloads.'
         : 'Connect only when you want Studli to fetch course files. Nothing is uploaded.',
     action: PressScale(
       child: FilledButton(
@@ -293,7 +293,7 @@ class _ClassroomSyncPageState extends State<ClassroomSyncPage> {
           ListTile(
             leading: const SketchIcon(Sketch.close),
             title: const Text('Disconnect Google'),
-            subtitle: const Text('Keep every downloaded file'),
+            subtitle: const Text('Keep every downloaded material'),
             onTap: () => Navigator.pop(context, 'disconnect'),
           ),
         ],
@@ -306,7 +306,7 @@ class _ClassroomSyncPageState extends State<ClassroomSyncPage> {
         builder: (context) => AlertDialog(
           title: const Text('Disconnect Google Classroom?'),
           content: const Text(
-            'Course links and sync memory are cleared. Downloaded files stay in your subjects.',
+            'Course links and sync memory are cleared. Downloaded materials stay in your subjects.',
           ),
           actions: [
             TextButton(
@@ -386,7 +386,7 @@ class _ClassroomCourseCardState extends State<_ClassroomCourseCard>
       builder: (context) => AlertDialog(
         title: const Text('Reset sync memory?'),
         content: const Text(
-          'Downloaded files stay in Studli. This clears file tombstones and first-sync history for this course.',
+          'Downloaded materials stay in Studli. This clears file tombstones and first-sync history for this course.',
         ),
         actions: [
           TextButton(
@@ -502,7 +502,7 @@ class _ClassroomCourseCardState extends State<_ClassroomCourseCard>
                       _buildActionRow(context),
                     ] else ...[
                       Text(
-                        'Turn on the switch above to enable file downloads for this course.',
+                        'Turn on the switch above to enable material downloads for this course.',
                         style: Theme.of(context).textTheme.bodySmall?.copyWith(
                               color: scheme.onSurfaceVariant,
                             ),
@@ -555,7 +555,7 @@ class _ClassroomCourseCardState extends State<_ClassroomCourseCard>
                               ? null
                               : () => widget.controller.sync(widget.linked, confirmFirstSync: true),
                           icon: const Icon(Icons.download_rounded, size: 18),
-                          label: const Text('Download files'),
+                          label: const Text('Download materials'),
                         ),
                 ),
               ),
@@ -612,11 +612,11 @@ class _StatusCard extends StatelessWidget {
       ),
       ClassroomSyncPhase.needsReconnect => (
         'Reconnect needed',
-        'Downloaded files are safe on this device.',
+        'Downloaded materials are safe on this device.',
       ),
       ClassroomSyncPhase.partialFailure => (
-        'Some files need attention',
-        'Open Sync details to retry or review skipped files.',
+        'Some materials need attention',
+        'Open Sync details to retry or review skipped materials.',
       ),
       ClassroomSyncPhase.storageLow => (
         'Storage is low',
@@ -810,7 +810,7 @@ class ClassroomSyncDetailsPage extends StatelessWidget {
               art: StoryArt('screen-06b-0', height: 210),
               title: 'Nothing needs attention.',
               body:
-                  'Skipped and failed Classroom files will appear here with their names.',
+                  'Skipped and failed Classroom materials will appear here with their names.',
             );
           }
           return ListView.separated(

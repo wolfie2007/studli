@@ -56,7 +56,22 @@ class ClassReminder : BroadcastReceiver() {
         val title: String,
         val room: String,
         val lead: Int,
-    )
+        /**
+         * Wall-clock fields: the calendar-day index and the minutes past local
+         * midnight. They let the receiver re-resolve the same local time after
+         * a timezone or clock change, without waiting for the app to run (TR1).
+         */
+        val day: Long = -1L,
+        val startMin: Int = -1,
+    ) {
+        /** The same local time, resolved in the phone's current timezone. */
+        fun rebased(): Reminder {
+            if (day < 0L || startMin < 0) return this
+            val millis = wallClockMillis(day, startMin)
+            if (millis <= 0L) return this
+            return copy(at = millis - lead * 60_000L, start = millis)
+        }
+    }
 
     companion object {
         private const val ACTION_FIRE = "app.studylibrary.study_library.CLASS_FIRE"
@@ -91,13 +106,28 @@ class ClassReminder : BroadcastReceiver() {
             reminders.filter { it.at > now }.forEach { schedule(context, it) }
         }
 
-        /** Re-arms the stored plan after a reboot, time change, or app update. */
+        /**
+         * Re-arms the stored plan after a reboot, time change, or app update.
+         *
+         * The stored times are wall-clock, so a timezone change keeps the class
+         * at the same local time instead of keeping the old absolute instant
+         * (TR1).
+         */
         private fun restore(context: Context) {
             val prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
             if (!prefs.getBoolean("enabled", false)) return
             val reminders = parse(prefs.getString("reminders", "[]") ?: "[]")
             val now = System.currentTimeMillis()
-            reminders.filter { it.at > now }.forEach { schedule(context, it) }
+            reminders.map { it.rebased() }.filter { it.at > now }.forEach { schedule(context, it) }
+        }
+
+        /** The epoch for a calendar day and minute in the phone's current timezone. */
+        private fun wallClockMillis(day: Long, startMin: Int): Long = try {
+            val local = java.time.LocalDate.ofEpochDay(day)
+                .atTime(startMin / 60, startMin % 60)
+            local.atZone(java.time.ZoneId.systemDefault()).toInstant().toEpochMilli()
+        } catch (_: Exception) {
+            0L
         }
 
         /** Plays the reminder chime and heads-up once so the owner can check it. Returns true if delivered. */
@@ -246,6 +276,8 @@ class ClassReminder : BroadcastReceiver() {
                         .put("id", reminder.id)
                         .put("at", reminder.at)
                         .put("start", reminder.start)
+                        .put("day", reminder.day)
+                        .put("startMin", reminder.startMin)
                         .put("title", reminder.title)
                         .put("room", reminder.room)
                         .put("lead", reminder.lead),
@@ -267,6 +299,8 @@ class ClassReminder : BroadcastReceiver() {
                     title = item.optString("title"),
                     room = item.optString("room"),
                     lead = item.optInt("lead"),
+                    day = item.optLong("day", -1L),
+                    startMin = item.optInt("startMin", -1),
                 )
             }
         } catch (_: Exception) {

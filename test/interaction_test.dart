@@ -5,8 +5,11 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:sqflite_common_ffi/sqflite_ffi.dart';
 import 'package:study_library/core/library_store.dart';
 import 'package:study_library/core/indexer.dart';
+import 'package:study_library/core/models.dart';
 import 'package:study_library/ui/design.dart';
 import 'package:study_library/ui/library_shell.dart';
+import 'package:study_library/ui/note_editor.dart';
+import 'package:study_library/ui/search_page.dart';
 import 'package:study_library/ui/subject_forms.dart';
 
 void main() {
@@ -88,7 +91,7 @@ void main() {
       await tester.tap(find.text('Computer Architecture'));
       await tester.tap(find.text('Use this subject'));
       await settle();
-      await tester.tap(find.text('Move file'));
+      await tester.tap(find.text('Move material'));
       await settle();
       await tester.runAsync(() async {
         final moved = (await store.item(note))!;
@@ -101,7 +104,7 @@ void main() {
       await tester.ensureVisible(find.text('Delete material'));
       await tester.tap(find.text('Delete material'));
       await settle();
-      await tester.tap(find.text('Delete file'));
+      await tester.tap(find.widgetWithText(FilledButton, 'Delete material'));
       await settle();
       expect(find.text('Cell revision'), findsNothing);
       await tester.tap(find.text('Undo'));
@@ -172,5 +175,139 @@ void main() {
     debugDefaultTargetPlatformOverride = TargetPlatform.iOS;
     expect(await parentPhysics(), isA<BouncingScrollPhysics>());
     debugDefaultTargetPlatformOverride = null;
+  });
+
+  testWidgets('a search result can be starred without a long press', (
+    tester,
+  ) async {
+    sqfliteFfiInit();
+    late Directory directory;
+    late LibraryStore store;
+    late String noteId;
+    await tester.runAsync(() async {
+      directory = await Directory.systemTemp.createTemp('studli-search');
+      store = LibraryStore(directory, factory: databaseFactoryFfiNoIsolate);
+      await store.initialize();
+      final subject = await store.saveSubject('Biology');
+      noteId = await store.saveNote(
+        subjectId: subject,
+        title: 'Cell revision',
+        body: 'Mitochondria make energy.',
+      );
+    });
+    final indexer = LibraryIndexer(store)..paused = true;
+    tester.view.physicalSize = const Size(390, 844);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(() async {
+      indexer.close();
+      await tester.runAsync(() async {
+        await store.db.close();
+        await directory.delete(recursive: true);
+      });
+      tester.view.resetPhysicalSize();
+      tester.view.resetDevicePixelRatio();
+    });
+    Future<void> settle() async {
+      for (var i = 0; i < 8; i++) {
+        await tester.runAsync(
+          () => Future<void>.delayed(const Duration(milliseconds: 40)),
+        );
+        await tester.pump(const Duration(milliseconds: 100));
+      }
+    }
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: libraryTheme(Brightness.light),
+        home: Scaffold(
+          body: SearchPage(store: store, indexer: indexer, active: true),
+        ),
+      ),
+    );
+    await settle();
+    await tester.enterText(
+      find.byWidgetPredicate(
+        (w) => w is TextField && w.decoration?.hintText == 'Search inside your materials',
+      ),
+      'Mitochondria',
+    );
+    await tester.pump(const Duration(milliseconds: 400));
+    await settle();
+    expect(find.text('Cell revision'), findsOneWidget);
+    // The result header carries its own actions (U2).
+    expect(find.byTooltip('Add to favorites'), findsOneWidget);
+    expect(find.byTooltip('More actions'), findsOneWidget);
+    await tester.tap(find.byTooltip('Add to favorites'));
+    await settle();
+    await tester.runAsync(() async {
+      expect((await store.item(noteId))!.favorite, isTrue);
+    });
+  });
+
+  testWidgets('the note editor keeps the saved note when the draft is discarded', (
+    tester,
+  ) async {
+    sqfliteFfiInit();
+    late Directory directory;
+    late LibraryStore store;
+    late MaterialItem note;
+    await tester.runAsync(() async {
+      directory = await Directory.systemTemp.createTemp('studli-note');
+      store = LibraryStore(directory, factory: databaseFactoryFfiNoIsolate);
+      await store.initialize();
+      final subject = await store.saveSubject('Biology');
+      final id = await store.saveNote(
+        subjectId: subject,
+        title: 'Cell revision',
+        body: 'Mitochondria make energy.',
+      );
+      note = (await store.item(id))!;
+    });
+    final indexer = LibraryIndexer(store)..paused = true;
+    tester.view.physicalSize = const Size(390, 844);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(() async {
+      indexer.close();
+      await tester.runAsync(() async {
+        await store.db.close();
+        await directory.delete(recursive: true);
+      });
+      tester.view.resetPhysicalSize();
+      tester.view.resetDevicePixelRatio();
+    });
+    Future<void> settle() async {
+      for (var i = 0; i < 8; i++) {
+        await tester.runAsync(
+          () => Future<void>.delayed(const Duration(milliseconds: 40)),
+        );
+        await tester.pump(const Duration(milliseconds: 100));
+      }
+    }
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: libraryTheme(Brightness.light),
+        home: Scaffold(body: NoteEditorPage(store: store, item: note)),
+      ),
+    );
+    await settle();
+    await tester.enterText(
+      find.byWidgetPredicate(
+        (w) => w is TextField && w.decoration?.hintText == 'Untitled note',
+      ),
+      'Cell revision edited',
+    );
+    await tester.pump(const Duration(milliseconds: 600));
+    await settle();
+    // Leaving is a choice, not a silent commit (M6).
+    await tester.tap(find.byTooltip('Back').first);
+    await settle();
+    expect(find.text('Leave this note?'), findsOneWidget);
+    await tester.tap(find.text('Discard changes'));
+    await settle();
+    await tester.runAsync(() async {
+      final saved = (await store.item(note.id))!;
+      expect(saved.body, 'Mitochondria make energy.');
+      expect(saved.title, 'Cell revision');
+      expect(await store.value('draft:${note.id}'), isNull);
+    });
   });
 }

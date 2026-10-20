@@ -59,7 +59,7 @@ class DeepLinkRouter {
               await showExamSheet(context, store: store, examId: examId);
             } else {
               onSelectTab(0);
-              feedback(context, 'That item is no longer available.');
+              feedback(context, 'That material is no longer available.');
             }
           }
         }
@@ -79,7 +79,7 @@ class DeepLinkRouter {
             }
           } else {
             onSelectTab(0);
-            feedback(context, 'That item is no longer available.');
+            feedback(context, 'That material is no longer available.');
           }
         }
         break;
@@ -111,7 +111,7 @@ class DeepLinkRouter {
             );
           } else {
             onSelectTab(0);
-            feedback(context, 'That item is no longer available.');
+            feedback(context, 'That material is no longer available.');
           }
         }
         break;

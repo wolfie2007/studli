@@ -1,6 +1,10 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <color name="launch_paper">#FFFEFC</color>
+    <!-- The launch window follows the app's own appearance, not the
+         system's night mode (V9). These two are never night-qualified. -->
+    <color name="launch_paper_light">#FFFEFC</color>
+    <color name="launch_charcoal">#201F1D</color>
 
     <!-- Studli Light Design Tokens -->
     <color name="widget_surface">#FFFEFC</color>

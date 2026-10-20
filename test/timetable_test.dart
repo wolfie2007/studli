@@ -278,7 +278,7 @@ Mon,08:00,09:00,Maths,C1,,lecture,all
       await directory.delete(recursive: true);
     });
 
-    test('migrates a version 4 database to schema 5', () async {
+    test('migrates a version 4 database to the current schema', () async {
       const id = '00000000-0000-4000-8000-000000000000';
       final root = await Directory.systemTemp.createTemp('study-library-legacy');
       addTearDown(() => root.delete(recursive: true));
@@ -307,7 +307,7 @@ Mon,08:00,09:00,Maths,C1,,lecture,all
       final migrated = LibraryStore(root, factory: databaseFactoryFfi);
       await migrated.initialize();
       addTearDown(migrated.db.close);
-      expect(await migrated.db.getVersion(), 6);
+      expect(await migrated.db.getVersion(), 7);
       final names =
           (await migrated.db.rawQuery(
                 "SELECT name FROM sqlite_master WHERE type='table' AND name LIKE 'timetable_%'",
@@ -326,6 +326,11 @@ Mon,08:00,09:00,Maths,C1,,lecture,all
         reason: 'classroom tables only exist on a fresh create, so their '
             'absence proves the version 4 database was upgraded in place',
       );
+      // The content hash Classroom matching needs is added in place (CS3).
+      final columns = (await migrated.db.rawQuery('PRAGMA table_info(materials)'))
+          .map((row) => row['name'] as String)
+          .toSet();
+      expect(columns, contains('md5'));
     });
 
     test('imports classes, creates subjects and reads occurrences', () async {
@@ -524,6 +529,42 @@ Wed,10:00,11:00,Algorithms,Lab 3,,lab,all
       );
       await repository.setRemindersEnabled(false);
       expect(await repository.reminderPayload(now: now), isEmpty);
+    });
+
+    test('reminders carry wall-clock fields so a timezone change keeps the local time', () async {
+      final repository = TimetableRepository(store);
+      final start = epochDayOf(DateTime(2026, 1, 5));
+      await repository.importClasses(
+        termName: 'Semester 1',
+        startDay: start,
+        endDay: start + 119,
+        rows: const [
+          TimetableDraftRow(
+            day: 1,
+            startMin: 510,
+            endMin: 590,
+            title: 'Data Structures',
+            room: 'C-204',
+          ),
+        ],
+      );
+      final plan = await repository.reminderPayload(now: DateTime(2026, 1, 5, 8));
+      final first = plan.first;
+      expect(first['day'], epochDayOf(DateTime(2026, 1, 5)));
+      expect(first['startMin'], 510);
+      // The native receiver rebuilds the instant from the calendar day and the
+      // minute, so those two fields alone must describe 08:30 local (TR1).
+      final calendar = DateTime.utc(1970, 1, 1).add(
+        Duration(days: first['day'] as int),
+      );
+      final rebuilt = DateTime(
+        calendar.year,
+        calendar.month,
+        calendar.day,
+        (first['startMin'] as int) ~/ 60,
+        (first['startMin'] as int) % 60,
+      );
+      expect(rebuilt, DateTime(2026, 1, 5, 8, 30));
     });
 
     test('ensureActiveTerm auto-creates an ongoing term if none exists', () async {

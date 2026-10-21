@@ -36,6 +36,16 @@ void main() {
         title: 'Checklist revision',
         body: '☐ Read the next chapter\nKeep this thought.',
       );
+      // The accessibility preconditions are set here, so the test says what
+      // it needs instead of hoping the device is already in that state
+      // (NB2).
+      tester.platformDispatcher.accessibilityFeaturesTestValue =
+          const FakeAccessibilityFeatures(accessibleNavigation: true);
+      tester.platformDispatcher.textScaleFactorTestValue = 2.0;
+      addTearDown(() {
+        tester.platformDispatcher.clearAccessibilityFeaturesTestValue();
+        tester.platformDispatcher.clearTextScaleFactorTestValue();
+      });
       await tester.pumpWidget(StudyLibraryApp(store: store, indexer: indexer));
       await tester.pumpAndSettle();
       expect(
@@ -43,14 +53,14 @@ void main() {
           tester.element(find.byKey(const ValueKey('nav-0'))),
         ),
         isTrue,
-        reason: 'This test requires native Android TalkBack to be enabled.',
+        reason: 'The test turns native navigation on for itself.',
       );
       expect(
         MediaQuery.textScalerOf(
           tester.element(find.byKey(const ValueKey('nav-0'))),
         ).scale(16),
         greaterThan(24),
-        reason: 'This test requires native Android font scale 2.0.',
+        reason: 'The test sets the font scale to 2.0 for itself.',
       );
       Future<void> activate(Finder finder) async {
         final node = tester.getSemantics(finder.first);

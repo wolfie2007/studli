@@ -4,6 +4,7 @@ import 'dart:ui' show PathMetric, lerpDouble;
 import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/physics.dart';
+import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
 
 /// Studli's sole motion vocabulary. Durations describe perceptual settling;
@@ -125,8 +126,13 @@ class MotionScope extends InheritedWidget {
       old.lite != lite || old.haptics != haptics;
 }
 
-/// The app's only haptic vocabulary — five semantic moments. Everything else
-/// stays silent: frequent actions (taps, tabs, typing, navigation) never buzz.
+/// The app's only haptic vocabulary — six semantic moments.
+///
+/// Everything else stays silent: frequent actions (taps, tabs, typing,
+/// navigation) never buzz. What does buzz is a change of state that the
+/// person made and would want to feel: a tick, a lift, a settle, a
+/// favourite, a pick from a list, and a failure. The words here and the
+/// calls in the app are the same list (C6).
 abstract final class Haptics {
   /// A tick: checkboxes, favourites, picks, successful saves.
   static Future<void> checkbox(BuildContext context) =>
@@ -474,49 +480,76 @@ class _StaggerInState extends State<StaggerIn>
   );
 }
 
+/// The marker behind a matched word.
+///
+/// A warm paper tint that reads on the light sheet and on the dark one. The
+/// matched word itself is always ink, so the pair keeps its contrast in both
+/// themes (V8 keeps the fixed palette; the marker no longer depends on where
+/// the word happened to break across a line - see [HighlightSweep]).
+const highlightTint = Color(0xfffbece5);
+
 /// Paints actual glyph selection rectangles, so large text and wrapping stay
 /// aligned. Static: the marker sits behind the match from the first frame and
 /// never re-sweeps per keystroke or per row.
-class HighlightSweep extends StatelessWidget {
+///
+/// The rectangles are read from the paragraph that draws the words, not from a
+/// separate [TextPainter]. A standalone painter lays the text out with its own
+/// defaults - no ambient text style, no inherited letter spacing - so its line
+/// breaks can differ from the rendered ones. When they did, a match that sat at
+/// a line end was painted one word short and the tail of the match fell
+/// outside the marker, unreadable on the dark surface (IM2).
+class HighlightSweep extends StatefulWidget {
   final TextSpan text;
   final List<TextSelection> matches;
   const HighlightSweep({super.key, required this.text, required this.matches});
 
   @override
-  Widget build(BuildContext context) => LayoutBuilder(
-    builder: (context, c) {
-      final painter = TextPainter(
-        text: text,
-        textDirection: Directionality.of(context),
-        textScaler: MediaQuery.textScalerOf(context),
-      )..layout(maxWidth: c.maxWidth);
-      final boxes = [
-        for (final selection in matches)
-          ...painter.getBoxesForSelection(selection).map((e) => e.toRect()),
-      ];
-      return CustomPaint(
-        painter: _HighlightPainter(boxes),
-        child: Text.rich(text),
-      );
-    },
+  State<HighlightSweep> createState() => _HighlightSweepState();
+}
+
+class _HighlightSweepState extends State<HighlightSweep> {
+  /// The key of the paragraph that renders the words.
+  final paragraph = GlobalKey();
+
+  @override
+  Widget build(BuildContext context) => CustomPaint(
+    painter: _HighlightPainter(
+      paragraph: paragraph,
+      matches: widget.matches,
+      fill: highlightTint,
+    ),
+    child: Text.rich(widget.text, key: paragraph),
   );
 }
 
 class _HighlightPainter extends CustomPainter {
-  final List<Rect> boxes;
-  _HighlightPainter(this.boxes);
+  final GlobalKey paragraph;
+  final List<TextSelection> matches;
+  final Color fill;
+  _HighlightPainter({
+    required this.paragraph,
+    required this.matches,
+    required this.fill,
+  });
+
   @override
   void paint(Canvas canvas, Size size) {
-    for (final rect in boxes) {
-      canvas.drawRRect(
-        RRect.fromRectAndRadius(rect, const Radius.circular(3)),
-        Paint()..color = const Color(0xfffbece5),
-      );
+    final object = paragraph.currentContext?.findRenderObject();
+    if (object is! RenderParagraph) return;
+    final paint = Paint()..color = fill;
+    for (final selection in matches) {
+      for (final box in object.getBoxesForSelection(selection)) {
+        canvas.drawRRect(
+          RRect.fromRectAndRadius(box.toRect(), const Radius.circular(3)),
+          paint,
+        );
+      }
     }
   }
 
   @override
-  bool shouldRepaint(_HighlightPainter old) => old.boxes != boxes;
+  bool shouldRepaint(_HighlightPainter old) =>
+      old.matches != matches || old.fill != fill;
 }
 
 class CheckStrike extends StatefulWidget {
@@ -1465,7 +1498,9 @@ class MotionPager extends StatefulWidget {
   final AnimationController progress;
   final List<Widget> children;
   final int selected;
-  final ValueChanged<int> onSelected;
+  /// A swipe settled on a page: the tab changed because of the gesture, not
+  /// because someone tapped a destination.
+  final ValueChanged<int> onSettled;
   final ValueChanged<bool>? onDragging;
   final bool reserveEdges;
   final bool externalDriving;
@@ -1481,7 +1516,7 @@ class MotionPager extends StatefulWidget {
     required this.progress,
     required this.children,
     required this.selected,
-    required this.onSelected,
+    required this.onSettled,
     this.onDragging,
     this.reserveEdges = true,
     this.externalDriving = false,
@@ -1582,7 +1617,7 @@ class _MotionPagerState extends State<MotionPager> {
                 ? anchor + v.sign.toInt()
                 : projected.round())
             .clamp(0, last);
-    widget.onSelected(target);
+    widget.onSettled(target);
     if (Motion.reduced(context)) {
       widget.progress.value = target.toDouble();
     } else {

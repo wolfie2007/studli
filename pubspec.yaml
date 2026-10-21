@@ -28,6 +28,7 @@ dependencies:
   http: ^1.6.0
   workmanager: ^0.10.10
   home_widget: ^0.10.0
+  cryptography: ^2.9.0
 dev_dependencies:
   flutter_test:
     sdk: flutter

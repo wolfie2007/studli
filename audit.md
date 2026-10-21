@@ -152,10 +152,11 @@ Status: **Confirmed** (seen on `emulator-5554` and/or in code) · **Needs verifi
 - **Fix:** Hide/dim the nav while the search field has focus (or when `viewInsets.bottom > 0`), and add keyboard-aware bottom padding.
 - **Fixed (Session 36):** The floating chrome steps aside while a text field has focus, so the nav no longer rides above the keyboard and covers the results being typed, and the lists pad themselves past the chrome and past a keyboard the platform reports as an inset. The window is resized for the keyboard on this device rather than reporting an inset, so the focus of a text field is the signal the shell uses. Consequence: switching tabs from the keyboard now needs the keyboard dismissed first; the visual test was updated to match.
 
-#### V7 · Timetable room reads as a countdown · **P2** · Confirmed
+#### V7 · Timetable room reads as a countdown · **P2** · Fixed (Session 37)
 - **Evidence:** `screenshots/audit-timetable.png`, `screenshots/audit-dark-schedule.png` (“D-1 · Lecture”), produced at `lib/features/timetable/timetable_pages.dart:208-212`.
 - **Impact:** “D-1” looks like “day − 1” rather than a room code; the schedule page also shows both the app-bar “Schedule” and heading “Your week.” (`timetable_pages.dart:67, 138`), and today is only marked in a section label, not on the row.
 - **Fix:** Prefix room with “Room ” (and localise), keep a single page title, and give today’s section a subtle container emphasis.
+- **Fixed (Session 37):** A room reads as a place everywhere it appears - "Room D-1", "Room Lab 2" - through one helper (`timetableRoomLabel`) used by the week list, the library strip and the reminders. Today's classes sit on a raised sheet, so the day you are in is the day you can find, and the page keeps one name: the app bar says "Schedule" and the heading carries the voice ("Your week."). Verified on `emulator-5554` and in `test/timetable_week_test.dart`.
 
 #### V8 · Search highlight is a fixed light-theme sticker in dark mode · **P3** · Confirmed (accepted, not a contrast failure)
 - **Evidence:** `screenshots/audit-dark-highlight-zoom.png` (dark ink text on a pale peach `#fbece5` pill over a near-black list) vs `screenshots/audit-search-results.png`.
@@ -210,19 +211,22 @@ Status: **Confirmed** (seen on `emulator-5554` and/or in code) · **Needs verifi
 - **Fix:** Set `application/zip` + `application/octet-stream` for backup picks, or filter in-app with a clear “That isn’t a Studli backup” message.
 - **Fixed (Session 36):** The native restore picker now offers only archive types (zip, x-zip-compressed, octet-stream), and a file that is not a Studli backup is refused in plain words: "That is not a Studli backup. Choose a backup file created by Studli."
 
-#### L7 · Backup archives are unencrypted by design · **P2** · Fixed (Session 36)
+#### L7 · Backup archives are unencrypted by design · **P2** · Fixed (Session 37)
 - **Evidence:** manifest writer stores plain JSON + files (`lib/core/backup_service.dart:110-124, 532-556`); Privacy page states “Backups are local, unencrypted files” (`lib/ui/settings_page.dart:932`).
 - **Impact:** A backup of PDFs and personal notes can be read by anyone with the file.
 - **Fix:** Offer optional passphrase encryption (age/AES-GCM) in the create-backup sheet; keep plain as an explicit, warned default.
 - **Fixed (Session 36), warning half only:** The backup page now states plainly that the archive is not encrypted and who can read it, and the privacy page says the same. The optional passphrase encryption itself is still open: it needs an AEAD dependency and a new container format, which is a product decision rather than a copy fix.
+- **Fixed (Session 37):** The encryption half is closed as well. The decision: **plain stays the default** (a backup nobody can open is worse than one anybody with the file can read) and **encryption is a deliberate switch** on the create-backup page, with the file name saying `-encrypted` and the risk notice changing to match. The container is new (`lib/core/backup_crypto.dart`): a header (magic, version, cipher, salt, base nonce, JSON with the KDF parameters, the size and the chunk count) followed by 1 MiB chunks, each AES-256-GCM encrypted with its own nonce and authenticated with the header and the chunk number as extra data. The key comes from the passphrase through PBKDF2-HMAC-SHA256 (100 000 rounds, a fresh salt per file). The plaintext of the container is the ordinary zip, so a plain and an encrypted backup restore through the same code. Restore asks for the passphrase before it opens anything, and says "That passphrase does not open this backup." when it is wrong. The AEAD is `cryptography` (pure Dart), so the app and the tests use one implementation. Covered by `test/backup_crypto_test.dart` (round trip over more than one chunk, wrong passphrase, changed bytes, changed header, short passphrase, and a service round trip).
 
-#### L8 · Storage totals use two different scopes without saying so · **P3** · Confirmed
+#### L8 · Storage totals use two different scopes without saying so · **P3** · Fixed (Session 37)
 - **Evidence:** `screenshots/audit-dark-settings.png` (“On this phone 622 KB” then “1.9 MB including search data and local working copies”).
 - **Impact:** The larger number implies double storage; the wrap looks cramped.
 - **Fix:** Label both scopes explicitly (“Library files” / “Total with search index & working copies”) or present as two aligned rows.
+- **Fixed (Session 37):** Both numbers are named on the Settings card and on the Storage page: "Library files" (the copies of your PDFs, images and notes) and "With search index and working copies" (everything Studli keeps on this phone). Each number has its own line, so neither wraps. Verified on `emulator-5554` (`screenshots/s37-settings.png`).
 
-#### L9 · `tokens` grow unbounded with no cleanup on item delete? · **P3** · Needs verification
+#### L9 · `tokens` grow unbounded with no cleanup on item delete? · **P3** · Fixed (Session 37)
 - Re-indexing replaces per-page tokens (`lib/core/indexer.dart:151-164`), but deletion paths for `tokens`/`pages` were not exhaustively traced. Recommend verifying cascade/finalisers for the search tables during the fix phase.
+- **Fixed (Session 37):** Traced and closed. The tables do carry `ON DELETE CASCADE` and the database runs with `PRAGMA foreign_keys=ON`, so the rows go with their material - but only when the material row is really deleted, and a deleted material keeps its row for the ten second undo window. The trash was therefore emptied only at the next launch, so a long session kept the text of deleted material in the database. The store now empties the trash when the undo window has closed (`collect()`, called before a list is read) and sweeps any search row whose material is gone (`pruneSearchRows()`), which also covers a library written by a build without the cascade. Covered by `test/library_states_test.dart`.
 
 ---
 
@@ -252,10 +256,11 @@ Status: **Confirmed** (seen on `emulator-5554` and/or in code) · **Needs verifi
 - **Fix:** Either drop tab haptics or update the vocabulary; if kept, only on committed tab change, never per boundary during a drag.
 - **Fixed (Session 35):** Tab haptics were dropped entirely — neither the tab press nor the drag boundary ticks, matching the documented vocabulary. The lens motion is the feedback.
 
-#### M5 · Modal sheets are nearly indistinguishable from pages in dark mode · **P3** · Confirmed
+#### M5 · Modal sheets are nearly indistinguishable from pages in dark mode · **P3** · Fixed (Session 37)
 - **Evidence:** `screenshots/audit-large-text-library.png` (Classroom sheet over Settings; scrim invisible on `#201f1d`).
 - **Impact:** Users lose the sense of a dismissible layer.
 - **Fix:** Use a slightly lifted sheet surface plus a visible scrim/handle in dark mode.
+- **Fixed (Session 37):** In dark mode a sheet (and a dialog) now sits on its own step above the page (`#2c2a27` on `#201f1d`) and the scrim behind it is strong enough to read as a layer you can dismiss. The light theme keeps the plain paper sheet. Verified on `emulator-5554` (`screenshots/s37-sheet.png`, `screenshots/s37-discard2.png`) and in `test/theme_test.dart`.
 
 #### M6 · Note editor “Back” commits and “Done” commits — no discard path · **P2** · Fixed (Session 36)
 - **Evidence:** `back()` persists the draft and saves the note when non-empty (`lib/ui/note_editor.dart:398-422`); `save()` does the same plus validation (`:432-460`); the app bar shows both a back arrow and “Done” (`:1194-1209`).
@@ -287,15 +292,17 @@ Status: **Confirmed** (seen on `emulator-5554` and/or in code) · **Needs verifi
 - **Fix:** Add a star toggle and an overflow/“…” (or reuse `MaterialRow` actions) to result headers; long-press can remain as an accelerator.
 - **Fixed (Session 36):** Every search result carries its own actions: a star toggle and an overflow button, both with their own labels for TalkBack. The long-press accelerator stays.
 
-#### U3 · Empty states are inconsistent across panes · **P2** · Confirmed
+#### U3 · Empty states are inconsistent across panes · **P2** · Fixed (Session 37)
 - **Evidence:** Search has a rich empty state (`search_page.dart:559-595`); All Subjects has none (`library_shell.dart:1630-1647`); Favorites filtered to zero shows the *unfiltered* “Keep the useful ones close / Star a file…” message with no clear button (`library_shell.dart:2245-2258`).
 - **Impact:** The same “no results” situation yields three different experiences.
 - **Fix:** One `EmptyState` pattern with query, reason and a reset action; distinguish “nothing yet” from “nothing matched”.
+- **Fixed (Session 37):** There is one empty state now. It carries the reason (`nothing yet`, `nothing matched`, `failed`), names the query when there is one, and offers the way back: a "Clear search" button, a "Show all types" button, or a "Create a subject" / "Add material" invitation when nothing has arrived yet. The Favorites pane says which of its three situations it is in - nothing saved, a search that hid everything, or a type filter that hid everything - instead of showing the "star a file" invitation while a filter is active. Search, All Subjects, the subject page, the reader, the Classroom and the timetable all use the same shape. Verified on `emulator-5554` (`screenshots/s37-fav3.png`, `screenshots/s37-fav4.png`) and in `test/library_states_test.dart`.
 
-#### U4 · Note toolbar is icon-only and mixes metaphors · **P3** · Confirmed
+#### U4 · Note toolbar is icon-only and mixes metaphors · **P3** · Fixed (Session 37)
 - **Evidence:** `screenshots/audit-note-editor.png`; toolbar at `lib/ui/note_editor.dart:1098-1131` (text, checklist, marker, image, and a rotated arrow whose tooltip is “Hide keyboard”), while an “Edit note text” pill sits in the body (`:290-318`).
 - **Impact:** Two entry points for text editing and one obscure icon; no visible labels on touch.
 - **Fix:** Keep a consistent 3-4 icon tool dock with familiar glyphs, fold “Edit note text” into the toolbar, and use a real keyboard-dismiss icon/semantics.
+- **Fixed (Session 37):** The tool dock is four tools with one meaning each - write, style, highlight, image - and the body's "Edit note text" pill is gone, so there is one way into the text. The checklist block lives in the style sheet next to the other blocks, so the separate checklist tool is no longer needed. The keyboard is put away with a word: while a text field holds the focus, the app bar says "Hide keyboard" (the focus, not the window inset, is the signal on this platform - V6). Verified on `emulator-5554` (`screenshots/s37-note3.png`) and in `test/note_editor_test.dart`.
 
 #### U5 · Large text and tablet render acceptably; sheet can feel oversized · **P3** · Needs verification
 - At `font_scale 1.3` Settings/Subject/Sheet content wraps without clipping (`screenshots/audit-large-text-library.png`); at 1280x800@200 the sheet is a 512 dp full-height card (`screenshots/audit-tablet.png`). Book shelf collapses to `ListTile` rows above the text-scale threshold (`subject_book.dart:21-59`) — good. Landscape could not be tested (emulator stayed portrait; app has no orientation lock in `AndroidManifest.xml`). Re-verify on a real tablet and in landscape.
@@ -325,10 +332,11 @@ Status: **Confirmed** (seen on `emulator-5554` and/or in code) · **Needs verifi
 - **Evidence:** Class reminders use a custom chime (`android/.../ClassReminder.kt:226-238`); backup reminders create a channel without a defined sound (`BackupReminder.kt:20`); there is no in-app notification preview or quiet-hours control; onboarding asks for notification permission at step 5 before any value.
 - **Fix:** Unify notification channels/sounds (see S2), allow “Remind me every 1/3/6 months”, and defer the OS permission ask to the moment reminders are enabled.
 
-#### X5 · Reader resume/continue affordance is thin · **P2** · Recommendation
+#### X5 · Reader resume/continue affordance is thin · **P2** · Fixed (Session 37)
 - **Evidence:** `store.setSetting('resumeItem', …)` is written on reader back (`lib/ui/reader_page.dart:448-452`) and the library restores the last subject; there is no “Continue reading” card.
 - **Impact:** A study app’s strongest habit loop (resume the last page) is invisible.
 - **Fix:** Surface a dismissible “Continue · title · page 12 of 40” row in the Library header (it already hosts `TimetableStrip`), and optionally a home-screen widget for last item.
+- **Fixed (Session 37):** The Library header now carries the row: "Continue · <title> · page 12 of 40", with a dismiss button that puts it away for good. It follows a pointer of its own (`continueItem`), because the launch-time pointer (`resumeItem`) is spent as soon as the reader is closed; dismissing the card clears both, so the app stops reopening that file as well. The title gives way before the page number, so the place in the document is always readable. Verified on `emulator-5554` (`screenshots/s37-library2.png`) and in `test/library_states_test.dart`. The optional home-screen widget is still open.
 
 #### X6 · Onboarding is long and asks for advanced setup before first value · **P3** · Recommendation
 - **Evidence:** 8 steps: 4 intro slides → file pick → notifications → Classroom → subjects/profile (`lib/ui/onboarding.dart:65-146, 235-416`).
@@ -363,12 +371,14 @@ Status: **Confirmed** (seen on `emulator-5554` and/or in code) · **Needs verifi
 - **Fix:** Pick one noun for a library row (“item” or “material”) and reserve “file” for the original on disk; update every string with the terminology sweep.
 - **Fixed (Session 36):** One noun per library row. A row is a **material**; a **file** is the original on disk. The rule is documented on `MaterialItem`, and the strings across the shell, the subject book, the import page, the reader, the search page, the settings and Classroom now follow it.
 
-#### C2 · Same-tab navigation behaviour differs per tab · **P2**
+#### C2 · Same-tab navigation behaviour differs per tab · **P2** · Fixed (Session 37)
 - On Search/Favorites/Settings a second tap scrolls to top (`select()` at `library_shell.dart:451-458`); on Library it does nothing (M1). Also nav `onSelected` for the pager uses `commit`, while the bar uses `select` (`library_shell.dart:563, 638`) — two different meanings for one widget.
 - **Fix:** One contract: reselect = go up if the tab has a stack, else scroll to top.
+- **Fixed (Session 37):** One rule for every tab, and one name for each event. The shell now has three clearly named handlers: `tapTab` (a person tapped a destination - the tab you are on goes up: the Library pops back to the shelf, every other tab scrolls back to the top), `goToTab` (a link or a jump switched tabs) and `showTab` (the tab changed, so a swipe settled or a drag ended). The widgets say the same thing: `StudliNav.onTap` and `MotionPager.onSettled` replace two different `onSelected` callbacks that meant different things. Verified in `test/navigation_test.dart` (a flat tab scrolls back to the top, the Library pops back to the shelf).
 
-#### C3 · Titles are duplicated or inconsistent between app bar and page heading · **P3** · Confirmed
+#### C3 · Titles are duplicated or inconsistent between app bar and page heading · **P3** · Fixed (Session 37)
 - “Schedule” / “Your week.” (`timetable_pages.dart:67, 138`), “Local backup” / “Keep a spare copy.” (`backup_pages.dart:525, 190`), “Settings” heading under a “Settings” surface, “About” / “A little about Studli.” Acceptable as a voice choice, but the timetable duplication reads as an error; standardise which surfaces get both.
+- **Fixed (Session 37):** The rule is written down and the one page that broke it is fixed. A page has one name: the app bar carries it in small type ("Schedule", "Storage", "About"), and the big heading in the body carries the app's voice ("Your week.", "Space on this phone.", "A little about Studli.") and never repeats it. The schedule page's error state said "Schedule" under an app bar that already said "Schedule"; it now says "Your week.". The rule lives on `PageHeading` so the next page follows it.
 
 #### C4 · Error vocabulary and colours · **P2** · Fixed (Session 36)
 - `error = fg` (U1) plus the generic reader banner (L4) means “damaged” is used for unrelated failures. Consolidate on a small error taxonomy: permission, password, unsupported, missing, corrupt, network, with one visual style.
@@ -378,8 +388,9 @@ Status: **Confirmed** (seen on `emulator-5554` and/or in code) · **Needs verifi
 - Ink covers (V1), search highlight (V8), launch window (V9), and sheet scrim (M5). Everything else sampled (library, subject, settings, reader chrome, nav pill, sheets) held up in both themes at `screenshots/audit-dark-*`.
 - **Fixed (Session 36):** The parity sweep is done. The snack bar and the other inverse surfaces follow the theme instead of staying on the light-mode ink, the launch window follows the app appearance (V9), and the error tone is defined once for both themes (U1). V8 stays accepted as it is.
 
-#### C6 · Feedback vocabulary differs from documentation · **P3**
+#### C6 · Feedback vocabulary differs from documentation · **P3** · Fixed (Session 37)
 - `motion.dart:128-130` promises restraint; nav and timetable buzz frequently (M4, H2). Reconcile code and doc.
+- **Fixed (Session 37):** With M4 (no tab buzzes) and H3 (every buzz goes through `Haptics`, gated by the user's switch alone) closed, the code and the promise finally agree. The vocabulary in `motion.dart` now names its six moments - tick, lift, settle, favourite, selection, failure - and says plainly that frequent actions stay silent, which is what the app does. The timetable's day and time pickers are the one place a selection buzzes, and that is a deliberate selection, not a tap.
 
 ---
 
@@ -456,12 +467,12 @@ Status: **Confirmed** (seen on `emulator-5554` and/or in code) · **Needs verifi
 - **Fix:** Persist a content hash per material at import/index time, query those hashes, and only hash the candidates whose sizes match.
 - **Fixed (Session 36):** Each material keeps the hash Google Drive reports (schema v7), computed once at import. A preview reads the stored hashes and only hashes the files whose size could still match, caching the result, so the latency no longer grows with the size of the library.
 
-**CS4 - Large Google Docs/Slides and admin-blocked files have no specific handling - P3 - Confirmed (code; export limit not live-tested).**
+**CS4 - Large Google Docs/Slides and admin-blocked files have no specific handling - P3 - Fixed (Session 37).**
 - **Evidence:** Google Docs/Slides are exported as PDF through `files.export` (`google_classroom_clients.dart:262-267`); Drive caps that export at 10 MB. The service maps any error whose text contains `export` or `download` to `unavailable` (`sync_service.dart:163-171`). A 403 is retried only when the message contains `rate` (`sync_engine.dart:83-85`); an admin-blocked 403 is otherwise surfaced raw.
 - **Impact:** A large Slides deck or a Workspace admin block gets a generic "Google Drive does not allow this file to be downloaded" row with no next step (open in Drive, ask admin).
 - **Fix:** Pre-check Google-native sizes/limits, and map 403 `insufficientPermissions`/`adminPolicy` to an actionable message.
-
-**Coverage note:** PPTX is still unsupported (only PDF/PNG/JPEG/WebP plus Google Docs/Slides-as-PDF are downloaded); the existing test suite asserts the same for DOCX. That is a product limitation, not a regression.
+- **Fixed (Session 37):** Drive's own reason is now read out of the error body and named (`lib/features/classroom_sync/drive_failures.dart`): a document too large to export, a school that blocks downloads, a missing permission, a file that is gone, a rate limit, a service failure. Each one has a sentence that says what to do next ("Ask your teacher for a copy you can keep"), the failed row says it instead of a raw JSON body, and only a rate limit or a service failure is retried - a block would say the same thing next time. The size pre-check was **not** done on purpose: Drive reports the size of the source document, not of the exported PDF, so the export cap cannot be checked before the export; the refusal is mapped instead. Covered by `test/drive_failures_test.dart`.
+- **Coverage note:** PPTX is still unsupported (only PDF/PNG/JPEG/WebP plus Google Docs/Slides-as-PDF are downloaded); the existing test suite asserts the same for DOCX. That is a product limitation, not a regression.
 
 #### G2 - Class reminders (native alarm path)
 
@@ -491,8 +502,9 @@ Status: **Confirmed** (seen on `emulator-5554` and/or in code) · **Needs verifi
 - In-app search for `mitochondrial27` returned `studli-real-40p`, page 27 (`screenshots/audit-g3-search-real.png`). Search for `scannedquokka3` returned `studli-scanned-6p`, page 3, proving ML Kit OCR text is indexed and searchable (`screenshots/audit-g3-search-scanned.png`).
 - The pre-existing 1,000-page fixture remains complete; page rows and the active DB generation matched the UI.
 
-**IM2 - Search highlight drops trailing digits - P3 - Confirmed (device).**
+**IM2 - Search highlight drops trailing digits - P3 - Fixed (Session 37).**
 - Query `scannedquokka3` returns the right page, but the orange highlight covers only `scannedquokka`; the final `3` is unhighlighted (`screenshots/audit-g3-search-scanned.png`). The token row itself is correct (`tokens` contains `scannedquokka3`), so this is a highlighter range bug rather than an index bug.
+- **Fixed (Session 37):** Root cause found and fixed. The marker was measured with a `TextPainter` of its own, but the words are drawn by a `RichText`: the two lay the text out differently (the rendered text carries the ambient letter spacing, the standalone painter does not), so the line breaks drifted and the box for a match that ended at a line end stopped short - the last characters fell outside the marker, where the ink-coloured letters were invisible on the dark surface. The marker is now measured on the paragraph that draws the words (`HighlightSweep` reads the boxes from its `RenderParagraph`), so the marker and the text can never disagree. Verified on `emulator-5554` (`screenshots/s37-search2.png`: the marker now covers `scannedquokka3`, trailing digit included) and in `test/highlight_test.dart`, which also pins the old short measurement.
 
 **IM3 - Not exercised:** batch import of the 150-file fixture set and files above the 10 MB export threshold; those remain harness-only assets.
 
@@ -506,9 +518,10 @@ Status: **Confirmed** (seen on `emulator-5554` and/or in code) · **Needs verifi
 - **Interpretation:** The emulator GPU and the ~20 ms baseline dominate; the blur is not provably the bottleneck here, and no real-device claim can be made from these numbers. The lite path is a legitimate escape hatch, but it should not be advertised as a measured speed-up.
 - **Recommendation:** Keep the manual switch, and only add auto-lite after profiling a low-end physical device.
 
-**NB2 - The integration test targets a key that no longer exists - P3 - Confirmed (code).**
+**NB2 - The integration test targets a key that no longer exists - P3 - Fixed (Session 37).**
 - `integration_test/accessibility_motion_test.dart:43,50,75` call `find.byKey(const ValueKey('nav-0'))`; `nav_bar.dart` only defines `ValueKey('tabs')` and `ValueKey('selection')` (`nav_bar.dart:628-634`). The test also assumes native TalkBack and font scale 2.0 are already enabled. It is excluded from `flutter test`, so the suite stays green while this test is stale.
 - **Fix:** Use the semantics label or add a stable key to the nav destinations, and set up the accessibility preconditions in the test.
+- **Fixed (Session 37):** The nav destinations carry a stable key each (`nav-0` … `nav-3`), so the test points at a tab instead of guessing at the semantics tree. The test now sets up its own preconditions - it turns native navigation on and the font scale to 2.0 through the platform dispatcher and clears them again afterwards - instead of hoping the device is already in that state. The suite's own check for the four destinations moved to the same key (`test/navigation_test.dart`).
 
 #### G5 - TalkBack, hit targets, contrast, large text
 
@@ -521,9 +534,10 @@ Status: **Confirmed** (seen on `emulator-5554` and/or in code) · **Needs verifi
 - **Fix:** Keep the header as text/heading semantics, and leave `Add material` only on the real button (or exclude the inner action from the header label).
 - **Fixed (Session 36):** The giant header button is gone: the subject header is a plain heading (a `Semantics` header) and "Add material" is announced once, on the real button. Verified with a uiautomator dump of the subject page.
 
-**AX3 - Light-mode muted text on raised containers is 4.30:1 - P3 - Confirmed (computed from tokens).**
+**AX3 - Light-mode muted text on raised containers is 4.30:1 - P3 - Fixed (Session 37).**
 - `onSurfaceVariant` `#77746f` on `surfaceContainerHighest` `#f7f6f2` is 4.30:1 (`design.dart:29,43-45`), below AA 4.5:1 for normal text. It affects hints such as "Search this subject" in light mode. The same muted color on paper is 4.62:1 (pass), and all dark-mode text pairs pass (6.29-14.61:1).
 - **Fix:** Darken the light muted token slightly (or use `onSurface` for hint text at normal size).
+- **Fixed (Session 37):** The light muted tone is now `#6f6c65`: 4.84:1 on the raised container and 5.20:1 on paper, so a hint on a field is readable in both. The dark tone was already clear and was left alone. The contrast is computed from the theme tokens in `test/theme_test.dart`, so the token cannot drift back below AA unnoticed.
 
 **AX4 - 200% text survives without clipping - Pass with expected truncation.**
 - At `font_scale 2.0` the nav labels, tabs, search field, and header remain readable; long material titles ellipsize (`studli-scanned-...`) and metadata wraps. The floating nav overlays the last visible row, but the list scrolls, so this is the documented floating-chrome trade-off, not new clipping (`screenshots/audit-g5-font200.png`).
@@ -547,7 +561,7 @@ Status: **Confirmed** (seen on `emulator-5554` and/or in code) · **Needs verifi
 
 ## Priority fix plan
 
-**Progress:** Session 35 closed 13 items - M1, V1, V2, V3, V4, L4, L1, L2, H3, M2, M3, M4, TR2. Session 36 closed 22 more - U1, C4, L3, X7, V6, U2, C1, X1, M6, X3, L6, V5, L7 (warning half), BK1, AX2, TR1, CS1, CS2, CS3, L5, C5, V9. Each closed item is marked **Fixed (Session 35)** or **Fixed (Session 36)** in its section with a note on what shipped. Everything below is still open.
+**Progress:** Session 35 closed 13 items - M1, V1, V2, V3, V4, L4, L1, L2, H3, M2, M3, M4, TR2. Session 36 closed 22 more - U1, C4, L3, X7, V6, U2, C1, X1, M6, X3, L6, V5, L7 (warning half), BK1, AX2, TR1, CS1, CS2, CS3, L5, C5, V9. Session 37 closed 15 more - U3, C2, V7, X5, L7 (the encryption half), AX3, L8, L9, M5, U4, IM2, NB2, CS4, C3, C6. Each closed item is marked **Fixed (Session 35)**, **Fixed (Session 36)** or **Fixed (Session 37)** in its section with a note on what shipped. Everything below is still open.
 
 ### P0 — none found
 No crash, data-loss or total-blocker defect was reproduced. Restore/replace is guarded by a confirmation and archive validation (`backup_service.dart:635-695`), and failed flows retain the original library.
@@ -567,7 +581,7 @@ No crash, data-loss or total-blocker defect was reproduced. Restore/replace is g
 1. ~~**V4/V3** remove duplicate add + redundant “View all”.~~ **Done (Session 35), with a documented deviation on V3.**
 2. ~~**U1/C4** destructive + error semantics.~~ **Done (Session 36).**
 3. ~~**U2** search result actions.~~ **Done (Session 36).** **X1** global capture entry point: **Done (Session 36).** **X2** camera scan: still open (needs the platform camera).
-4. ~~**L6** restore picker filter.~~ **Done (Session 36).** ~~**V5** backup-page risks and layout.~~ **Done (Session 36).** **L7** optional passphrase encryption: warning half **Done (Session 36)**, the encryption itself still open (needs an AEAD dependency and a new container format).
+4. ~~**L6** restore picker filter.~~ **Done (Session 36).** ~~**V5** backup-page risks and layout.~~ **Done (Session 36).** **L7** optional passphrase encryption: warning half **Done (Session 36)**, the encryption itself **Done (Session 37)** (AES-256-GCM container; plain stays the default).
 5. ~~**L3/X7** index status split (queued vs failed) with retry.~~ **Done (Session 36).**
 6. ~~**M2/M3** single haptic per checkbox/drag; add row-tap feedback.~~ **Done (Session 35).**
 7. ~~**M6** note-editor commit model.~~ **Done (Session 36).**
@@ -580,11 +594,15 @@ No crash, data-loss or total-blocker defect was reproduced. Restore/replace is g
 14. ~~**TR1** recompute reminder epochs on TIMEZONE_CHANGED (or store wall-clock fields).~~ **Done (Session 36).**
 15. ~~**AX2** remove the giant header-button semantics that repeats the add action.~~ **Done (Session 36).**
 16. ~~**BK1** state clearly that platform backup/transfer is off and only the in-app archive exists.~~ **Done (Session 36).**
+17. ~~**U3** one empty-state pattern (query, reason, reset).~~ **Done (Session 37).**
+18. ~~**C2** one reselect contract across the tabs.~~ **Done (Session 37).**
+19. ~~**V7** room reads as a place, one page title, today is lifted.~~ **Done (Session 37).**
+20. ~~**X5** continue-reading row in the Library header.~~ **Done (Session 37)** (the optional home-screen widget is still open).
 
 ### P3 — polish backlog
-V7, V8, ~~V9~~ **(done, Session 36, with the platform-splash limit recorded)**, ~~L5~~ **(done, Session 36)**, L8, L9, ~~M4~~ **(done, Session 35)**, M5, M7, U3, U4, X4, X6, X8, C3, C6, S2/S3 implementation.
+~~V7~~ **(done, Session 37)**, V8, ~~V9~~ **(done, Session 36, with the platform-splash limit recorded)**, ~~L5~~ **(done, Session 36)**, ~~L8~~ **(done, Session 37)**, ~~L9~~ **(done, Session 37)**, ~~M4~~ **(done, Session 35)**, ~~M5~~ **(done, Session 37)**, M7, ~~U3~~ **(done, Session 37)**, ~~U4~~ **(done, Session 37)**, X4, X6, X8, ~~C3~~ **(done, Session 37)**, ~~C6~~ **(done, Session 37)**, S2/S3 implementation.
 
-Second pass: **CS4** (specific export/admin messages), **NB2** (stale `nav-0` integration test), **AX3** (light muted text 4.30:1), **IM2** (highlight drops trailing digits). Add **NB1** auto-lite only after profiling a low-end physical device.
+Second pass: ~~**CS4**~~ **(done, Session 37)**, ~~**NB2**~~ **(done, Session 37)**, ~~**AX3**~~ **(done, Session 37)**, ~~**IM2**~~ **(done, Session 37)**. Add **NB1** auto-lite only after profiling a low-end physical device.
 
 **Suggested sequencing rationale:** fix interaction dead-ends and dark-mode/reader correctness first (M1, V1, V2, L4) because they undermine trust in existing features; then performance (L1, L2) before adding capture features (X1, X2) that will increase library size and make the search/render costs worse.
 

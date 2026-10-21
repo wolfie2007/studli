@@ -10,6 +10,7 @@ import '../../core/library_store.dart';
 import '../../core/models.dart';
 import '../../core/platform_bridge.dart';
 import 'classroom_models.dart';
+import 'drive_failures.dart';
 import 'google_classroom_clients.dart';
 import 'sync_engine.dart';
 import 'sync_repository.dart';
@@ -166,13 +167,19 @@ class ClassroomSyncService {
         rethrow;
       } catch (error) {
         failures++;
-        final unavailable =
-            error.toString().toLowerCase().contains('export') ||
-            error.toString().toLowerCase().contains('download');
+        // Drive's own reason is turned into a sentence the student can act
+        // on: a blocked download, an oversized export and a missing file are
+        // three different problems with three different answers (CS4).
+        final kind = classifyDriveFailure(error);
+        final permanent =
+            kind == DriveFailureKind.exportTooLarge ||
+            kind == DriveFailureKind.adminBlocked ||
+            kind == DriveFailureKind.noPermission ||
+            kind == DriveFailureKind.missing;
         await repository.setItemStatus(
           item,
-          unavailable ? RemoteItemStatus.unavailable : RemoteItemStatus.failed,
-          error: error.toString(),
+          permanent ? RemoteItemStatus.unavailable : RemoteItemStatus.failed,
+          error: driveFailureMessage(kind, title: item.title),
         );
       } finally {
         completed++;

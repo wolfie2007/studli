@@ -34,6 +34,13 @@ String timetableMinutesLabel(int minutes) =>
     '${(minutes ~/ 60).toString().padLeft(2, '0')}:'
     '${(minutes % 60).toString().padLeft(2, '0')}';
 
+/// A room reads as a place, not as a countdown.
+///
+/// "D-1" on its own looks like "day minus one"; "Room D-1" is unambiguous
+/// wherever the code lands (V7).
+String timetableRoomLabel(String room) =>
+    room.isEmpty ? 'Room not set' : 'Room $room';
+
 /// Wall-clock label like `1:05 pm`, for notifications and the schedule list.
 String timetableClockLabel(int minutes) {
   final hour24 = minutes ~/ 60;
@@ -68,7 +75,7 @@ class TimetableClass {
   String get weeks => data['weeks'] as String? ?? 'all';
   String get startLabel => timetableMinutesLabel(startMin);
   String get endLabel => timetableMinutesLabel(endMin);
-  String get roomLabel => room.isEmpty ? 'Room not set' : room;
+  String get roomLabel => timetableRoomLabel(room);
 }
 
 class TimetableOverride {
@@ -113,7 +120,7 @@ class TimetableOccurrence {
   });
   String get startLabel => timetableMinutesLabel(startMin);
   String get endLabel => timetableMinutesLabel(endMin);
-  String get roomLabel => room.isEmpty ? 'Room not set' : room;
+  String get roomLabel => timetableRoomLabel(room);
   bool get roomMissing => room.isEmpty;
 }
 

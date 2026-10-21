@@ -525,7 +525,7 @@ class SearchPageState extends State<SearchPage> {
           child: LinearProgressIndicator(minHeight: 2),
         ),
       if (error != null)
-        EmptyState(
+        EmptyState.failed(
           title: 'Search could not finish.',
           body: error!,
           action: PressScale(
@@ -573,7 +573,7 @@ class SearchPageState extends State<SearchPage> {
                   ),
           )
         else
-          const EmptyState(
+          const EmptyState.notYet(
             title: 'Remember the idea,\nnot the filename.',
             body:
                 'Search titles, notes, PDF text and text in images. Partial words and small typos work too.',
@@ -624,8 +624,9 @@ class SearchPageState extends State<SearchPage> {
             ),
           ),
         if (!loading && results.hits.isEmpty)
-          EmptyState(
-            title: 'Nothing found for “${query.text}”.',
+          EmptyState.noMatch(
+            query: query.text.trim(),
+            title: 'Nothing found for “${query.text.trim()}”.',
             body: indexStatus.hasFailures
                 ? 'Some content could not be indexed. Retry it, then search again.'
                 : indexStatus.busy
@@ -635,23 +636,21 @@ class SearchPageState extends State<SearchPage> {
                 : favorites || type != null || days > 0 || custom != null
                 ? 'Try clearing filters or another word.'
                 : 'Try a shorter word, a different phrase, or a title.',
-            icon: Sketch.search,
-            action: PressScale(
-              child: TextButton(
-                onPressed: () {
-                  setState(() {
-                    type = null;
-                    subjectId = null;
-                    favorites = false;
-                    days = 0;
-                    custom = null;
-                  });
-                  focusSearch();
-                  run();
-                },
-                child: const Text('Clear filters and edit search'),
-              ),
-            ),
+            resetLabel:
+                favorites || type != null || days > 0 || custom != null
+                ? 'Clear filters and edit search'
+                : 'Edit search',
+            onReset: () {
+              setState(() {
+                type = null;
+                subjectId = null;
+                favorites = false;
+                days = 0;
+                custom = null;
+              });
+              focusSearch();
+              run();
+            },
           ),
         if (results.hits.isNotEmpty)
           FadeIn(

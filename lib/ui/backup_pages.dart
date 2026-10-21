@@ -7,6 +7,7 @@ import '../core/library_store.dart';
 import '../core/models.dart';
 import '../core/app_failure.dart';
 import '../core/backup_service.dart';
+import '../core/backup_crypto.dart';
 import '../core/platform_bridge.dart';
 import 'design.dart';
 import 'import_page.dart';
@@ -21,6 +22,10 @@ class CreateBackupPage extends StatefulWidget {
 
 class _CreateBackupPageState extends State<CreateBackupPage> {
   bool busy = false, saved = false;
+  bool encrypt = false;
+  final passphrase = TextEditingController();
+  final confirmation = TextEditingController();
+  String? passphraseError;
   int packagingItem = 0, packagingTotal = 0;
   Timer? packagingClock;
   File? backup;
@@ -34,6 +39,8 @@ class _CreateBackupPageState extends State<CreateBackupPage> {
 
   @override
   void dispose() {
+    passphrase.dispose();
+    confirmation.dispose();
     // An in-flight native save/share still needs its source. Its finally owns
     // cleanup if this route is removed while the operation is pending.
     if (!busy) unawaited(discardBackup());
@@ -41,11 +48,29 @@ class _CreateBackupPageState extends State<CreateBackupPage> {
     super.dispose();
   }
 
+  /// The passphrase, when the two fields agree and it is long enough.
+  String? get usablePassphrase {
+    if (!encrypt) return null;
+    final value = passphrase.text;
+    if (value.length < backupMinPassphraseLength) return null;
+    if (value != confirmation.text) return null;
+    return value;
+  }
+
   Future<void> create() async {
     if (busy) return;
+    if (encrypt && usablePassphrase == null) {
+      setState(() {
+        passphraseError = passphrase.text != confirmation.text
+            ? 'The two passphrases do not match.'
+            : 'Use at least eight characters.';
+      });
+      return;
+    }
     setState(() {
       busy = true;
       error = null;
+      passphraseError = null;
     });
     try {
       packagingTotal = await widget.store.count();
@@ -56,7 +81,10 @@ class _CreateBackupPageState extends State<CreateBackupPage> {
           setState(() => packagingItem++);
         }
       });
-      backup ??= await BackupService(widget.store).export(full: false);
+      backup ??= await BackupService(widget.store).export(
+        full: false,
+        passphrase: usablePassphrase,
+      );
       if (!mounted) return;
       final ok = await PlatformBridge.save(
         backup!.path,
@@ -213,9 +241,12 @@ class _CreateBackupPageState extends State<CreateBackupPage> {
                 // The risks of this one safety net, said plainly (V5/L7/BK1).
                 _BackupNotice(
                   icon: Sketch.private,
-                  title: 'The backup file is not encrypted.',
-                  body:
-                      'Anyone who opens the file can read your notes and PDFs. Keep it somewhere only you can reach.',
+                  title: encrypt
+                      ? 'The backup file is encrypted.'
+                      : 'The backup file is not encrypted.',
+                  body: encrypt
+                      ? 'Only your passphrase opens it. Studli cannot recover it for you, so a forgotten passphrase means the file stays closed.'
+                      : 'Anyone who opens the file can read your notes and PDFs. Keep it somewhere only you can reach.',
                 ),
                 const SizedBox(height: 12),
                 _BackupNotice(
@@ -224,6 +255,41 @@ class _CreateBackupPageState extends State<CreateBackupPage> {
                   body:
                       'Studli is never copied by the system, so a lost or replaced phone loses the library unless you make a backup here.',
                 ),
+                const SizedBox(height: 20),
+                _PassphraseSwitch(
+                  value: encrypt,
+                  busy: busy,
+                  onChanged: (value) => setState(() {
+                    encrypt = value;
+                    passphraseError = null;
+                  }),
+                ),
+                if (encrypt) ...[
+                  const SizedBox(height: 12),
+                  TextField(
+                    controller: passphrase,
+                    obscureText: true,
+                    enabled: !busy,
+                    autocorrect: false,
+                    decoration: InputDecoration(
+                      labelText: 'Passphrase',
+                      helperText: 'At least eight characters.',
+                      errorText: passphraseError,
+                    ),
+                    onChanged: (_) => setState(() => passphraseError = null),
+                  ),
+                  const SizedBox(height: 10),
+                  TextField(
+                    controller: confirmation,
+                    obscureText: true,
+                    enabled: !busy,
+                    autocorrect: false,
+                    decoration: const InputDecoration(
+                      labelText: 'Repeat the passphrase',
+                    ),
+                    onChanged: (_) => setState(() => passphraseError = null),
+                  ),
+                ],
                 if (error != null) ...[
                   const SizedBox(height: 20),
                   FailureNotice(
@@ -278,6 +344,63 @@ class _CreateBackupPageState extends State<CreateBackupPage> {
                 ),
               ),
             ),
+    ),
+  );
+}
+
+/// The switch that turns passphrase encryption on.
+///
+/// Plain stays the default: a backup nobody can open is worse than one that
+/// is only readable by the people who should read it. The switch is here so
+/// the choice is deliberate (L7).
+class _PassphraseSwitch extends StatelessWidget {
+  final bool value;
+  final bool busy;
+  final ValueChanged<bool> onChanged;
+  const _PassphraseSwitch({
+    required this.value,
+    required this.busy,
+    required this.onChanged,
+  });
+
+  @override
+  Widget build(BuildContext context) => PressScale(
+    child: InkWell(
+      onTap: busy ? null : () => onChanged(!value),
+      borderRadius: BorderRadius.circular(16),
+      child: Container(
+        padding: const EdgeInsets.fromLTRB(16, 6, 8, 6),
+        decoration: BoxDecoration(
+          borderRadius: BorderRadius.circular(16),
+          border: Border.all(color: Theme.of(context).colorScheme.outline),
+        ),
+        child: Row(
+          children: [
+            const SketchIcon(Sketch.private, size: 20),
+            const SizedBox(width: 12),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    'Protect with a passphrase',
+                    style: Theme.of(context).textTheme.titleMedium,
+                  ),
+                  const SizedBox(height: 2),
+                  Text(
+                    'The file is encrypted before it is saved. You will need the passphrase to restore it.',
+                    style: Theme.of(context).textTheme.bodyMedium,
+                  ),
+                ],
+              ),
+            ),
+            Switch(
+              value: value,
+              onChanged: busy ? null : onChanged,
+            ),
+          ],
+        ),
+      ),
     ),
   );
 }
@@ -397,7 +520,9 @@ class _RestoreBackupPageState extends State<RestoreBackupPage> {
       replace = false,
       useProfile = false,
       importConflicts = false,
-      keepDuplicates = false;
+      keepDuplicates = false,
+      encrypted = false;
+  final passphrase = TextEditingController();
   AppFailure? error;
   Map<String, int>? result;
   int existing = 0, progress = 0;
@@ -408,8 +533,28 @@ class _RestoreBackupPageState extends State<RestoreBackupPage> {
     inspect();
   }
 
+  @override
+  void dispose() {
+    passphrase.dispose();
+    preview?.dispose();
+    PlatformBridge.clearIncoming([widget.source.path]).catchError((_) {});
+    super.dispose();
+  }
+
+  /// Looks at the file first: an encrypted backup needs its passphrase before
+  /// anything can be read (L7).
   Future<void> inspect() async {
     try {
+      final sealed = await BackupService.isEncrypted(widget.source);
+      if (sealed) {
+        if (mounted) {
+          setState(() {
+            encrypted = true;
+            busy = false;
+          });
+        }
+        return;
+      }
       final found = await BackupService(widget.store).inspect(widget.source);
       final count = await widget.store.count();
       if (mounted) {
@@ -427,11 +572,31 @@ class _RestoreBackupPageState extends State<RestoreBackupPage> {
     }
   }
 
-  @override
-  void dispose() {
-    preview?.dispose();
-    PlatformBridge.clearIncoming([widget.source.path]).catchError((_) {});
-    super.dispose();
+  /// Opens an encrypted backup with the passphrase that was typed.
+  Future<void> unlock() async {
+    if (busy) return;
+    setState(() {
+      busy = true;
+      error = null;
+    });
+    try {
+      final found = await BackupService(
+        widget.store,
+      ).inspect(widget.source, passphrase: passphrase.text);
+      final count = await widget.store.count();
+      if (mounted) {
+        setState(() {
+          preview = found;
+          existing = count;
+        });
+      } else {
+        await found.dispose();
+      }
+    } catch (e) {
+      if (mounted) setState(() => error = AppFailure.from(e));
+    } finally {
+      if (mounted) setState(() => busy = false);
+    }
   }
 
   Future<void> restore() async {
@@ -520,6 +685,8 @@ class _RestoreBackupPageState extends State<RestoreBackupPage> {
           Text(
             result != null
                 ? 'Your shelf is back.'
+                : encrypted && preview == null
+                ? 'This backup is locked.'
                 : error != null && preview == null
                 ? 'This backup can’t be opened.'
                 : preview == null
@@ -528,7 +695,33 @@ class _RestoreBackupPageState extends State<RestoreBackupPage> {
             style: Theme.of(context).textTheme.headlineMedium,
           ),
           const SizedBox(height: 20),
-          if (result != null) ...[
+          if (encrypted && preview == null) ...[
+            const Text(
+              'This backup was encrypted with a passphrase. Enter it to open the file.',
+            ),
+            const SizedBox(height: 16),
+            TextField(
+              controller: passphrase,
+              obscureText: true,
+              enabled: !busy,
+              autocorrect: false,
+              autofocus: true,
+              textInputAction: TextInputAction.go,
+              decoration: const InputDecoration(labelText: 'Passphrase'),
+              onSubmitted: (_) => unlock(),
+            ),
+            const SizedBox(height: 16),
+            PressScale(
+              child: FilledButton(
+                onPressed: busy ? null : unlock,
+                child: Text(busy ? 'Opening…' : 'Open backup'),
+              ),
+            ),
+            if (error != null) ...[
+              const SizedBox(height: 20),
+              FailureNotice(failure: error!),
+            ],
+          ] else if (result != null) ...[
             const SuccessCheck(),
             const SizedBox(height: 20),
             Text(

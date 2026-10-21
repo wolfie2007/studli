@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
@@ -416,6 +417,8 @@ class LibraryStore extends ChangeNotifier {
     String sort = 'added',
     bool verifyFiles = true,
   }) async {
+    // The trash is emptied when it is due, before the list is read (L9).
+    await collect();
     final where = ['m.deletedUntil IS NULL'];
     final args = <Object?>[];
     if (subjectId != null) {
@@ -1034,6 +1037,7 @@ class LibraryStore extends ChangeNotifier {
         await indexMetadata(tx, data);
       }
     });
+    if (delete) trashDue = DateTime.now().millisecondsSinceEpoch + 6000;
     changed();
   });
   Future<void> deleteItem(String id) => lock.synchronized(() async {
@@ -1051,6 +1055,7 @@ class LibraryStore extends ChangeNotifier {
         whereArgs: [id],
       );
     });
+    trashDue = DateTime.now().millisecondsSinceEpoch + 6000;
     notifyItemChanged(id);
     changed();
   });
@@ -1076,6 +1081,24 @@ class LibraryStore extends ChangeNotifier {
     changed();
     return count > 0;
   });
+  /// When the trash is due to be emptied.
+  ///
+  /// A deleted material keeps its row for ten seconds so the undo can bring
+  /// it back. After that the row - and the page text and tokens that belong
+  /// to it - are gone, instead of waiting for the next launch (L9). The store
+  /// empties the next time it is asked for something, so nothing has to run
+  /// behind the app's back.
+  int? trashDue;
+
+  /// Empties the trash when the undo window has closed.
+  Future<void> collect() async {
+    final due = trashDue;
+    if (due == null) return;
+    if (DateTime.now().millisecondsSinceEpoch < due) return;
+    trashDue = null;
+    await purgeDeleted();
+  }
+
   Future<void> purgeDeleted() async {
     final rows = await db.query(
       'materials',
@@ -1089,6 +1112,34 @@ class LibraryStore extends ChangeNotifier {
         if (await file.exists()) await file.delete();
       }
     }
+    await pruneSearchRows();
+  }
+
+  /// Removes search rows whose material is gone.
+  ///
+  /// The foreign keys cascade, so this is the safety net: a row written by an
+  /// older build, or a material that was removed while the database was
+  /// reopened, must not keep a deleted document's text findable or take up
+  /// room forever (L9).
+  Future<void> pruneSearchRows() async {
+    for (final table in ['tokens', 'pages']) {
+      if (!await _hasTable(table)) continue;
+      await db.rawDelete(
+        'DELETE FROM $table WHERE materialId NOT IN (SELECT id FROM materials)',
+      );
+    }
+  }
+
+  /// Whether a table is there.
+  ///
+  /// A library that was created before the search tables existed still opens,
+  /// so the maintenance sweep has to be able to skip them.
+  Future<bool> _hasTable(String table) async {
+    final rows = await db.rawQuery(
+      "SELECT name FROM sqlite_master WHERE type='table' AND name=?",
+      [table],
+    );
+    return rows.isNotEmpty;
   }
 
   Future<void> deleteSubject(String id, {String? moveTo}) => lock.synchronized(

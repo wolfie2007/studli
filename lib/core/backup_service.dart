@@ -11,6 +11,7 @@ import 'package:sqflite/sqflite.dart';
 
 import 'library_store.dart';
 import 'models.dart';
+import 'backup_crypto.dart';
 
 const maxArchiveBytes = 2 * 1024 * 1024 * 1024;
 bool opaqueId(Object? id) =>
@@ -40,8 +41,19 @@ class BackupPreview {
 class BackupService {
   final LibraryStore store;
   BackupService(this.store);
+
+  /// Whether a backup file is encrypted with a passphrase.
+  static Future<bool> isEncrypted(File source) => isEncryptedBackup(source);
+
+  /// Writes a backup archive.
+  ///
+  /// With a [passphrase] the archive is sealed in an encrypted container
+  /// (L7); without one it stays the plain zip a person can open with any
+  /// archive tool. Either way the contents are the same.
   Future<File> export({
     required bool full,
+    String? passphrase,
+    void Function(int done, int total)? onProgress,
   }) => store.lock.synchronized(() async {
     final folder = Directory(p.join(store.root.path, 'temporary', uuid.v4()));
     await folder.create(recursive: true);
@@ -122,8 +134,25 @@ class BackupService {
         'Studli-backup-${DateTime.now().toIso8601String().substring(0, 10)}.zip',
       );
       await writeArchiveInWorker(sources, manifest, folder.path, output);
+      final protected_ = passphrase == null || passphrase.isEmpty
+          ? null
+          : p.join(
+              folder.path,
+              'Studli-backup-${DateTime.now().toIso8601String().substring(0, 10)}-encrypted.zip',
+            );
+      if (protected_ != null) {
+        await encryptBackup(
+          File(output),
+          File(protected_),
+          passphrase!,
+          scope: full ? 'full' : 'library',
+          onProgress: onProgress,
+        );
+        final plain = File(output);
+        if (await plain.exists()) await plain.delete();
+      }
       complete = true;
-      return File(output);
+      return File(protected_ ?? output);
     } finally {
       if (!complete && await folder.exists()) {
         await folder.delete(recursive: true);
@@ -141,13 +170,28 @@ class BackupService {
     if (await folder.exists()) await folder.delete(recursive: true);
   }
 
-  Future<BackupPreview> inspect(File source) async {
+  /// Reads a backup and checks that it can be restored.
+  ///
+  /// An encrypted backup is opened with [passphrase] first; the rest of the
+  /// restore path then works on the plain archive inside it (L7).
+  Future<BackupPreview> inspect(File source, {String? passphrase}) async {
     final directory = Directory(
       p.join(store.root.path, 'temporary', 'restore-${uuid.v4()}'),
     );
     await directory.create(recursive: true);
     try {
-      final data = await validateArchiveInWorker(source.path, directory.path);
+      var archive = source;
+      if (await isEncryptedBackup(source)) {
+        if (passphrase == null || passphrase.isEmpty) {
+          throw const BackupUnlockError(
+            'This backup is encrypted. Enter its passphrase to open it.',
+          );
+        }
+        final plain = File(p.join(directory.path, 'archive.zip'));
+        await decryptBackup(source, plain, passphrase);
+        archive = plain;
+      }
+      final data = await validateArchiveInWorker(archive.path, directory.path);
       return BackupPreview(
         directory,
         Map<String, dynamic>.from(data['manifest'] as Map),

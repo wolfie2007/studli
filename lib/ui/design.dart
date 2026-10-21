@@ -14,7 +14,7 @@ export 'nav_bar.dart';
 const paper = Color(0xfffffefc),
     ink = Color(0xff191817),
     accent = Color(0xffeb603c),
-    tint = Color(0xfffbece5);
+    tint = highlightTint;
 const warmCharcoal = Color(0xff201f1d);
 
 /// The semantic error / destructive tone.
@@ -35,9 +35,18 @@ ThemeData libraryTheme(Brightness brightness) {
   final dark = brightness == Brightness.dark;
   final fg = dark ? const Color(0xfff4f1eb) : ink;
   final bg = dark ? warmCharcoal : paper;
-  final muted = dark ? const Color(0xffb6b0a5) : const Color(0xff77746f);
+  // The muted tone is the app's quiet voice. In light mode it has to clear
+  // 4.5:1 on the raised containers too, not only on paper, or a hint on a
+  // field reads as a whisper (AX3): #6f6c65 is 4.84:1 on the raised
+  // container and 5.20:1 on paper.
+  final muted = dark ? const Color(0xffb6b0a5) : const Color(0xff6f6c65);
   final line = dark ? const Color(0xff45423d) : const Color(0xffe9e7e1);
   final danger = dark ? ember : brick;
+  // A modal layer has to read as a layer. On the dark page the sheet would
+  // otherwise be the same charcoal as the surface behind it, and the scrim
+  // would be too weak to say "this layer can be dismissed" (M5).
+  final layer = dark ? const Color(0xff2c2a27) : bg;
+  final scrim = dark ? const Color(0x99000000) : null;
   final scheme = ColorScheme(
     brightness: brightness,
     primary: fg,
@@ -203,14 +212,16 @@ ThemeData libraryTheme(Brightness brightness) {
       behavior: SnackBarBehavior.floating,
     ),
     bottomSheetTheme: BottomSheetThemeData(
-      backgroundColor: bg,
+      backgroundColor: layer,
+      modalBarrierColor: scrim,
       showDragHandle: true,
       shape: const RoundedRectangleBorder(
         borderRadius: BorderRadius.vertical(top: Radius.circular(30)),
       ),
     ),
     dialogTheme: DialogThemeData(
-      backgroundColor: bg,
+      backgroundColor: layer,
+      barrierColor: scrim,
       shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(28)),
     ),
     progressIndicatorTheme: ProgressIndicatorThemeData(
@@ -648,6 +659,13 @@ class StudyArt extends StatelessWidget {
       const ThemedStudliArt('screen-18-1', height: 180);
 }
 
+/// The big title at the top of a page.
+///
+/// One page has one name. The app bar carries the name of the page in small
+/// type ("Schedule", "Storage"); this heading carries the app's voice
+/// ("Your week.", "Space on this phone.") and never repeats that name. A
+/// page without an app bar - the Library, Settings, Favorites - uses this
+/// heading as its name (C3).
 class PageHeading extends StatelessWidget {
   final String title;
   final String? subtitle;
@@ -761,54 +779,169 @@ class SectionLabel extends StatelessWidget {
   );
 }
 
+/// Why a pane is empty.
+///
+/// "Nothing here yet" and "nothing matched" are different situations, and the
+/// copy has to say which one it is: the first is an invitation to add
+/// something, the second needs a way back to everything (U3).
+enum EmptyReason {
+  /// Nothing has arrived yet. The pane is waiting for its first item.
+  nothingYet,
+  /// A query or a filter was applied and nothing matched it.
+  nothingMatched,
+  /// The pane could not be read.
+  failed,
+}
+
+/// The one empty state.
+///
+/// Every pane that has nothing to show says so the same way: the reason, the
+/// words, and - when something was searched or filtered - the action that
+/// puts everything back. The copy is plain and the reset is a real button, so
+/// no pane is a dead end (U3).
 class EmptyState extends StatelessWidget {
-  final String title, body;
+  /// The headline. When it is omitted the query decides the wording.
+  final String? title;
+  final String body;
+
+  /// A custom action. When it is omitted, [onReset] builds the standard one.
   final Widget? action;
   final Widget? art;
   final Sketch icon;
+  final EmptyReason reason;
+
+  /// The query or filter that produced the empty result.
+  final String? query;
+
+  /// What was searched for, used in the headline ("No subject matches ...").
+  final String? noun;
+
+  /// The label of the standard reset action.
+  final String? resetLabel;
+  final VoidCallback? onReset;
+
   const EmptyState({
     super.key,
-    required this.title,
+    this.title,
     required this.body,
     this.action,
     this.art,
     this.icon = Sketch.book,
+    this.reason = EmptyReason.nothingYet,
+    this.query,
+    this.noun,
+    this.resetLabel,
+    this.onReset,
   });
+
+  /// Nothing yet: the pane is waiting for its first item.
+  const EmptyState.notYet({
+    super.key,
+    required String this.title,
+    required this.body,
+    this.action,
+    this.art,
+    this.icon = Sketch.book,
+  }) : reason = EmptyReason.nothingYet,
+       query = null,
+       noun = null,
+       resetLabel = null,
+       onReset = null;
+
+  /// Nothing matched: the headline names the query and the action puts it
+  /// back.
+  const EmptyState.noMatch({
+    super.key,
+    required this.query,
+    required this.body,
+    this.title,
+    this.action,
+    this.art,
+    this.icon = Sketch.search,
+    this.noun,
+    this.resetLabel = 'Clear search',
+    this.onReset,
+  }) : reason = EmptyReason.nothingMatched;
+
+  /// The pane could not be read.
+  const EmptyState.failed({
+    super.key,
+    required String this.title,
+    required this.body,
+    this.action,
+    this.art,
+    this.icon = Sketch.info,
+  }) : reason = EmptyReason.failed,
+       query = null,
+       noun = null,
+       resetLabel = null,
+       onReset = null;
+
+  String get _title {
+    final given = title;
+    if (given != null) return given;
+    final q = query;
+    if (q == null || q.isEmpty) return 'Nothing here yet.';
+    return noun == null
+        ? 'Nothing matches “$q”.'
+        : 'No $noun matches “$q”.';
+  }
+
+  Widget? get _action {
+    if (action != null) return action;
+    if (onReset == null) return null;
+    return PressScale(
+      child: FilledButton(
+        onPressed: onReset,
+        child: Text(resetLabel ?? 'Start over'),
+      ),
+    );
+  }
+
   @override
-  Widget build(BuildContext context) => Padding(
-    padding: const EdgeInsets.fromLTRB(24, 28, 24, 24),
-    child: Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        if (art != null)
-          Center(child: art!)
-        else if (icon == Sketch.book)
-          const Center(child: ThemedStudliArt('screen-18-1', height: 180))
-        else if (icon == Sketch.heart)
-          const Center(child: ThemedStudliArt('screen-20-1', height: 180))
-        else if (icon == Sketch.search)
-          const Center(child: ThemedStudliArt('screen-04-0', height: 180))
-        else
-          Padding(
-            padding: const EdgeInsets.only(bottom: 24),
-            child: SketchIcon(icon, size: 28),
-          ),
-        const SizedBox(height: 24),
-        Text(title, style: Theme.of(context).textTheme.headlineMedium),
-        const SizedBox(height: 12),
-        Text(
-          body,
-          style: Theme.of(context).textTheme.bodyLarge?.copyWith(
-            color: Theme.of(context).colorScheme.onSurfaceVariant,
-          ),
-        ),
-        if (action != null) ...[
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    final action = _action;
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(24, 28, 24, 24),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          if (art != null)
+            Center(child: art!)
+          else if (icon == Sketch.book)
+            const Center(child: ThemedStudliArt('screen-18-1', height: 180))
+          else if (icon == Sketch.heart)
+            const Center(child: ThemedStudliArt('screen-20-1', height: 180))
+          else if (icon == Sketch.search)
+            const Center(child: ThemedStudliArt('screen-04-0', height: 180))
+          else
+            Padding(
+              padding: const EdgeInsets.only(bottom: 24),
+              child: SketchIcon(icon, size: 28),
+            ),
           const SizedBox(height: 24),
-          SizedBox(width: double.infinity, child: action!),
+          Text(
+            _title,
+            style: Theme.of(context).textTheme.headlineMedium?.copyWith(
+              color: reason == EmptyReason.failed ? scheme.error : null,
+            ),
+          ),
+          const SizedBox(height: 12),
+          Text(
+            body,
+            style: Theme.of(context).textTheme.bodyLarge?.copyWith(
+              color: scheme.onSurfaceVariant,
+            ),
+          ),
+          if (action != null) ...[
+            const SizedBox(height: 24),
+            SizedBox(width: double.infinity, child: action),
+          ],
         ],
-      ],
-    ),
-  );
+      ),
+    );
+  }
 }
 
 /// The bottom padding a scrolling surface needs so its last row clears the

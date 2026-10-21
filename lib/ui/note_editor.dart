@@ -129,7 +129,11 @@ class _NoteEditorPageState extends State<NoteEditorPage>
   final title = TextEditingController();
   final body = NoteTextController();
   final bodyFocus = FocusNode();
+  final titleFocus = FocusNode();
   bool editingChecklist = false;
+
+  /// Whether a text field holds the focus, and with it the keyboard.
+  bool typing = false;
   final attachments = <Map<String, dynamic>>[];
   final attachmentPager = PageController();
   int attachmentPage = 0;
@@ -156,6 +160,7 @@ class _NoteEditorPageState extends State<NoteEditorPage>
       widget.store.itemNotifier(widget.item!.id).addListener(itemChanged);
     }
     bodyFocus.addListener(focusChanged);
+    titleFocus.addListener(focusChanged);
     load();
   }
 
@@ -175,9 +180,13 @@ class _NoteEditorPageState extends State<NoteEditorPage>
   }
 
   void focusChanged() {
-    if (!bodyFocus.hasFocus && mounted) {
-      setState(() => editingChecklist = false);
-    }
+    if (!mounted) return;
+    setState(() {
+      // The window is resized for the keyboard on this platform, so the inset
+      // is never reported. The focus is what says the keyboard is up (V6).
+      typing = bodyFocus.hasFocus || titleFocus.hasFocus;
+      if (!bodyFocus.hasFocus) editingChecklist = false;
+    });
   }
 
   void editChecklist() {
@@ -290,35 +299,9 @@ class _NoteEditorPageState extends State<NoteEditorPage>
                     child: text,
                   );
           })(),
-        Padding(
-          padding: const EdgeInsets.only(top: 10),
-          child: PressScale(
-            child: TextButton.icon(
-              onPressed: busy ? null : editChecklist,
-              icon: const SketchIcon(Sketch.text, size: 20),
-              label: const Text('Edit note text'),
-              style: TextButton.styleFrom(
-                foregroundColor: Theme.of(context).colorScheme.onSurfaceVariant,
-                backgroundColor: Theme.of(
-                  context,
-                ).colorScheme.surfaceContainerHighest.withValues(alpha: .5),
-                shape: RoundedRectangleBorder(
-                  borderRadius: BorderRadius.circular(16),
-                  side: BorderSide(
-                    color: Theme.of(
-                      context,
-                    ).colorScheme.outline.withValues(alpha: .5),
-                    width: 0.8,
-                  ),
-                ),
-                padding: const EdgeInsets.symmetric(
-                  horizontal: 14,
-                  vertical: 8,
-                ),
-              ),
-            ),
-          ),
-        ),
+        // The body has one way in: the tool dock's "Edit note text" button.
+        // A second entry point in the body made the same action look like
+        // two different ones (U4).
       ],
     );
   }
@@ -404,6 +387,8 @@ class _NoteEditorPageState extends State<NoteEditorPage>
     body.dispose();
     bodyFocus.removeListener(focusChanged);
     bodyFocus.dispose();
+    titleFocus.removeListener(focusChanged);
+    titleFocus.dispose();
     attachmentPager.dispose();
     super.dispose();
   }
@@ -1200,15 +1185,18 @@ class _NoteEditorPageState extends State<NoteEditorPage>
   Widget _buildMainBar() => Row(
     mainAxisAlignment: MainAxisAlignment.spaceEvenly,
     children: [
+      // Four tools, one meaning each. Writing is a tool like the others, so
+      // the body no longer carries a second "Edit note text" pill, and the
+      // checklist lives in the style sheet where the other blocks live (U4).
       SketchButton(
         Sketch.text,
-        label: 'Text style',
-        onPressed: busy ? null : format,
+        label: 'Edit note text',
+        onPressed: busy ? null : editChecklist,
       ),
       SketchButton(
-        Sketch.checklist,
-        label: 'Add checklist',
-        onPressed: busy ? null : () => prefix('☐ '),
+        Sketch.edit,
+        label: 'Text style',
+        onPressed: busy ? null : format,
       ),
       SketchButton(
         Sketch.marker,
@@ -1219,15 +1207,6 @@ class _NoteEditorPageState extends State<NoteEditorPage>
         Sketch.image,
         label: 'Add images',
         onPressed: busy ? null : attach,
-      ),
-      IconButton(
-        tooltip: 'Hide keyboard',
-        constraints: const BoxConstraints(minWidth: 44, minHeight: 44),
-        onPressed: () => FocusScope.of(context).unfocus(),
-        icon: const RotatedBox(
-          quarterTurns: 1,
-          child: SketchIcon(Sketch.arrow, size: 20),
-        ),
       ),
     ],
   );
@@ -1306,6 +1285,15 @@ class _NoteEditorPageState extends State<NoteEditorPage>
           ),
         ),
         actions: [
+          // The keyboard is only worth hiding while it is up, and it says so
+          // in words instead of hiding a rotated arrow in the tool dock (U4).
+          if (typing)
+            PressScale(
+              child: TextButton(
+                onPressed: () => FocusScope.of(context).unfocus(),
+                child: const Text('Hide keyboard'),
+              ),
+            ),
           PressScale(
             child: TextButton(
               onPressed: busy || !loaded ? null : save,
@@ -1325,6 +1313,7 @@ class _NoteEditorPageState extends State<NoteEditorPage>
                   children: [
                     TextField(
                       controller: title,
+                      focusNode: titleFocus,
                       enabled: !busy,
                       maxLength: 80,
                       maxLines: null,

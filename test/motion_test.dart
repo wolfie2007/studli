@@ -63,7 +63,7 @@ class _PagerFixtureState extends State<_PagerFixture>
           progress: progress,
           selected: selected,
           jumpFrom: jumpFrom,
-          onSelected: (i) => setState(() => selected = i),
+          onSettled: (i) => setState(() => selected = i),
           children: List.generate(
             4,
             (i) => ListView(
@@ -87,7 +87,7 @@ class _PagerFixtureState extends State<_PagerFixture>
       bottomNavigationBar: StudliNav(
         selected: selected,
         progress: progress,
-        onSelected: (i) {
+        onTap: (i) {
           setState(() => selected = i);
           progress.animateWith(
             Motion.simulation(progress.value, i.toDouble(), progress.velocity),
@@ -445,7 +445,7 @@ void main() {
                         ),
                         bottomNavigationBar: StudliNav(
                           selected: 0,
-                          onSelected: (_) {},
+                          onTap: (_) {},
                         ),
                       ),
                     );

@@ -15,6 +15,24 @@ import 'package:study_library/ui/design.dart';
 import 'package:study_library/ui/reader_page.dart';
 import 'package:study_library/ui/search_page.dart';
 
+/// Writes one preview image.
+///
+/// Windows can still hold a mapped section on a file it wrote a moment ago,
+/// and the write is then refused with "a file with a user-mapped section
+/// open". A second attempt lands.
+Future<void> writePreview(String name, List<int> bytes) async {
+  final file = File('docs/studli-previews/$name.png');
+  for (var attempt = 0; attempt < 3; attempt++) {
+    try {
+      await file.writeAsBytes(bytes, flush: true);
+      return;
+    } on FileSystemException {
+      if (attempt == 2) rethrow;
+      await Future<void>.delayed(const Duration(milliseconds: 300));
+    }
+  }
+}
+
 void main() {
   testWidgets('Studli navigation, real fonts, extreme text and adaptive previews', (
     tester,
@@ -71,9 +89,7 @@ void main() {
         final image = await boundary.toImage(pixelRatio: 1);
         final bytes = await image.toByteData(format: ui.ImageByteFormat.png);
         await Directory('docs/studli-previews').create(recursive: true);
-        await File(
-          'docs/studli-previews/$name.png',
-        ).writeAsBytes(bytes!.buffer.asUint8List());
+        await writePreview(name, bytes!.buffer.asUint8List());
         image.dispose();
       });
     }
@@ -273,7 +289,8 @@ void main() {
           .value,
       isTrue,
     );
-    await tester.tap(find.text('Edit note text'));
+    // The tool dock is the one way into the text (U4).
+    await tester.tap(find.bySemanticsLabel('Edit note text').first);
     await settle();
     final bodyField = find.byWidgetPredicate(
       (w) => w is TextField && w.controller is NoteTextController,
@@ -378,9 +395,7 @@ void main() {
         final image = await boundary.toImage(pixelRatio: 1);
         final bytes = await image.toByteData(format: ui.ImageByteFormat.png);
         await Directory('docs/studli-previews').create(recursive: true);
-        await File(
-          'docs/studli-previews/$name.png',
-        ).writeAsBytes(bytes!.buffer.asUint8List());
+        await writePreview(name, bytes!.buffer.asUint8List());
         image.dispose();
       });
     }
@@ -445,7 +460,7 @@ void main() {
         home: MediaQuery(
           data: const MediaQueryData(textScaler: TextScaler.linear(2)),
           child: Scaffold(
-            bottomNavigationBar: StudliNav(selected: 0, onSelected: (_) {}),
+            bottomNavigationBar: StudliNav(selected: 0, onTap: (_) {}),
           ),
         ),
       ),

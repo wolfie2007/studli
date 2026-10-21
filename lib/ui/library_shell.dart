@@ -9,6 +9,7 @@ import '../core/models.dart';
 import '../core/indexer.dart';
 import '../core/platform_bridge.dart';
 import 'design.dart';
+import 'continue_card.dart';
 import 'onboarding.dart';
 import 'tea_cup.dart';
 import 'book_shelf.dart';
@@ -386,14 +387,14 @@ class _LibraryShellState extends State<LibraryShell>
       uriString: url,
       store: widget.store,
       indexer: widget.indexer,
-      onSelectTab: select,
+      onSelectTab: goToTab,
       onOpenImport: add,
       onOpenSubject: openSubject,
     );
   }
 
   void openSubject(String subjectId) {
-    select(0);
+    tapTab(0);
     libraryNavigator.currentState?.pushNamed('/subject/$subjectId');
   }
 
@@ -475,37 +476,27 @@ class _LibraryShellState extends State<LibraryShell>
     }
   }
 
-  void commit(int value) {
+  /// The tab is now [value].
+  ///
+  /// This is the plain state change: a swipe settled here, a drag ended here,
+  /// or a link opened this tab. It never means "the person tapped the tab they
+  /// are already on" - that is [tapTab].
+  void showTab(int value) {
     if (!mounted || value < 0 || value > 3) return;
     if (tab == value) return;
     FocusManager.instance.primaryFocus?.unfocus();
-    if (tab != value) setState(() => tab = value);
+    setState(() => tab = value);
     updatePagerLock();
     widget.store.setSetting('lastTab', value, notify: false);
   }
 
-  void select(int value) {
+  /// Switches to [value] and moves the pager with it.
+  ///
+  /// This is what a link or a programmatic jump uses: the tab changes, and
+  /// nothing is treated as a reselect.
+  void goToTab(int value) {
     if (!mounted || value < 0 || value > 3) return;
     FocusManager.instance.primaryFocus?.unfocus();
-    if (value == tab &&
-        !pager.isAnimating &&
-        !navDragging &&
-        !pageDragging &&
-        (pager.value - value).abs() < Motion.tolerance.distance) {
-      if (value == 0 && libraryHasSubject) {
-        libraryNavigator.currentState?.popUntil((route) => route.isFirst);
-        return;
-      }
-      final controller = tabScrollControllers[value];
-      if (controller.positions.length == 1) {
-        controller.animateTo(
-          controller.position.minScrollExtent,
-          duration: Motion.time(context, Motion.spatial),
-          curve: Motion.easeOut,
-        );
-      }
-      return;
-    }
     setState(() {
       navDragging = false;
       pagerEpoch++;
@@ -514,12 +505,51 @@ class _LibraryShellState extends State<LibraryShell>
     // Deliberate jumps move two pages at most: the page we leave and the page
     // we land on. Interrupting a settle mid-flight keeps the plain spring.
     jumpFrom = tab;
-    commit(value);
+    showTab(value);
     if (Motion.reduced(context)) {
       pager.value = value.toDouble();
     } else {
       pager.animateWith(
         Motion.simulation(pager.value, value.toDouble(), pager.velocity),
+      );
+    }
+  }
+
+  /// A person tapped a tab.
+  ///
+  /// One rule for every tab (C2): tapping the tab you are already on goes up
+  /// - the Library pops back to the shelf, every other tab scrolls back to the
+  /// top. Tapping a different tab switches to it.
+  void tapTab(int value) {
+    if (!mounted || value < 0 || value > 3) return;
+    FocusManager.instance.primaryFocus?.unfocus();
+    if (value == tab &&
+        !pager.isAnimating &&
+        !navDragging &&
+        !pageDragging &&
+        (pager.value - value).abs() < Motion.tolerance.distance) {
+      goUp(value);
+      return;
+    }
+    goToTab(value);
+  }
+
+  /// Goes up one level in the current tab.
+  ///
+  /// The Library has a stack - a subject is pushed onto the shelf - so it pops
+  /// back to the shelf. Every other tab is one page, so it scrolls back to the
+  /// top.
+  void goUp(int value) {
+    if (value == 0 && libraryHasSubject) {
+      libraryNavigator.currentState?.popUntil((route) => route.isFirst);
+      return;
+    }
+    final controller = tabScrollControllers[value];
+    if (controller.positions.length == 1) {
+      controller.animateTo(
+        controller.position.minScrollExtent,
+        duration: Motion.time(context, Motion.spatial),
+        curve: Motion.easeOut,
       );
     }
   }
@@ -543,7 +573,7 @@ class _LibraryShellState extends State<LibraryShell>
     if (!mounted) return;
     setState(() => navDragging = false);
     updatePagerLock();
-    commit(target);
+    showTab(target);
     if (Motion.reduced(context)) {
       pager.value = target.toDouble();
     } else {
@@ -562,13 +592,13 @@ class _LibraryShellState extends State<LibraryShell>
             indexer: widget.indexer,
             initialScroll: savedSubjectScroll.value,
             onAdd: add,
-            onNavigate: select,
+            onNavigate: tapTab,
           )
         : LibraryHome(
             store: widget.store,
             indexer: widget.indexer,
             onAdd: add,
-            onNavigate: select,
+            onNavigate: tapTab,
             scrollController: homeScrollController,
           ),
   );
@@ -616,7 +646,7 @@ class _LibraryShellState extends State<LibraryShell>
                       jumpFrom: jumpFrom,
                       progress: pager,
                       selected: tab,
-                      onSelected: commit,
+                      onSettled: showTab,
                       children: [
                         _LibraryChromeScope(
                           register: registerLibraryChrome,
@@ -648,7 +678,7 @@ class _LibraryShellState extends State<LibraryShell>
                           favorites: true,
                           scrollController: tabScrollControllers[2],
                           onAdd: add,
-                          onNavigate: select,
+                          onNavigate: tapTab,
                         ),
                         SettingsPage(
                           active: tab == 3,
@@ -705,7 +735,7 @@ class _LibraryShellState extends State<LibraryShell>
                           !keyboardOpen &&
                           (tab != 0 || libraryDockVisible),
                       selected: tab,
-                      onSelected: select,
+                      onTap: tapTab,
                       searchBadge: indexStatus.busy,
                       progress: pager,
                       selection: librarySelectionActive ? libraryActions : null,
@@ -836,7 +866,7 @@ class _RestoredSubjectState extends State<_RestoredSubject> {
     builder: (context, snapshot) {
       if (snapshot.hasError) {
         return Scaffold(
-          body: EmptyState(
+          body: EmptyState.failed(
             title: 'Subject could not load.',
             body: readableError(snapshot.error!),
             action: TextButton(
@@ -860,7 +890,7 @@ class _RestoredSubjectState extends State<_RestoredSubject> {
           });
         }
         return Scaffold(
-          body: EmptyState(
+          body: EmptyState.notYet(
             title: 'This subject is no longer here.',
             body: 'Return to your Library to choose another subject.',
             action: TextButton(
@@ -1553,16 +1583,17 @@ class _LibraryHomeState extends State<LibraryHome>
               ),
             ),
             SearchEntry('Search everything', onTap: () => onNavigate?.call(1)),
+            ContinueCard(store: store, indexer: indexer),
             TimetableStrip(store: store),
             if (snapshot.hasError)
-              EmptyState(
+              EmptyState.failed(
                 title: 'Your shelf needs another try.',
                 body: readableError(snapshot.error!),
               )
             else if (!snapshot.hasData)
               const Padding(padding: EdgeInsets.all(24), child: DelayedLoader())
             else if (subjects.isEmpty) ...[
-              EmptyState(
+              EmptyState.notYet(
                 title: 'Your first subject starts here.',
                 body:
                     'Make a home for the PDFs, screenshots and notes you keep.',
@@ -1822,55 +1853,50 @@ class _AllSubjectsPageState extends State<AllSubjectsPage> {
               onChanged: (v) => setState(() {}),
             ),
           ),
-          FutureBuilder<List<Subject>>(
-            future: subjects,
-            builder: (context, snapshot) {
-              if (snapshot.hasError) {
-                return EmptyState(
-                  title: 'Your shelf needs another try.',
-                  body: readableError(snapshot.error!),
-                );
-              }
-              if (!snapshot.hasData) {
-                return const Padding(
-                  padding: EdgeInsets.all(24),
-                  child: DelayedLoader(),
-                );
-              }
-              final all = snapshot.data!;
-              if (all.isEmpty) {
-                return EmptyState(
-                  title: 'No subjects yet.',
-                  body:
-                      'Subjects are the shelves your files live on. Make one to start.',
-                  action: PressScale(
-                    child: FilledButton(
-                      onPressed: () async {
-                        await editSubject(context, widget.store);
-                        reload();
-                      },
-                      child: const Text('Create a subject'),
+            FutureBuilder<List<Subject>>(
+              future: subjects,
+              builder: (context, snapshot) {
+                if (snapshot.hasError) {
+                  return EmptyState.failed(
+                    title: 'Your shelf needs another try.',
+                    body: readableError(snapshot.error!),
+                  );
+                }
+                if (!snapshot.hasData) {
+                  return const Padding(
+                    padding: EdgeInsets.all(24),
+                    child: DelayedLoader(),
+                  );
+                }
+                final all = snapshot.data!;
+                if (all.isEmpty) {
+                  return EmptyState.notYet(
+                    title: 'No subjects yet.',
+                    body:
+                        'Subjects are the shelves your files live on. Make one to start.',
+                    action: PressScale(
+                      child: FilledButton(
+                        onPressed: () async {
+                          await editSubject(context, widget.store);
+                          reload();
+                        },
+                        child: const Text('Create a subject'),
+                      ),
                     ),
-                  ),
-                );
-              }
-              final matches = all
-                  .where((s) => normalize(s.name).contains(needle))
-                  .toList();
-              if (matches.isEmpty) {
-                return EmptyState(
-                  title: 'No subject matches “${query.text.trim()}”.',
-                  body:
-                      'Try a shorter word, or clear the search to see the whole shelf.',
-                  icon: Sketch.search,
-                  action: PressScale(
-                    child: FilledButton(
-                      onPressed: clearQuery,
-                      child: const Text('Clear search'),
-                    ),
-                  ),
-                );
-              }
+                  );
+                }
+                final matches = all
+                    .where((s) => normalize(s.name).contains(needle))
+                    .toList();
+                if (matches.isEmpty) {
+                  return EmptyState.noMatch(
+                    query: query.text.trim(),
+                    noun: 'subject',
+                    body:
+                        'Try a shorter word, or clear the search to see the whole shelf.',
+                    onReset: clearQuery,
+                  );
+                }
               return Padding(
                 padding: const EdgeInsets.all(24),
                 child: Column(
@@ -2198,7 +2224,10 @@ class _MaterialsListState extends State<MaterialsList> {
     onStar: () => bulk('star'),
     onDelete: () => bulk('delete'),
   );
-  String favoritesQuery = '';
+  /// The Favorites search field. A controller, so the empty state can put
+  /// every favorite back without a page reload (U3).
+  final favoritesSearch = TextEditingController();
+
   @override
   void initState() {
     super.initState();
@@ -2249,6 +2278,7 @@ class _MaterialsListState extends State<MaterialsList> {
   void dispose() {
     collapse.dispose();
     selectionCount.dispose();
+    favoritesSearch.dispose();
     if (subjectScroll != widget.scrollController) subjectScroll?.dispose();
     final scope = chrome;
     final route = chromeRoute;
@@ -2409,6 +2439,58 @@ class _MaterialsListState extends State<MaterialsList> {
     }
   }
 
+  /// The name of a material type, for copy that talks about one kind.
+  String _typeName(String kind) => switch (kind) {
+    'pdf' => 'PDFs',
+    'note' => 'notes',
+    'image' => 'images',
+    _ => 'materials',
+  };
+
+  /// The Favorites pane says which of its three situations it is in: nothing
+  /// saved yet, a search that hid everything, or a type filter that hid
+  /// everything. Each one names the way back instead of showing the "star a
+  /// file" invitation while a filter is active (U3).
+  Widget _favoritesEmpty() {
+    final needle = favoritesSearch.text.trim();
+    if (needle.isNotEmpty) {
+      return EmptyState.noMatch(
+        key: const ValueKey('materials-empty'),
+        query: needle,
+        body: 'Try another word, or clear the search to see every favorite.',
+        onReset: () => setState(() => favoritesSearch.clear()),
+      );
+    }
+    if (type != null) {
+      return EmptyState(
+        key: const ValueKey('materials-empty'),
+        title: 'No ${_typeName(type!)} in your favorites.',
+        body:
+            'They are still saved - the type filter is what is hiding them.',
+        reason: EmptyReason.nothingMatched,
+        icon: Sketch.heart,
+        onReset: () => setState(() {
+          type = null;
+          appeared.clear();
+          materialsFuture = loadMaterials();
+        }),
+        resetLabel: 'Show all types',
+      );
+    }
+    return EmptyState.notYet(
+      key: const ValueKey('materials-empty'),
+      title: 'Keep the useful ones close.',
+      body: 'Star a file whenever you want to find it quickly again.',
+      icon: Sketch.heart,
+      action: PressScale(
+        child: FilledButton(
+          onPressed: () => widget.onNavigate?.call(0),
+          child: const Text('Browse my library'),
+        ),
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     reportChrome();
@@ -2427,7 +2509,9 @@ class _MaterialsListState extends State<MaterialsList> {
         }
         final items = (snapshot.data ?? [])
             .where(
-              (m) => normalize(m.title).contains(normalize(favoritesQuery)),
+              (m) => normalize(m.title).contains(
+                normalize(favoritesSearch.text.trim()),
+              ),
             )
             .toList();
         if (widget.favorites) {
@@ -2474,10 +2558,21 @@ class _MaterialsListState extends State<MaterialsList> {
               Padding(
                 padding: const EdgeInsets.symmetric(horizontal: 24),
                 child: TextField(
-                  decoration: const InputDecoration(
+                  controller: favoritesSearch,
+                  decoration: InputDecoration(
                     hintText: 'Search favorites',
+                    // A search that cannot be emptied is a dead end.
+                    suffixIcon: favoritesSearch.text.trim().isEmpty
+                        ? null
+                        : IconButton(
+                            tooltip: 'Clear search',
+                            icon: const AppIcon(AppIcons.close, size: 20),
+                            onPressed: () => setState(() {
+                              favoritesSearch.clear();
+                            }),
+                          ),
                   ),
-                  onChanged: (v) => setState(() => favoritesQuery = v),
+                  onChanged: (v) => setState(() {}),
                 ),
               )
             else
@@ -2580,19 +2675,7 @@ class _MaterialsListState extends State<MaterialsList> {
               ],
               if (items.isEmpty)
                 widget.favorites
-                    ? EmptyState(
-                        key: const ValueKey('materials-empty'),
-                        title: 'Keep the useful ones close.',
-                        body:
-                            'Star a file whenever you want to find it quickly again.',
-                        icon: Sketch.heart,
-                        action: PressScale(
-                          child: FilledButton(
-                            onPressed: () => widget.onNavigate?.call(0),
-                            child: const Text('Browse my library'),
-                          ),
-                        ),
-                      )
+                    ? _favoritesEmpty()
                     : _SubjectEmptyState(
                         key: const ValueKey('materials-empty'),
                         type: type,
@@ -2706,7 +2789,7 @@ class _MaterialsListState extends State<MaterialsList> {
         // morphs in place into Move / Star / Delete while a selection is
         // active (see StudliNav.selection), so no second bar ever overlaps.
         bottomNavigationBar: widget.onNavigate == null
-            ? StudliNav(selected: 0, onSelected: navigate)
+            ? StudliNav(selected: 0, onTap: navigate)
             : null,
       ),
     );

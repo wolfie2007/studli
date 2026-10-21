@@ -153,7 +153,7 @@ class _ClassroomSyncPageState extends State<ClassroomSyncPage> {
       builder: (context, _) {
         if (!controller.connected) return _notConnected();
         if (controller.phase == ClassroomSyncPhase.noCourses) {
-          return EmptyState(
+          return EmptyState.notYet(
             art: const StoryArt('screen-03-0', height: 200),
             title: 'No active courses found.',
             body:
@@ -172,7 +172,7 @@ class _ClassroomSyncPageState extends State<ClassroomSyncPage> {
     ),
   );
 
-  Widget _notConnected() => EmptyState(
+  Widget _notConnected() => EmptyState.notYet(
     art: const StoryArt('studli-classroom-onboarding', height: 220),
     title: controller.phase == ClassroomSyncPhase.needsReconnect
         ? 'Google needs you again.'
@@ -806,7 +806,7 @@ class ClassroomSyncDetailsPage extends StatelessWidget {
             return const Center(child: CircularProgressIndicator());
           }
           if (visible.isEmpty) {
-            return const EmptyState(
+            return const EmptyState.notYet(
               art: StoryArt('screen-06b-0', height: 210),
               title: 'Nothing needs attention.',
               body:

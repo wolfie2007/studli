@@ -159,6 +159,22 @@ Mon,08:00,09:00,Maths,C1,,lecture,all
   group('timetable occurrences', () {
     final start = epochDayOf(DateTime(2026, 1, 5));
 
+    test('a room reads as a place, not as a countdown', () {
+      // "D-1" on its own looks like "day minus one" (V7).
+      expect(timetableRoomLabel('D-1'), 'Room D-1');
+      expect(timetableRoomLabel('Lab 3'), 'Room Lab 3');
+      expect(timetableRoomLabel(''), 'Room not set');
+      final occurrence = TimetableOccurrence(
+        day: start,
+        entry: _cls(day: 1, room: 'D-1'),
+        startMin: 510,
+        endMin: 590,
+        room: 'D-1',
+      );
+      expect(occurrence.roomLabel, 'Room D-1');
+      expect(occurrence.roomMissing, isFalse);
+    });
+
     test('anchor date really is a Monday', () {
       expect(timetableWeekday(start), 1);
     });

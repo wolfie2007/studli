@@ -71,8 +71,8 @@ class _TimetablePageState extends State<TimetablePage> {
         if (snapshot.hasError) {
           return ListView(
             children: [
-              const PageHeading('Schedule'),
-              EmptyState(
+              const PageHeading('Your week.'),
+              EmptyState.failed(
                 title: 'Your schedule could not load.',
                 body: readableError(snapshot.error!),
               ),
@@ -158,7 +158,7 @@ class _TimetablePageState extends State<TimetablePage> {
         ),
       );
       for (final item in items) {
-        rows.add(_classRow(context, data, item, today));
+        rows.add(_classRow(context, data, item, today, todayIndex));
       }
     }
     rows.add(const SizedBox(height: 40));
@@ -198,6 +198,7 @@ class _TimetablePageState extends State<TimetablePage> {
     _Schedule data,
     TimetableClass item,
     int today,
+    int todayIndex,
   ) {
     final override = data.overrideFor(item.id, today);
     final cancelled = override?.action == 'cancel';
@@ -206,63 +207,82 @@ class _TimetablePageState extends State<TimetablePage> {
     final end = override?.endMin ?? item.endMin;
     final room = override?.room ?? item.room;
     final details = [
-      if (room.isNotEmpty) room,
+      if (room.isNotEmpty) timetableRoomLabel(room),
       if (item.teacher.isNotEmpty) item.teacher,
       _kindLabel(item.kind),
     ].join(' · ');
+    // Today sits on a raised sheet, so the day you are in is the day you can
+    // find (V7).
+    final isToday = item.day == todayIndex;
+    final scheme = Theme.of(context).colorScheme;
     return PressScale(
-      child: ListTile(
-        contentPadding: const EdgeInsets.symmetric(horizontal: 24, vertical: 2),
-        title: Row(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            SizedBox(
-              width: _timeColumnWidth,
-              child: Text(
-                '${timetableMinutesLabel(start)}–${timetableMinutesLabel(end)}',
-                style: TextStyle(
-                  fontSize: 13,
-                  fontWeight: FontWeight.w600,
-                  color: Theme.of(context).colorScheme.onSurfaceVariant,
-                  fontFeatures: const [FontFeature.tabularFigures()],
+      child: Material(
+        key: ValueKey(isToday ? 'today-class-${item.id}' : 'class-${item.id}'),
+        color: isToday ? scheme.surfaceContainerHighest : Colors.transparent,
+        borderRadius: BorderRadius.circular(14),
+        child: ListTile(
+          contentPadding: const EdgeInsets.symmetric(
+            horizontal: 18,
+            vertical: 2,
+          ),
+          title: Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              SizedBox(
+                width: _timeColumnWidth,
+                child: Text(
+                  '${timetableMinutesLabel(start)}–${timetableMinutesLabel(end)}',
+                  style: TextStyle(
+                    fontSize: 13,
+                    fontWeight: FontWeight.w600,
+                    color: Theme.of(context).colorScheme.onSurfaceVariant,
+                    fontFeatures: const [FontFeature.tabularFigures()],
+                  ),
                 ),
               ),
-            ),
-            const SizedBox(width: _timeGap),
-            Expanded(
-              child: Text(
-                item.title,
-                style: TextStyle(
-                  fontWeight: FontWeight.w600,
-                  decoration: cancelled ? TextDecoration.lineThrough : null,
-                  color: cancelled
-                      ? Theme.of(context).colorScheme.onSurfaceVariant
-                      : null,
+              const SizedBox(width: _timeGap),
+              Expanded(
+                child: Text(
+                  item.title,
+                  style: TextStyle(
+                    fontWeight: FontWeight.w600,
+                    decoration: cancelled ? TextDecoration.lineThrough : null,
+                    color: cancelled
+                        ? Theme.of(context).colorScheme.onSurfaceVariant
+                        : null,
+                  ),
                 ),
               ),
+            ],
+          ),
+          subtitle: Padding(
+            padding: const EdgeInsets.only(
+              left: _timeColumnWidth + _timeGap,
+              top: 2,
             ),
-          ],
-        ),
-        subtitle: Padding(
-          padding: const EdgeInsets.only(
-            left: _timeColumnWidth + _timeGap,
-            top: 2,
+            child: Text(
+              cancelled
+                  ? 'Cancelled today'
+                  : moved
+                  ? '$details · Moved today'
+                  : details,
+            ),
           ),
-          child: Text(
-            cancelled
-                ? 'Cancelled today'
-                : moved
-                ? '$details · Moved today'
-                : details,
+          trailing: AppIconButton(
+            icon: AppIcons.more,
+            semanticLabel: 'Class options',
+            size: 20,
+            onPressed: () => _classMenu(context, data, item, today),
           ),
+          onTap: cancelled
+              ? null
+              : () => editTimetableClass(
+                  context,
+                  store,
+                  termId: item.termId,
+                  existing: item,
+                ),
         ),
-        trailing: AppIconButton(
-          icon: AppIcons.more,
-          semanticLabel: 'Class options',
-          size: 20,
-          onPressed: () => _classMenu(context, data, item, today),
-        ),
-        onTap: cancelled ? null : () => editTimetableClass(context, store, termId: item.termId, existing: item),
       ),
     );
   }

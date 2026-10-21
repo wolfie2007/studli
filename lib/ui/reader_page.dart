@@ -376,6 +376,9 @@ class _ReaderPageState extends State<ReaderPage>
       'opened': DateTime.now().millisecondsSinceEpoch,
     });
     widget.store.setSetting('resumeItem', item.id);
+    // The Library offers to continue from here (X5). Unlike the launch
+    // pointer, this one stays until the reader's card is dismissed.
+    widget.store.setSetting('continueItem', item.id);
     check();
     // Mount the native PDF engine only after the route has finished its
     // arrival animation. Starting pdfrx on the first pushed frame parsed on the
@@ -900,7 +903,7 @@ class _ReaderPageState extends State<ReaderPage>
             : gone
             ? FailureKind.missing
             : FailureKind.corrupt;
-        return EmptyState(
+        return EmptyState.failed(
           title: locked
               ? 'This PDF is locked.'
               : gone
@@ -1030,7 +1033,7 @@ class _ReaderPageState extends State<ReaderPage>
                       : missing
                       ? ListView(
                           children: [
-                            EmptyState(
+                            EmptyState.failed(
                               title: 'This file is unavailable.',
                               body:
                                   'Studli can no longer open ${item.filename}. Your other subjects and materials are still here.',
@@ -1094,6 +1097,7 @@ class _ReaderPageState extends State<ReaderPage>
                           onChanged: (next) {
                             setState(() => item = next);
                             widget.store.setSetting('resumeItem', next.id);
+                            widget.store.setSetting('continueItem', next.id);
                           },
                         ),
                   if (!chromeVisible)

@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:math' as math;
 
 import 'classroom_models.dart';
+import 'drive_failures.dart';
 
 abstract interface class ClassroomGateway {
   Future<List<ClassroomCourse>> listActiveStudentCourses();
@@ -84,10 +85,9 @@ class RetryPolicy {
 
   bool retryable(Object error) {
     if (error is! SyncHttpFailure) return false;
-    final code = error.statusCode;
-    return code == 429 ||
-        (code != null && code >= 500) ||
-        (code == 403 && error.message.toLowerCase().contains('rate'));
+    // A 403 is only worth retrying when it is a rate limit. An admin block or
+    // a missing permission will say the same thing next time (CS4).
+    return driveFailureRetryable(error);
   }
 
   Duration delayForAttempt(int attempt) => Duration(

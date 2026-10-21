@@ -478,7 +478,7 @@ class _OnboardingPageState extends State<OnboardingPage>
                   child: MotionPager(
                     progress: pager,
                     selected: step,
-                    onSelected: (i) => setState(() => step = i),
+                    onSettled: (i) => setState(() => step = i),
                     children: [
                       for (var i = 0; i < 4; i++)
                         SingleChildScrollView(

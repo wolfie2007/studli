@@ -110,30 +110,29 @@ class _SettingsPageState extends State<SettingsPage> {
                       0,
                       (n, r) => n + (r['bytes'] as int),
                     );
+                    // Two scopes, two rows, two names. One number on top of
+                    // another read like the library was using twice the space
+                    // it was (L8).
                     return Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
-                        Row(
-                          children: [
-                            const Expanded(child: Text('On this phone')),
-                            Text(
-                              formatBytes(total),
-                              style: const TextStyle(
-                                fontWeight: FontWeight.w700,
-                              ),
-                            ),
-                          ],
+                        _storageRow(
+                          context,
+                          'Library files',
+                          formatBytes(total),
+                          'The copies of your PDFs, images and notes.',
                         ),
-                        const SizedBox(height: 14),
+                        const SizedBox(height: 10),
                         FutureBuilder<int>(
                           future: storageFuture,
-                          builder: (context, s) => s.hasData
-                              ? Text(
-                                  '${formatBytes(s.data!)} including search data and local working copies',
-                                  style: Theme.of(context).textTheme.bodyMedium,
-                                )
-                              : const SizedBox.shrink(),
+                          builder: (context, s) => _storageRow(
+                            context,
+                            'With search index and working copies',
+                            s.hasData ? formatBytes(s.data!) : '…',
+                            'Everything Studli keeps on this phone.',
+                          ),
                         ),
+                        const SizedBox(height: 10),
                         Text(
                           rows.isEmpty
                               ? 'Your shelf has room to grow.'
@@ -738,6 +737,34 @@ class OfflinePage extends StatelessWidget {
   );
 }
 
+/// One storage scope, named.
+///
+/// The two numbers on the Storage card cover different things, so each one
+/// says what it measures instead of leaving the reader to guess (L8).
+Widget _storageRow(
+  BuildContext context,
+  String label,
+  String value,
+  String hint,
+) => Column(
+  crossAxisAlignment: CrossAxisAlignment.start,
+  children: [
+    Row(
+      crossAxisAlignment: CrossAxisAlignment.baseline,
+      textBaseline: TextBaseline.alphabetic,
+      children: [
+        Expanded(child: Text(label)),
+        Text(
+          value,
+          style: const TextStyle(fontWeight: FontWeight.w700),
+        ),
+      ],
+    ),
+    const SizedBox(height: 2),
+    Text(hint, style: Theme.of(context).textTheme.bodyMedium),
+  ],
+);
+
 class StoragePage extends StatelessWidget {
   final LibraryStore store;
   const StoragePage({super.key, required this.store});
@@ -747,17 +774,40 @@ class StoragePage extends StatelessWidget {
     body: ListView(
       children: [
         const PageHeading('Space on this phone.'),
-        FutureBuilder<int>(
-          future: store.storageBytes(),
-          builder: (context, s) => Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 24),
-            child: Text(
-              s.hasData
-                  ? 'Studli uses ${formatBytes(s.data!)}'
-                  : 'Measuring local storage…',
-              style: Theme.of(context).textTheme.titleMedium,
-            ),
+        FutureBuilder<List<DataRow>>(
+          future: store.db.rawQuery(
+            'SELECT type,COUNT(*) AS count,COALESCE(SUM(size),0) AS bytes FROM materials WHERE deletedUntil IS NULL GROUP BY type',
           ),
+          builder: (context, snapshot) {
+            final files = (snapshot.data ?? []).fold<int>(
+              0,
+              (n, r) => n + (r['bytes'] as int),
+            );
+            return FutureBuilder<int>(
+              future: store.storageBytes(),
+              builder: (context, s) => Padding(
+                padding: const EdgeInsets.fromLTRB(24, 0, 24, 8),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    _storageRow(
+                      context,
+                      'Library files',
+                      snapshot.hasData ? formatBytes(files) : '…',
+                      'The copies of your PDFs, images and notes.',
+                    ),
+                    const SizedBox(height: 12),
+                    _storageRow(
+                      context,
+                      'With search index and working copies',
+                      s.hasData ? formatBytes(s.data!) : 'Measuring…',
+                      'Everything Studli keeps on this phone.',
+                    ),
+                  ],
+                ),
+              ),
+            );
+          },
         ),
         FutureBuilder<List<DataRow>>(
           future: store.db.rawQuery(

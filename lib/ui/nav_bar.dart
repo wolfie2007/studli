@@ -320,7 +320,7 @@ class StudliNav extends StatefulWidget {
   const StudliNav({
     super.key,
     required this.selected,
-    required this.onSelected,
+    required this.onTap,
     this.searchBadge = false,
     this.visible = true,
     this.progress,
@@ -331,7 +331,12 @@ class StudliNav extends StatefulWidget {
   });
 
   final int selected;
-  final ValueChanged<int> onSelected;
+
+  /// A person tapped a destination.
+  ///
+  /// The shell owns what a tap means, and the rule is the same everywhere: the
+  /// tab you are already on goes up, another tab switches (C2).
+  final ValueChanged<int> onTap;
   final bool searchBadge;
   final bool visible;
 
@@ -528,7 +533,7 @@ class _StudliNavState extends State<StudliNav>
       }
       // The shell owns what a tab press means: a new tab switches, the current
       // tab pops its stack to the root and scrolls back to the top (M1).
-      widget.onSelected(index);
+      widget.onTap(index);
       _pressedCell = null;
       _wake();
       return;
@@ -700,9 +705,13 @@ class _StudliNavState extends State<StudliNav>
                 button: true,
                 selected: i == widget.selected,
                 label: _tabs[i].label,
-                onTap: () => widget.onSelected(i),
+                onTap: () => widget.onTap(i),
                 child: ExcludeSemantics(
                   child: Center(
+                    // A stable key per destination. Tests, and the deep-link
+                    // router, need to point at one tab without guessing at
+                    // the semantics tree (NB2).
+                    key: ValueKey('nav-$i'),
                     child: _tabIcon(
                       i,
                       pos,

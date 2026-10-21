@@ -3,6 +3,7 @@ import 'package:sqflite/sqflite.dart';
 
 import '../../core/library_store.dart';
 import 'classroom_models.dart';
+import 'drive_failures.dart';
 import 'sync_engine.dart';
 
 class ClassroomSyncRepository implements SyncLocalGateway {
@@ -213,7 +214,13 @@ class ClassroomSyncRepository implements SyncLocalGateway {
             tx,
             item,
             RemoteItemStatus.unavailable,
-            error: 'Google Drive does not allow this file to be downloaded.',
+            // The same vocabulary as a refused download: Drive will not hand
+            // the file over, and the way forward is a copy from the teacher
+            // (CS4).
+            error: driveFailureMessage(
+              DriveFailureKind.noPermission,
+              title: item.title,
+            ),
           );
         }
       });

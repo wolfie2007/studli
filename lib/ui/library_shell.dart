@@ -94,21 +94,6 @@ class _LibraryShellState extends State<LibraryShell>
   bool _indexStatusLoading = false;
   bool _indexStatusStale = false;
 
-  /// Whether a text field currently holds the focus.
-  ///
-  /// The keyboard is shown by the platform, but the window is resized rather
-  /// than reporting an inset, so the focus is what tells the shell that the
-  /// keyboard is up (V6).
-  bool _textFieldFocused = false;
-
-  void focusChanged() {
-    final focus = FocusManager.instance.primaryFocus;
-    final editing =
-        focus?.context?.findAncestorWidgetOfExactType<EditableText>() != null;
-    if (editing == _textFieldFocused || !mounted) return;
-    setState(() => _textFieldFocused = editing);
-  }
-
   Future<void> refreshIndexStatus() async {
     if (_indexStatusLoading) {
       _indexStatusStale = true;
@@ -241,7 +226,6 @@ class _LibraryShellState extends State<LibraryShell>
     widget.store.timetableNotifier.addListener(_onDataChanged);
     widget.store.timetableNotifier.addListener(syncReminders);
     widget.indexer.progressNotifier.addListener(refreshIndexStatus);
-    FocusManager.instance.addListener(focusChanged);
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (mounted) syncReminders();
       unawaited(refreshIndexStatus());
@@ -363,7 +347,6 @@ class _LibraryShellState extends State<LibraryShell>
     widget.store.timetableNotifier.removeListener(_onDataChanged);
     widget.store.timetableNotifier.removeListener(syncReminders);
     widget.indexer.progressNotifier.removeListener(refreshIndexStatus);
-    FocusManager.instance.removeListener(focusChanged);
     PlatformBridge.channel.setMethodCallHandler(null);
     WidgetsBinding.instance.removeObserver(this);
     super.dispose();
@@ -611,13 +594,11 @@ class _LibraryShellState extends State<LibraryShell>
 
   @override
   Widget build(BuildContext context) {
-    // The floating chrome steps back while the keyboard is up.
-    //
-    // The window is resized for the keyboard on this platform, so the inset
-    // is never reported and the focus of a text field is the honest signal.
-    // The chrome dims rather than disappears: it still has to be there to
-    // switch tabs from the keyboard (V6).
-    final typing = _textFieldFocused;
+    // The floating chrome steps aside only while the keyboard actually
+    // occupies the bottom of the window (V6). Focus alone is not a keyboard:
+    // a hardware keyboard, or Back dismissing the IME while a field keeps
+    // focus, must bring the bar straight back. The room for it stays reserved
+    // in listBottomPadding, so content does not jump either way.
     final keyboardOpen = MediaQuery.viewInsetsOf(context).bottom > 0;
     if (!widget.store.onboarded) {
       return OnboardingPage(
@@ -705,16 +686,12 @@ class _LibraryShellState extends State<LibraryShell>
                     child: IgnorePointer(
                       child: AnimatedOpacity(
                         opacity:
-                            (tab != 0 || libraryDockVisible) &&
-                                !typing &&
-                                !keyboardOpen
+                            (tab != 0 || libraryDockVisible) && !keyboardOpen
                             ? 1
                             : 0,
                         duration: Motion.time(
                           context,
-                          (tab != 0 || libraryDockVisible) &&
-                                  !typing &&
-                                  !keyboardOpen
+                          (tab != 0 || libraryDockVisible) && !keyboardOpen
                               ? Motion.navIn
                               : Motion.navOut,
                         ),
@@ -723,28 +700,28 @@ class _LibraryShellState extends State<LibraryShell>
                       ),
                     ),
                   ),
-                  // The floating chrome steps aside while the keyboard is up.
+                  // The floating chrome hides only for a real keyboard inset.
                   // It used to ride above the keyboard and cover the results
                   // being typed, which made the bottom of every list
-                  // unreachable (V6). The window is resized for the keyboard
-                  // on this platform, so the focus of a text field is the
-                  // honest signal.
+                  // unreachable (V6).
                   Positioned(
                     left: 0,
                     right: 0,
-                    bottom: keyboardOpen
-                        ? 0
-                        : MediaQuery.viewInsetsOf(context).bottom,
+                    bottom: 0,
                     child: StudliNav(
                       visible:
-                          !typing &&
-                          !keyboardOpen &&
-                          (tab != 0 || libraryDockVisible),
+                          !keyboardOpen && (tab != 0 || libraryDockVisible),
                       selected: tab,
                       onTap: tapTab,
                       searchBadge: indexStatus.busy,
+                      searchHasFailures: indexStatus.failed > 0,
                       progress: pager,
-                      selection: librarySelectionActive ? libraryActions : null,
+                      // Selection actions belong to the Library tab. An
+                      // external jump to another tab must never leave Move /
+                      // Star / Delete operating on a hidden subject (N01).
+                      selection: tab == 0 && librarySelectionActive
+                          ? libraryActions
+                          : null,
                       onDragStart: beginNavDrag,
                       onDragUpdate: updateNavDrag,
                       onDragEnd: endNavDrag,
@@ -2758,35 +2735,42 @@ class _MaterialsListState extends State<MaterialsList> {
               );
             },
           ),
-          leading: SketchButton(
-            Sketch.back,
-            label: 'Back',
-            onPressed: () {
-              if (selected.isNotEmpty) {
-                setState(() => selected.clear());
-              } else {
-                Navigator.pop(context);
-              }
-            },
-          ),
-          actions: [
-            SketchButton(
-              Sketch.reorder,
-              label: 'Sort and filter',
-              onPressed: sorting,
-            ),
-            SketchButton(
-              Sketch.more,
-              label: 'Manage subject',
-              onPressed: () =>
-                  manageSubject(context, widget.store, currentSubject!),
-            ),
-            SketchButton(
-              Sketch.add,
-              label: 'Add material',
-              onPressed: () => widget.onAdd(subjectId: currentSubject!.id),
-            ),
-          ],
+          // While a selection is active, the leading control becomes the
+          // explicit way out of that temporary mode. Other
+          // subject actions step aside so Add / Sort cannot be mistaken for
+          // selection actions.
+          leading: selected.isNotEmpty
+              ? SketchButton(
+                  Sketch.check,
+                  label: 'Done',
+                  onPressed: () => setState(() => selected.clear()),
+                )
+              : SketchButton(
+                  Sketch.back,
+                  label: 'Back',
+                  onPressed: () => Navigator.pop(context),
+                ),
+          actions: selected.isNotEmpty
+              ? const []
+              : [
+                  SketchButton(
+                    Sketch.reorder,
+                    label: 'Sort and filter',
+                    onPressed: sorting,
+                  ),
+                  SketchButton(
+                    Sketch.more,
+                    label: 'Manage subject',
+                    onPressed: () =>
+                        manageSubject(context, widget.store, currentSubject!),
+                  ),
+                  SketchButton(
+                    Sketch.add,
+                    label: 'Add material',
+                    onPressed: () =>
+                        widget.onAdd(subjectId: currentSubject!.id),
+                  ),
+                ],
         ),
         body: NotificationListener<ScrollNotification>(
           onNotification: (n) {

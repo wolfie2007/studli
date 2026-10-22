@@ -947,9 +947,9 @@ class EmptyState extends StatelessWidget {
 /// The bottom padding a scrolling surface needs so its last row clears the
 /// floating chrome and the system keyboard.
 ///
-/// The chrome is dimmed while the keyboard is up, but it is still there, so
-/// its room is always reserved; a platform that reports the keyboard as an
-/// inset adds that too (V6).
+/// The chrome hides while the keyboard is up, but its room is always reserved
+/// so returning lists do not jump; the reported keyboard inset is added too
+/// (V6).
 double listBottomPadding(BuildContext context, {double chrome = 112}) {
   final keyboard = MediaQuery.viewInsetsOf(context).bottom;
   final safe = MediaQuery.paddingOf(context).bottom;

@@ -146,6 +146,10 @@ class _ColdLaunchState extends State<ColdLaunch> with TickerProviderStateMixin {
   @override
   Widget build(BuildContext context) => Scaffold(
     backgroundColor: Theme.of(context).colorScheme.surface,
+    // The shell owns keyboard avoidance: it hides its floating chrome on a
+    // real inset and reserves that room in list padding. Letting this outer
+    // Scaffold consume the inset made the shell see zero and guess from focus.
+    resizeToAvoidBottomInset: false,
     body: Stack(
       children: [
         if (_ready)

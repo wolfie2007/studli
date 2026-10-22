@@ -27,12 +27,10 @@ const double _blurSigma = 20;
 /// Per-cell horizontal breathing room for the sliding lens. Icons and the
 /// lens share this exact inset so the lens centre lands pixel-perfect under
 /// the selected icon (see [StudliNav] geometry note).
-const double _indicatorInset = 4;
+const double _indicatorInset = 6;
 
 /// Vertical breathing room of the lens inside the 64-high bar.
 const double _indicatorInsetY = 6;
-const double _indicatorMinWidth = 54;
-const double _indicatorMaxWidth = 76;
 
 /// Horizontal travel before a press turns into a fly (was `kTouchSlop`, 18).
 /// 6 keeps the lens glued to the finger without turning micro-jitter into a
@@ -46,43 +44,6 @@ const double _dragSlop = 6;
 Path _capsulePath(Rect rect, double radius) {
   final r = math.min(radius, rect.height / 2);
   return Path()..addRRect(RRect.fromRectAndRadius(rect, Radius.circular(r)));
-}
-
-/// The sliding lens: a *continuous* rounded superellipse — Flutter's engine
-/// primitive that matches SwiftUI's `.continuous` corner style. Straight edges
-/// bleed into the ends with the soft Apple shoulder instead of the abrupt
-/// circle-to-line tangent of a pure stadium, so the shape reads as one piece
-/// of glass at every width.
-///
-/// [tailShrink] (0..1) tightens only the trailing end while the lens glides,
-/// producing the leading-heavy "drop" of iOS 26 without a custom path. [dir]
-/// is the smoothed travel direction: +1 right, -1 left, 0 at rest.
-Path _indicatorPath(
-  Rect rect,
-  double radius, {
-  double tailShrink = 0,
-  double dir = 0,
-}) {
-  final r = math.min(radius, rect.height / 2);
-  final tail = r * (1 - .26 * tailShrink.clamp(0, 1));
-  final shrink = tailShrink > .01 && dir.abs() > .01;
-  if (!shrink) {
-    return Path()..addRSuperellipse(
-      ui.RSuperellipse.fromRectAndRadius(rect, Radius.circular(r)),
-    );
-  }
-  final leading = Radius.circular(r);
-  final trailing = Radius.circular(tail);
-  final rightHeavy = dir > 0;
-  return Path()..addRSuperellipse(
-    ui.RSuperellipse.fromRectAndCorners(
-      rect,
-      topLeft: rightHeavy ? trailing : leading,
-      bottomLeft: rightHeavy ? trailing : leading,
-      topRight: rightHeavy ? leading : trailing,
-      bottomRight: rightHeavy ? leading : trailing,
-    ),
-  );
 }
 
 class _CapsuleClipper extends CustomClipper<Path> {
@@ -175,14 +136,10 @@ class _RimPainter extends CustomPainter {
       Paint()
         ..style = PaintingStyle.stroke
         ..strokeWidth = 1
-        ..shader = ui.Gradient.linear(
-          Offset.zero,
-          Offset(0, size.height),
-          [
-            color,
-            color.withValues(alpha: color.a * .14),
-          ],
-        ),
+        ..shader = ui.Gradient.linear(Offset.zero, Offset(0, size.height), [
+          color,
+          color.withValues(alpha: color.a * .14),
+        ]),
     );
   }
 
@@ -322,6 +279,7 @@ class StudliNav extends StatefulWidget {
     required this.selected,
     required this.onTap,
     this.searchBadge = false,
+    this.searchHasFailures = false,
     this.visible = true,
     this.progress,
     this.selection,
@@ -338,6 +296,7 @@ class StudliNav extends StatefulWidget {
   /// tab you are already on goes up, another tab switches (C2).
   final ValueChanged<int> onTap;
   final bool searchBadge;
+  final bool searchHasFailures;
   final bool visible;
 
   /// The shell pager. When provided it is the single source of truth for the
@@ -377,6 +336,11 @@ class _StudliNavState extends State<StudliNav>
   double _lastTick = 0;
   double _vIndex = 0;
   double _cellW = 90;
+  double _barWidth = 360;
+  double _grabPosition = 0;
+  int _dragOrigin = 0;
+  bool _tapCanceled = false;
+  final _focusHighlights = <int>{};
 
   int? _pointer;
   bool _drag = false;
@@ -392,8 +356,11 @@ class _StudliNavState extends State<StudliNav>
     return x / (1 + x.abs());
   }
 
-  int _indexAt(double x) =>
-      ((((x - _indicatorInset) / _cellW).floor())).clamp(0, 3);
+  bool get _rtl => Directionality.of(context) == TextDirection.rtl;
+  int _indexAt(double x) {
+    final physical = (((x - _indicatorInset) / _cellW).floor()).clamp(0, 3);
+    return _rtl ? 3 - physical : physical;
+  }
 
   @override
   void initState() {
@@ -403,11 +370,43 @@ class _StudliNavState extends State<StudliNav>
   }
 
   @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    if (_reduced) {
+      _ticker.stop();
+      for (final spring in [_press, _swell, _pulse, _stretch]) {
+        spring
+          ..value = 0
+          ..velocity = 0;
+      }
+      if (!_drag) {
+        _pos
+          ..value = _rest
+          ..velocity = 0;
+      }
+    }
+  }
+
+  @override
   void didUpdateWidget(StudliNav old) {
     super.didUpdateWidget(old);
+    if ((!widget.visible && old.visible) || old.selection != widget.selection) {
+      final wasDragging = _drag;
+      final origin = _dragOrigin;
+      _resetPress();
+      _drag = false;
+      _pointer = null;
+      _tapCanceled = true;
+      if (wasDragging) {
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          if (mounted) widget.onDragEnd?.call(origin, 0);
+        });
+      }
+    }
     if (old.progress != widget.progress) {
       old.progress?.removeListener(_onProgress);
       widget.progress?.addListener(_onProgress);
+      _aim();
     }
     if (widget.progress == null && old.selected != widget.selected) {
       _targetPos = widget.selected.toDouble();
@@ -428,14 +427,16 @@ class _StudliNavState extends State<StudliNav>
   double get _rest => widget.progress?.value ?? _targetPos;
 
   void _aim() {
-    if (_reduced) {
+    if (widget.progress != null || _reduced) {
       _pos
         ..value = _rest
         ..velocity = 0;
+      _frame.value++;
+    }
+    if (_reduced) {
       _stretch
         ..value = 0
         ..velocity = 0;
-      _frame.value++;
     } else {
       _wake();
     }
@@ -459,9 +460,14 @@ class _StudliNavState extends State<StudliNav>
     final dt = (t - _lastTick).clamp(0.0, 1 / 20);
     _lastTick = t;
     var alive = false;
-    if (!_drag) {
+    if (!_drag && widget.progress == null) {
       alive = _pos.step(dt, _rest, Motion.smooth) || alive;
       _vIndex = _pos.velocity;
+    } else if (!_drag) {
+      final progress = widget.progress;
+      _vIndex = progress is AnimationController && progress.isAnimating
+          ? progress.velocity
+          : 0;
     }
     _stretchTarget = (_vIndex.abs() * Motion.navStretchGain).clamp(0.0, 1.0);
     alive = _stretch.step(dt, _stretchTarget, Motion.navStretch) || alive;
@@ -473,11 +479,20 @@ class _StudliNavState extends State<StudliNav>
   }
 
   void _onDown(PointerDownEvent e) {
+    if (_pointer != null ||
+        e.buttons != kPrimaryButton ||
+        !widget.visible ||
+        widget.selection != null) {
+      return;
+    }
     _pointer = e.pointer;
     _downX = e.localPosition.dx;
     _downY = e.localPosition.dy;
     _lastMove = e.timeStamp;
     _drag = false;
+    _tapCanceled = false;
+    _grabPosition = _rest;
+    _dragOrigin = widget.selected;
     _tracker = VelocityTracker.withKind(e.kind)
       ..addPosition(e.timeStamp, e.localPosition);
     _pressTarget = 1;
@@ -489,21 +504,33 @@ class _StudliNavState extends State<StudliNav>
   }
 
   void _onMove(PointerMoveEvent e) {
-    if (e.pointer != _pointer) return;
+    if (e.pointer != _pointer || _tapCanceled) return;
     _tracker?.addPosition(e.timeStamp, e.localPosition);
     if (!_drag) {
       final dx = (e.localPosition.dx - _downX).abs();
       final dy = (e.localPosition.dy - _downY).abs();
-      // Wait for a clear horizontal intent; a mostly-vertical press must not
-      // hijack the pager.
-      if (dx < _dragSlop || dy > dx) return;
+      if (dy >= _dragSlop && dy > dx) {
+        _tapCanceled = true;
+        _resetPress();
+        return;
+      }
+      if (dx < _dragSlop) return;
+      if (widget.onDragStart == null ||
+          widget.onDragUpdate == null ||
+          widget.onDragEnd == null) {
+        _tapCanceled = true;
+        _resetPress();
+        return;
+      }
       _drag = true;
       _pressTarget = 0;
       _swellTarget = 1;
       _pressedCell = null;
       widget.onDragStart?.call();
     }
-    final raw = (e.localPosition.dx - _indicatorInset) / _cellW;
+    final raw =
+        _grabPosition +
+        (e.localPosition.dx - _downX) / _cellW * (_rtl ? -1 : 1);
     final target = raw < 0
         ? -Motion.rubberBand(-raw, .45)
         : raw > 3
@@ -525,6 +552,14 @@ class _StudliNavState extends State<StudliNav>
     _pressTarget = 0;
     _swellTarget = 0;
     if (!_drag) {
+      final moved = (e.localPosition - Offset(_downX, _downY)).distance;
+      final inside = (Offset.zero & Size(_barWidth, _barHeight)).contains(
+        e.localPosition,
+      );
+      if (_tapCanceled || moved > _dragSlop || !inside) {
+        _resetPress();
+        return;
+      }
       // Bins of [i, i+1): a tap anywhere inside a cell selects that cell
       // (round() would flip cell centers like 1.5 to the next tab).
       final index = _indexAt(_downX);
@@ -544,13 +579,20 @@ class _StudliNavState extends State<StudliNav>
   void _onCancel(PointerCancelEvent e) {
     if (e.pointer != _pointer) return;
     _pointer = null;
-    _pressTarget = 0;
-    _swellTarget = 0;
-    _pressedCell = null;
+    _resetPress();
     if (_drag) {
-      _vIndex = 0;
-      _release();
+      _drag = false;
+      widget.onDragEnd?.call(_dragOrigin, 0);
+      _aim();
     }
+  }
+
+  void _resetPress() {
+    _pressTarget = _swellTarget = 0;
+    _pressedCell = null;
+    _tracker = null;
+    _vIndex = 0;
+    _wake();
   }
 
   void _release() {
@@ -558,7 +600,8 @@ class _StudliNavState extends State<StudliNav>
     _swellTarget = 0;
     _pressedCell = null;
     final vPx = _tracker?.getVelocity().pixelsPerSecond.dx ?? 0;
-    if (vPx != 0) _vIndex = vPx / _cellW;
+    _vIndex = vPx / _cellW * (_rtl ? -1 : 1);
+    _tracker = null;
     final projected = (_pos.value + _vIndex * Motion.projection).round().clamp(
       0,
       3,
@@ -571,62 +614,81 @@ class _StudliNavState extends State<StudliNav>
   @override
   Widget build(BuildContext context) {
     final selection = widget.selection;
-    return IgnorePointer(
-      ignoring: !widget.visible,
-      child: ExcludeSemantics(
-        excluding: !widget.visible,
-        child: AnimatedSlide(
-          offset: widget.visible ? Offset.zero : const Offset(0, 2),
-          duration: Motion.time(
-            context,
-            widget.visible ? Motion.navIn : Motion.navOut,
-          ),
-          curve: widget.visible ? Curves.easeOutQuart : Curves.easeInCubic,
-          child: SafeArea(
-            top: false,
-            minimum: const EdgeInsets.only(bottom: _bottomGap),
-            child: AnimatedBuilder(
-              animation: _frame,
-              builder: (context, child) => Transform.scale(
-                scaleX: 1 - Motion.navSurfacePressX * _press.value,
-                scaleY: 1 - Motion.navSurfacePressY * _press.value,
-                child: child,
-              ),
-              child: Center(
-                heightFactor: 1,
-                child: ConstrainedBox(
-                  constraints: const BoxConstraints(maxWidth: _maxBarWidth),
-                  child: Padding(
-                    padding: const EdgeInsets.symmetric(
-                      horizontal: _sideMargin,
-                    ),
-                    child: SizedBox(
-                      height: _barHeight,
-                      child: StudliFrost(
-                        child: AnimatedSwitcher(
-                          duration: Motion.time(context, Motion.base),
-                          switchInCurve: Motion.easeOut,
-                          switchOutCurve: Motion.easeOut,
-                          transitionBuilder: (child, animation) =>
-                              FadeTransition(
-                                opacity: animation,
-                                child: SlideTransition(
-                                  position: Tween(
-                                    begin: const Offset(0, .16),
-                                    end: Offset.zero,
-                                  ).animate(animation),
-                                  child: child,
+    final current = ValueKey(selection == null ? 'tabs' : 'selection');
+    return ExcludeFocus(
+      excluding: !widget.visible,
+      child: IgnorePointer(
+        ignoring: !widget.visible,
+        child: ExcludeSemantics(
+          excluding: !widget.visible,
+          child: AnimatedSlide(
+            offset: widget.visible ? Offset.zero : const Offset(0, 2),
+            duration: Motion.time(
+              context,
+              widget.visible ? Motion.navIn : Motion.navOut,
+            ),
+            curve: widget.visible ? Curves.easeOutQuart : Curves.easeInCubic,
+            child: SafeArea(
+              top: false,
+              minimum: const EdgeInsets.only(bottom: _bottomGap),
+              child: AnimatedBuilder(
+                animation: _frame,
+                builder: (context, child) => Transform.scale(
+                  scaleX: 1 - Motion.navSurfacePressX * _press.value,
+                  scaleY: 1 - Motion.navSurfacePressY * _press.value,
+                  child: child,
+                ),
+                child: Center(
+                  heightFactor: 1,
+                  child: ConstrainedBox(
+                    constraints: const BoxConstraints(maxWidth: _maxBarWidth),
+                    child: Padding(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: _sideMargin,
+                      ),
+                      child: SizedBox(
+                        height: _barHeight,
+                        child: StudliFrost(
+                          child: AnimatedSwitcher(
+                            duration: Motion.time(context, Motion.base),
+                            switchInCurve: Motion.easeOut,
+                            switchOutCurve: Motion.easeOut,
+                            layoutBuilder: (current, previous) => Stack(
+                              fit: StackFit.expand,
+                              children: [...previous, ?current],
+                            ),
+                            transitionBuilder: (child, animation) {
+                              final active = child.key == current;
+                              return IgnorePointer(
+                                ignoring: !active,
+                                child: ExcludeFocus(
+                                  excluding: !active,
+                                  child: ExcludeSemantics(
+                                    excluding: !active,
+                                    child: FadeTransition(
+                                      opacity: animation,
+                                      child: SlideTransition(
+                                        position: Tween(
+                                          begin: const Offset(0, .16),
+                                          end: Offset.zero,
+                                        ).animate(animation),
+                                        child: child,
+                                      ),
+                                    ),
+                                  ),
                                 ),
-                              ),
-                          child: selection == null
-                              ? KeyedSubtree(
-                                  key: const ValueKey('tabs'),
-                                  child: _tabsView(),
-                                )
-                              : KeyedSubtree(
-                                  key: const ValueKey('selection'),
-                                  child: _selectionView(selection),
-                                ),
+                              );
+                            },
+                            child: selection == null
+                                ? KeyedSubtree(
+                                    key: const ValueKey('tabs'),
+                                    child: _tabsView(),
+                                  )
+                                : KeyedSubtree(
+                                    key: const ValueKey('selection'),
+                                    child: _selectionView(selection),
+                                  ),
+                          ),
                         ),
                       ),
                     ),
@@ -648,6 +710,7 @@ class _StudliNavState extends State<StudliNav>
       height: _barHeight,
       child: LayoutBuilder(
         builder: (context, constraints) {
+          _barWidth = constraints.maxWidth;
           _cellW = ((constraints.maxWidth - _indicatorInset * 2) / 4).clamp(
             1.0,
             double.infinity,
@@ -669,6 +732,7 @@ class _StudliNavState extends State<StudliNav>
                     swell: () => _swell.value,
                     dark: dark,
                     top: _indicatorInsetY,
+                    rtl: _rtl,
                     start: scheme.onSurface.withValues(
                       alpha: dark ? .10 : .105,
                     ),
@@ -693,6 +757,7 @@ class _StudliNavState extends State<StudliNav>
     final pulse = _pulse.value.clamp(0.0, .2);
     final reduced = _reduced;
     final sink = _press.value.clamp(0.0, 1.0);
+    final scheme = Theme.of(context).colorScheme;
     return Padding(
       // Same inset as the lens cell grid, so each icon sits dead-centre in its
       // cell and the lens always lands squarely beneath the active icon.
@@ -701,23 +766,65 @@ class _StudliNavState extends State<StudliNav>
         children: [
           for (var i = 0; i < _tabs.length; i++)
             Expanded(
-              child: Semantics(
-                button: true,
-                selected: i == widget.selected,
-                label: _tabs[i].label,
-                onTap: () => widget.onTap(i),
-                child: ExcludeSemantics(
-                  child: Center(
-                    // A stable key per destination. Tests, and the deep-link
-                    // router, need to point at one tab without guessing at
-                    // the semantics tree (NB2).
-                    key: ValueKey('nav-$i'),
-                    child: _tabIcon(
-                      i,
-                      pos,
-                      pulse,
-                      reduced,
-                      i == _pressedCell ? sink : 0,
+              child: FocusableActionDetector(
+                enabled: widget.visible && widget.selection == null,
+                mouseCursor: SystemMouseCursors.click,
+                onShowFocusHighlight: (focused) {
+                  if (!mounted) return;
+                  setState(
+                    () => focused
+                        ? _focusHighlights.add(i)
+                        : _focusHighlights.remove(i),
+                  );
+                },
+                actions: <Type, Action<Intent>>{
+                  ActivateIntent: CallbackAction<ActivateIntent>(
+                    onInvoke: (_) {
+                      widget.onTap(i);
+                      return null;
+                    },
+                  ),
+                },
+                child: Semantics(
+                  button: true,
+                  selected: i == widget.selected,
+                  label: _tabs[i].label,
+                  value: i == 1
+                      ? widget.searchHasFailures
+                            ? 'Some files need text extraction retry'
+                            : widget.searchBadge
+                            ? 'Indexing files'
+                            : null
+                      : null,
+                  onTap: () => widget.onTap(i),
+                  child: ExcludeSemantics(
+                    child: Tooltip(
+                      message: _tabs[i].label,
+                      excludeFromSemantics: true,
+                      child: Container(
+                        decoration: _focusHighlights.contains(i)
+                            ? BoxDecoration(
+                                borderRadius: BorderRadius.circular(26),
+                                border: Border.all(
+                                  color: scheme.onSurface,
+                                  width: 2,
+                                ),
+                              )
+                            : null,
+                        child: Center(
+                          // A stable key per destination. Tests, and the
+                          // deep-link router, need to point at one tab without
+                          // guessing at the semantics tree (NB2).
+                          key: ValueKey('nav-$i'),
+                          child: _tabIcon(
+                            i,
+                            pos,
+                            pulse,
+                            reduced,
+                            i == _pressedCell ? sink : 0,
+                          ),
+                        ),
+                      ),
                     ),
                   ),
                 ),
@@ -739,8 +846,8 @@ class _StudliNavState extends State<StudliNav>
     return Transform.scale(
       scale: reduced ? 1.0 : 1 + .06 * f + pulse - .07 * sink,
       child: _NavBadge(
-        badge: i == 1 && widget.searchBadge,
-        active: f > .6,
+        badge: i == 1 && (widget.searchBadge || widget.searchHasFailures),
+        error: widget.searchHasFailures,
         child: Stack(
           alignment: Alignment.center,
           children: [
@@ -767,36 +874,48 @@ class _StudliNavState extends State<StudliNav>
         valueListenable: actions.count,
         builder: (context, count, _) => Row(
           children: [
-            const SizedBox(width: 18),
-            Text(
-              '$count',
-              style: TextStyle(
-                fontSize: 15,
-                fontWeight: FontWeight.w600,
-                fontFeatures: const [ui.FontFeature.tabularFigures()],
-                color: scheme.onSurfaceVariant,
+            const SizedBox(width: 8),
+            SizedBox(
+              width: 40,
+              child: Semantics(
+                label: count == 1
+                    ? '1 material selected'
+                    : '$count materials selected',
+                child: ExcludeSemantics(
+                  child: Text(
+                    '$count',
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    textAlign: TextAlign.center,
+                    style: TextStyle(
+                      fontSize: 15,
+                      fontWeight: FontWeight.w600,
+                      fontFeatures: const [ui.FontFeature.tabularFigures()],
+                      color: scheme.onSurfaceVariant,
+                    ),
+                  ),
+                ),
               ),
             ),
             Expanded(
-              child: Row(
-                mainAxisAlignment: MainAxisAlignment.spaceEvenly,
-                children: [
-                  _SelectionAction(
-                    icon: Sketch.move,
-                    label: 'Move',
-                    onPressed: actions.onMove,
-                  ),
-                  _SelectionAction(
-                    icon: Sketch.heart,
-                    label: 'Star',
-                    onPressed: actions.onStar,
-                  ),
-                  _SelectionAction(
-                    icon: Sketch.trash,
-                    label: 'Delete',
-                    onPressed: actions.onDelete,
-                  ),
-                ],
+              child: _SelectionAction(
+                icon: Sketch.move,
+                label: 'Move',
+                onPressed: actions.onMove,
+              ),
+            ),
+            Expanded(
+              child: _SelectionAction(
+                icon: Sketch.heart,
+                label: 'Star',
+                onPressed: actions.onStar,
+              ),
+            ),
+            Expanded(
+              child: _SelectionAction(
+                icon: Sketch.trash,
+                label: 'Delete',
+                onPressed: actions.onDelete,
               ),
             ),
             const SizedBox(width: 8),
@@ -820,11 +939,33 @@ class _SelectionAction extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final iconOnly = MediaQuery.textScalerOf(context).scale(12) > 18;
     return PressScale(
-      child: TextButton.icon(
-        onPressed: onPressed,
-        icon: SketchIcon(icon),
-        label: Text(label),
+      child: Tooltip(
+        message: label,
+        excludeFromSemantics: true,
+        child: TextButton(
+          onPressed: onPressed,
+          style: TextButton.styleFrom(
+            minimumSize: const Size(48, 48),
+            padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 4),
+          ),
+          child: Semantics(
+            label: label,
+            child: ExcludeSemantics(
+              child: iconOnly
+                  ? SketchIcon(icon)
+                  : Column(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        SketchIcon(icon, size: 20),
+                        const SizedBox(height: 2),
+                        Text(label, style: const TextStyle(fontSize: 12)),
+                      ],
+                    ),
+            ),
+          ),
+        ),
       ),
     );
   }
@@ -838,6 +979,7 @@ class _IndicatorPainter extends CustomPainter {
     required this.swell,
     required this.dark,
     required this.top,
+    required this.rtl,
     required this.start,
     required this.end,
     required Listenable repaint,
@@ -848,37 +990,45 @@ class _IndicatorPainter extends CustomPainter {
   final double Function() dir;
   final double Function() swell;
   final bool dark;
+  final bool rtl;
   final double top;
   final Color start, end;
 
   @override
   void paint(Canvas canvas, Size size) {
     final cell = (size.width - _indicatorInset * 2) / 4;
-    final p = pos.value.clamp(-.6, 3.6);
+    final logical = pos.value.clamp(-.6, 3.6);
+    final p = rtl ? 3 - logical : logical;
     final tabCenter = _indicatorInset + (p + .5) * cell;
 
     // Resting proportions: one balanced capsule per cell.
-    final baseWidth = (cell - 14).clamp(_indicatorMinWidth, _indicatorMaxWidth);
+    final baseWidth = cell;
     final baseHeight = (size.height - top * 2).clamp(36.0, 54.0);
 
     final sVal = swell().clamp(0.0, 1.0);
     final st = stretch().clamp(0.0, 1.0);
-    final d = dir().clamp(-1.0, 1.0);
+    final d = dir().clamp(-1.0, 1.0) * (rtl ? -1 : 1);
 
     // Liquid morph: elongate along travel, shed height to keep volume, and
     // push the centre ahead of travel so the lens leads like a falling drop.
     final extra = math.min(st * cell * .24 + sVal * 6.0, cell * .24 + 6.0);
-    final width = baseWidth + extra;
     final height = math.min(
       baseHeight * (1 - .12 * st) + sVal * 3.0,
-      size.height - 2,
+      baseHeight,
     );
+    // Concentric circular ends preserve at least the resting clearance even
+    // while the lens changes height or reaches either travel boundary.
+    final clearance = size.height / 2 - height / 2;
+    final width = math.min(baseWidth + extra, size.width - 2 * clearance);
     final shift = d * extra * .42;
 
     // Never bleed past the frosted capsule's clipped edge (this is what made
     // the old lens look cut off on the end tabs).
     final halfW = width / 2;
-    final cx = (tabCenter + shift).clamp(halfW + 2, size.width - halfW - 2);
+    final cx = (tabCenter + shift).clamp(
+      halfW + clearance,
+      size.width - halfW - clearance,
+    );
     final rect = Rect.fromCenter(
       center: Offset(cx, size.height / 2),
       width: width,
@@ -886,13 +1036,8 @@ class _IndicatorPainter extends CustomPainter {
     );
 
     final r = height / 2;
-    final path = _indicatorPath(rect, r, tailShrink: st, dir: d);
-    final rim = _indicatorPath(
-      rect.deflate(.4),
-      math.max(r - .4, 0),
-      tailShrink: st,
-      dir: d,
-    );
+    final path = _capsulePath(rect, r);
+    final rim = _capsulePath(rect.deflate(.4), math.max(r - .4, 0));
 
     // 1. Soft ink gradient fill:
     canvas.drawPath(
@@ -926,7 +1071,8 @@ class _IndicatorPainter extends CustomPainter {
       old.start != start ||
       old.end != end ||
       old.top != top ||
-      old.dark != dark;
+      old.dark != dark ||
+      old.rtl != rtl;
 }
 
 /// Search-tab icon with an optional notification dot (AnimatedScale +
@@ -934,12 +1080,12 @@ class _IndicatorPainter extends CustomPainter {
 class _NavBadge extends StatelessWidget {
   const _NavBadge({
     required this.badge,
-    required this.active,
+    required this.error,
     required this.child,
   });
 
   final bool badge;
-  final bool active;
+  final bool error;
   final Widget child;
 
   @override
@@ -953,18 +1099,24 @@ class _NavBadge extends StatelessWidget {
           end: -4,
           child: AnimatedScale(
             scale: badge ? 1.0 : 0.9,
-            duration: badge ? Motion.badgeIn : Motion.badgeOut,
+            duration: Motion.time(
+              context,
+              badge ? Motion.badgeIn : Motion.badgeOut,
+            ),
             curve: Curves.easeOut,
             child: AnimatedOpacity(
               opacity: badge ? 1.0 : 0.0,
-              duration: badge ? Motion.badgeIn : Motion.badgeOut,
+              duration: Motion.time(
+                context,
+                badge ? Motion.badgeIn : Motion.badgeOut,
+              ),
               child: Container(
                 width: 6,
                 height: 6,
                 decoration: BoxDecoration(
-                  color: active
-                      ? const Color(0xFFFFFFFF)
-                      : Theme.of(context).colorScheme.error,
+                  color: error
+                      ? Theme.of(context).colorScheme.error
+                      : Theme.of(context).colorScheme.onSurfaceVariant,
                   shape: BoxShape.circle,
                 ),
               ),

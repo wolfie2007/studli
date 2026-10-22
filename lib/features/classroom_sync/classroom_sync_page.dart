@@ -120,13 +120,17 @@ Future<bool> _confirm(
         title: Text(title),
         content: Text(body),
         actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(context, false),
-            child: const Text('Cancel'),
+          PressScale(
+            child: TextButton(
+              onPressed: () => Navigator.pop(context, false),
+              child: const Text('Cancel'),
+            ),
           ),
-          FilledButton(
-            onPressed: () => Navigator.pop(context, true),
-            child: Text(action),
+          PressScale(
+            child: FilledButton(
+              onPressed: () => Navigator.pop(context, true),
+              child: Text(action),
+            ),
           ),
         ],
       ),
@@ -257,13 +261,15 @@ class _ClassroomSyncPageState extends State<ClassroomSyncPage>
       appBar: AppBar(
         title: const Text('Google Classroom'),
         actions: [
-          IconButton(
-            tooltip: 'Google account',
-            icon: const Icon(Icons.account_circle_outlined),
-            onPressed: () => Navigator.push(
-              context,
-              MaterialPageRoute(
-                builder: (_) => _AccountPage(controller: controller),
+          PressScale(
+            child: IconButton(
+              tooltip: 'Google account',
+              icon: const Icon(Icons.account_circle_outlined),
+              onPressed: () => Navigator.push(
+                context,
+                MaterialPageRoute(
+                  builder: (_) => _AccountPage(controller: controller),
+                ),
               ),
             ),
           ),
@@ -292,10 +298,12 @@ class _ClassroomSyncPageState extends State<ClassroomSyncPage>
       const Text('Studli never uploads, changes or submits your work.'),
       _ErrorNotice(controller),
       const SizedBox(height: 24),
-      FilledButton(
-        onPressed: controller.busy ? null : connect,
-        child: Text(
-          controller.busy ? 'Connecting…' : 'Connect Google Classroom',
+      PressScale(
+        child: FilledButton(
+          onPressed: controller.busy ? null : connect,
+          child: Text(
+            controller.busy ? 'Connecting…' : 'Connect Google Classroom',
+          ),
         ),
       ),
       ExpansionTile(
@@ -336,9 +344,11 @@ class _ClassroomSyncPageState extends State<ClassroomSyncPage>
           if (widget.store.settings['classroomNeedsReconnect'] == true)
             _Notice(
               'Reconnect to check for new material. Your saved files are safe.',
-              action: FilledButton(
-                onPressed: controller.busy ? null : connect,
-                child: const Text('Reconnect account'),
+              action: PressScale(
+                child: FilledButton(
+                  onPressed: controller.busy ? null : connect,
+                  child: const Text('Reconnect account'),
+                ),
               ),
             ),
           Text(
@@ -361,24 +371,30 @@ class _ClassroomSyncPageState extends State<ClassroomSyncPage>
           _Actions(
             children: [
               if (chosen.isNotEmpty)
-                FilledButton.icon(
-                  onPressed: controller.busy ? null : controller.syncAll,
-                  icon: const Icon(Icons.refresh_rounded, size: 18),
-                  label: const Text('Check for new files'),
-                ),
-              OutlinedButton(
-                onPressed: () => Navigator.push(
-                  context,
-                  MaterialPageRoute(
-                    builder: (_) => ClassroomSyncDetailsPage(
-                      store: widget.store,
-                      controller: controller,
-                      indexer: indexer,
-                    ),
+                PressScale(
+                  child: FilledButton.icon(
+                    onPressed: controller.busy ? null : controller.syncAll,
+                    icon: const SketchIcon(Sketch.refresh, size: 20),
+                    label: const Text('Check for new files'),
                   ),
                 ),
-                child: Text(
-                  attention > 0 ? 'Activity · $attention need you' : 'Activity',
+              PressScale(
+                child: OutlinedButton(
+                  onPressed: () => Navigator.push(
+                    context,
+                    MaterialPageRoute(
+                      builder: (_) => ClassroomSyncDetailsPage(
+                        store: widget.store,
+                        controller: controller,
+                        indexer: indexer,
+                      ),
+                    ),
+                  ),
+                  child: Text(
+                    attention > 0
+                        ? 'Activity · $attention need you'
+                        : 'Activity',
+                  ),
                 ),
               ),
             ],
@@ -388,17 +404,21 @@ class _ClassroomSyncPageState extends State<ClassroomSyncPage>
           const SizedBox(height: 20),
           for (final linked in chosen) _courseRow(linked),
           const SizedBox(height: 12),
-          OutlinedButton.icon(
-            onPressed: controller.busy ? null : chooseCourses,
-            icon: const Icon(Icons.add_rounded, size: 18),
-            label: const Text('Add courses'),
+          PressScale(
+            child: OutlinedButton.icon(
+              onPressed: controller.busy ? null : chooseCourses,
+              icon: const SketchIcon(Sketch.add, size: 20),
+              label: const Text('Add courses'),
+            ),
           ),
           if (controller.courses.isEmpty)
             _Notice(
               'No student courses found for this account. Try another account or refresh the list.',
-              action: TextButton(
-                onPressed: controller.busy ? null : controller.refreshCourses,
-                child: const Text('Refresh courses'),
+              action: PressScale(
+                child: TextButton(
+                  onPressed: controller.busy ? null : controller.refreshCourses,
+                  child: const Text('Refresh courses'),
+                ),
               ),
             ),
           if (controller.archivedCourses.isNotEmpty)
@@ -499,9 +519,11 @@ class _JobNotice extends StatelessWidget {
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           const LinearProgressIndicator(),
-          TextButton(
-            onPressed: controller.stop,
-            child: const Text('Stop · Keep saved files'),
+          PressScale(
+            child: TextButton(
+              onPressed: controller.stop,
+              child: const Text('Stop · Keep saved files'),
+            ),
           ),
         ],
       ),
@@ -643,9 +665,11 @@ class _BottomAction extends StatelessWidget {
         24,
         16 + MediaQuery.viewInsetsOf(context).bottom,
       ),
-      child: FilledButton(
-        onPressed: onPressed,
-        child: Text(label, textAlign: TextAlign.center),
+      child: PressScale(
+        child: FilledButton(
+          onPressed: onPressed,
+          child: Text(label, textAlign: TextAlign.center),
+        ),
       ),
     ),
   );
@@ -780,17 +804,19 @@ class _ReviewPageState extends State<_ReviewPage> {
                 'Saved files are in your subjects. Review any problems in Classroom activity. You can keep saving by hand or turn on automatic saving below.',
               ),
               if (failedCount > 0)
-                OutlinedButton(
-                  onPressed: () => Navigator.push(
-                    context,
-                    MaterialPageRoute(
-                      builder: (_) => ClassroomSyncDetailsPage(
-                        store: c.store,
-                        controller: c,
+                PressScale(
+                  child: OutlinedButton(
+                    onPressed: () => Navigator.push(
+                      context,
+                      MaterialPageRoute(
+                        builder: (_) => ClassroomSyncDetailsPage(
+                          store: c.store,
+                          controller: c,
+                        ),
                       ),
                     ),
+                    child: const Text('Review problems'),
                   ),
-                  child: const Text('Review problems'),
                 ),
               for (final id in widget.courseIds)
                 Builder(
@@ -832,9 +858,11 @@ class _ReviewPageState extends State<_ReviewPage> {
             _ErrorNotice(c),
             _JobNotice(c),
             if (c.error != null && !c.busy)
-              TextButton(
-                onPressed: review,
-                child: const Text('Check again and update review'),
+              PressScale(
+                child: TextButton(
+                  onPressed: review,
+                  child: const Text('Check again and update review'),
+                ),
               ),
             for (final id in widget.courseIds)
               if (plans[id] != null) ...[
@@ -1126,14 +1154,18 @@ class _CoursePageState extends State<_CoursePage> {
               _Actions(
                 children: [
                   if (course.subjectId != null)
-                    OutlinedButton(
-                      onPressed: () => subject(course),
-                      child: const Text('Open subject'),
+                    PressScale(
+                      child: OutlinedButton(
+                        onPressed: () => subject(course),
+                        child: const Text('Open subject'),
+                      ),
                     ),
-                  TextButton(
-                    onPressed: () =>
-                        _openWeb(context, 'https://classroom.google.com/'),
-                    child: const Text('Open Classroom'),
+                  PressScale(
+                    child: TextButton(
+                      onPressed: () =>
+                          _openWeb(context, 'https://classroom.google.com/'),
+                      child: const Text('Open Classroom'),
+                    ),
                   ),
                 ],
               ),
@@ -1143,12 +1175,14 @@ class _CoursePageState extends State<_CoursePage> {
                   'This account no longer has access. Your downloaded files stay in Studli.',
                 )
               else
-                FilledButton(
-                  onPressed: c.busy ? null : () => review(course),
-                  child: Text(
-                    course.firstSyncConfirmed
-                        ? 'Review new files'
-                        : 'Review and save files',
+                PressScale(
+                  child: FilledButton(
+                    onPressed: c.busy ? null : () => review(course),
+                    child: Text(
+                      course.firstSyncConfirmed
+                          ? 'Review new files'
+                          : 'Review and save files',
+                    ),
                   ),
                 ),
               SwitchListTile(
@@ -1332,18 +1366,20 @@ class _MaterialEntry extends StatelessWidget {
                   course != null &&
                   !controller.busy &&
                   (canRetry || restore || _newer(row)))
-                TextButton(
-                  onPressed: () => controller.actOnFile(
-                    course,
-                    row['remoteFileId'] as String,
-                    restore: restore,
-                  ),
-                  child: Text(
-                    restore
-                        ? 'Restore and save'
-                        : _newer(row)
-                        ? 'Save new version'
-                        : 'Retry saving',
+                PressScale(
+                  child: TextButton(
+                    onPressed: () => controller.actOnFile(
+                      course,
+                      row['remoteFileId'] as String,
+                      restore: restore,
+                    ),
+                    child: Text(
+                      restore
+                          ? 'Restore and save'
+                          : _newer(row)
+                          ? 'Save new version'
+                          : 'Retry saving',
+                    ),
                   ),
                 ),
               if (!history &&
@@ -1353,38 +1389,48 @@ class _MaterialEntry extends StatelessWidget {
                   !restore &&
                   item?.isFile == true &&
                   !_newer(row))
-                TextButton(
-                  onPressed: () => controller.actOnFile(
-                    course,
-                    row['remoteFileId'] as String,
+                PressScale(
+                  child: TextButton(
+                    onPressed: () => controller.actOnFile(
+                      course,
+                      row['remoteFileId'] as String,
+                    ),
+                    child: const Text('Download again'),
                   ),
-                  child: const Text('Download again'),
                 ),
               if (_changed(row))
-                TextButton(
-                  onPressed: controller.busy
-                      ? null
-                      : () => controller.keepVersion(
-                          row['courseId'] as String,
-                          row['remoteFileId'] as String,
-                        ),
-                  child: const Text('Keep current version'),
+                PressScale(
+                  child: TextButton(
+                    onPressed: controller.busy
+                        ? null
+                        : () => controller.keepVersion(
+                            row['courseId'] as String,
+                            row['remoteFileId'] as String,
+                          ),
+                    child: const Text('Keep current version'),
+                  ),
                 ),
               if (item?.postUrl != null || item?.url != null)
-                TextButton(
-                  onPressed: () =>
-                      _openWeb(context, item?.postUrl ?? item?.url),
-                  child: const Text('Open source'),
+                PressScale(
+                  child: TextButton(
+                    onPressed: () =>
+                        _openWeb(context, item?.postUrl ?? item?.url),
+                    child: const Text('Open source'),
+                  ),
                 ),
               if (!history && row['localDocId'] != null && !restore)
-                TextButton(
-                  onPressed: () => versions(context),
-                  child: const Text('Saved versions'),
+                PressScale(
+                  child: TextButton(
+                    onPressed: () => versions(context),
+                    child: const Text('Saved versions'),
+                  ),
                 ),
               if (!history && (row['occurrences'] as int? ?? 0) > 1)
-                TextButton(
-                  onPressed: () => sources(context),
-                  child: const Text('View all source posts'),
+                PressScale(
+                  child: TextButton(
+                    onPressed: () => sources(context),
+                    child: const Text('View all source posts'),
+                  ),
                 ),
             ],
           ),
@@ -1539,10 +1585,12 @@ class _ClassroomSyncDetailsPageState extends State<ClassroomSyncDetailsPage> {
               spacing: 8,
               children: [
                 for (final value in ['Needs you', 'Saved', 'All'])
-                  ChoiceChip(
-                    label: Text(value),
-                    selected: filter == value,
-                    onSelected: (_) => setState(() => filter = value),
+                  PressScale(
+                    child: ChoiceChip(
+                      label: Text(value),
+                      selected: filter == value,
+                      onSelected: (_) => setState(() => filter = value),
+                    ),
                   ),
               ],
             ),
@@ -1586,53 +1634,61 @@ class _AccountPage extends StatelessWidget {
           _ErrorNotice(controller),
           const SizedBox(height: 20),
           if (controller.connected) ...[
-            OutlinedButton(
-              onPressed: controller.busy ? null : controller.connect,
-              child: const Text('Reconnect account'),
+            PressScale(
+              child: OutlinedButton(
+                onPressed: controller.busy ? null : controller.connect,
+                child: const Text('Reconnect account'),
+              ),
             ),
-            TextButton(
-              onPressed: controller.busy
-                  ? null
-                  : () async {
-                      if (!await _confirm(
-                        context,
-                        'Switch Google account?',
-                        'Downloaded files stay. Current course links and files-you-removed memory are reset. You’ll choose courses for the other account.',
-                        'Switch account',
-                      )) {
-                        return;
-                      }
-                      await controller.disconnect();
-                      if (!context.mounted) return;
-                      await controller.connect();
-                      if (context.mounted && controller.connected) {
-                        Navigator.pop(context);
-                      }
-                    },
-              child: const Text('Switch account'),
+            PressScale(
+              child: TextButton(
+                onPressed: controller.busy
+                    ? null
+                    : () async {
+                        if (!await _confirm(
+                          context,
+                          'Switch Google account?',
+                          'Downloaded files stay. Current course links and files-you-removed memory are reset. You’ll choose courses for the other account.',
+                          'Switch account',
+                        )) {
+                          return;
+                        }
+                        await controller.disconnect();
+                        if (!context.mounted) return;
+                        await controller.connect();
+                        if (context.mounted && controller.connected) {
+                          Navigator.pop(context);
+                        }
+                      },
+                child: const Text('Switch account'),
+              ),
             ),
-            TextButton(
-              onPressed: controller.busy
-                  ? null
-                  : () async {
-                      if (!await _confirm(
-                        context,
-                        'Disconnect Google Classroom?',
-                        'Downloaded files stay. Course links and files-you-removed memory are reset. If Google is unreachable, remove Studli’s access from your Google account too.',
-                        'Disconnect',
-                      )) {
-                        return;
-                      }
-                      await controller.disconnect();
-                      if (context.mounted) Navigator.pop(context);
-                    },
-              child: const Text('Disconnect Google Classroom'),
+            PressScale(
+              child: TextButton(
+                onPressed: controller.busy
+                    ? null
+                    : () async {
+                        if (!await _confirm(
+                          context,
+                          'Disconnect Google Classroom?',
+                          'Downloaded files stay. Course links and files-you-removed memory are reset. If Google is unreachable, remove Studli’s access from your Google account too.',
+                          'Disconnect',
+                        )) {
+                          return;
+                        }
+                        await controller.disconnect();
+                        if (context.mounted) Navigator.pop(context);
+                      },
+                child: const Text('Disconnect Google Classroom'),
+              ),
             ),
           ],
-          TextButton(
-            onPressed: () =>
-                _openWeb(context, 'https://myaccount.google.com/connections'),
-            child: const Text('Manage Google permissions'),
+          PressScale(
+            child: TextButton(
+              onPressed: () =>
+                  _openWeb(context, 'https://myaccount.google.com/connections'),
+              child: const Text('Manage Google permissions'),
+            ),
           ),
         ],
       ),
@@ -1656,14 +1712,16 @@ class ClassroomLibraryShortcut extends StatelessWidget {
           padding: const EdgeInsets.symmetric(horizontal: 24),
           child: Align(
             alignment: Alignment.centerLeft,
-            child: TextButton.icon(
-              icon: const Icon(Icons.school_outlined, size: 18),
-              label: const Text('Classroom'),
-              onPressed: () => Navigator.push(
-                context,
-                MaterialPageRoute(
-                  builder: (_) =>
-                      ClassroomSyncPage(store: store, indexer: indexer),
+            child: PressScale(
+              child: TextButton.icon(
+                icon: const Icon(Icons.school_outlined, size: 18),
+                label: const Text('Classroom'),
+                onPressed: () => Navigator.push(
+                  context,
+                  MaterialPageRoute(
+                    builder: (_) =>
+                        ClassroomSyncPage(store: store, indexer: indexer),
+                  ),
                 ),
               ),
             ),
@@ -1731,23 +1789,27 @@ class _SubjectClassroomSyncRowState extends State<SubjectClassroomSyncRow> {
         padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 4),
         child: _Actions(
           children: [
-            OutlinedButton.icon(
-              onPressed: c.busy ? null : () => check(courses),
-              icon: const Icon(Icons.refresh_rounded, size: 18),
-              label: Text(
-                c.busy
-                    ? 'Checking Classroom…'
-                    : 'Check Classroom · ${courses.length}',
-              ),
-            ),
-            TextButton(
-              onPressed: () => Navigator.push(
-                context,
-                MaterialPageRoute(
-                  builder: (_) => ClassroomSyncPage(store: widget.store),
+            PressScale(
+              child: OutlinedButton.icon(
+                onPressed: c.busy ? null : () => check(courses),
+                icon: const SketchIcon(Sketch.refresh, size: 20),
+                label: Text(
+                  c.busy
+                      ? 'Checking Classroom…'
+                      : 'Check Classroom · ${courses.length}',
                 ),
               ),
-              child: const Text('Review files'),
+            ),
+            PressScale(
+              child: TextButton(
+                onPressed: () => Navigator.push(
+                  context,
+                  MaterialPageRoute(
+                    builder: (_) => ClassroomSyncPage(store: widget.store),
+                  ),
+                ),
+                child: const Text('Review files'),
+              ),
             ),
           ],
         ),

@@ -137,18 +137,23 @@ abstract final class Haptics {
   /// A tick: checkboxes, favourites, picks, successful saves.
   static Future<void> checkbox(BuildContext context) =>
       _fire(context, HapticKind.light);
+
   /// A lift: the start of a drag or long press.
   static Future<void> pickUp(BuildContext context) =>
       _fire(context, HapticKind.medium);
+
   /// A settle: the end of a drag or reorder.
   static Future<void> drop(BuildContext context) =>
       _fire(context, HapticKind.light);
+
   /// A favourite toggled.
   static Future<void> favorite(BuildContext context) =>
       _fire(context, HapticKind.light);
+
   /// A selection changed: chips, day pickers, time pickers.
   static Future<void> select(BuildContext context) =>
       _fire(context, HapticKind.selection);
+
   /// Something failed.
   static Future<void> error(BuildContext context) =>
       _fire(context, HapticKind.error);
@@ -263,7 +268,22 @@ class MotionController extends AnimationController {
 class PressScale extends StatefulWidget {
   final Widget child;
   final bool lift;
-  const PressScale({super.key, required this.child, this.lift = false});
+
+  /// The scale the surface settles at while pressed. Defaults to the
+  /// vocabulary for the child's family; icon buttons pass their own.
+  final double? scale;
+
+  /// Overrides the enabled state when the pressable is not a Material
+  /// control (a custom button, for example).
+  final bool? enabled;
+
+  const PressScale({
+    super.key,
+    required this.child,
+    this.lift = false,
+    this.scale,
+    this.enabled,
+  });
   @override
   State<PressScale> createState() => _PressScaleState();
 }
@@ -273,7 +293,14 @@ class _PressScaleState extends State<PressScale>
   late final controller = AnimationController.unbounded(vsync: this);
   int? pointer;
   Offset? origin;
+
+  /// A press belongs to the deepest pressable under the finger. Without
+  /// this, a button inside a tappable row made the row flinch too, and the
+  /// two scales multiplied into a visible shrink.
+  static final Set<int> _claimed = <int>{};
+
   bool get enabled {
+    if (widget.enabled != null) return widget.enabled!;
     final child = widget.child;
     if (child is ButtonStyleButton) return child.enabled;
     if (child is IconButton) return child.onPressed != null;
@@ -285,11 +312,23 @@ class _PressScaleState extends State<PressScale>
     if (child is SwitchListTile) return child.onChanged != null;
     if (child is Checkbox) return child.onChanged != null;
     if (child is Switch) return child.onChanged != null;
+    if (child is ChoiceChip) return child.onSelected != null;
+    if (child is FilterChip) return child.onSelected != null;
+    if (child is ActionChip) return child.onPressed != null;
+    if (child is InputChip) {
+      return child.onPressed != null || child.onSelected != null;
+    }
     if (child is InkWell) {
       return child.onTap != null || child.onLongPress != null;
     }
     return true;
   }
+
+  double get _pressScale =>
+      widget.scale ??
+      (widget.child is ButtonStyleButton
+          ? Motion.pressButton
+          : Motion.pressScale);
 
   void target(double value) {
     if (Motion.reduced(context)) {
@@ -307,6 +346,7 @@ class _PressScaleState extends State<PressScale>
   }
 
   void release() {
+    if (pointer != null) _claimed.remove(pointer);
     pointer = null;
     origin = null;
     target(0);
@@ -314,6 +354,7 @@ class _PressScaleState extends State<PressScale>
 
   @override
   void dispose() {
+    if (pointer != null) _claimed.remove(pointer);
     controller.dispose();
     super.dispose();
   }
@@ -321,9 +362,13 @@ class _PressScaleState extends State<PressScale>
   @override
   Widget build(BuildContext context) => Listener(
     onPointerDown: (e) {
-      if (!enabled || pointer != null) return;
+      if (pointer != null || _claimed.contains(e.pointer)) return;
+      // Claim even a disabled control: its press belongs here, not to the
+      // tappable row behind it.
+      _claimed.add(e.pointer);
       pointer = e.pointer;
       origin = e.position;
+      if (!enabled) return;
       target(1);
     },
     onPointerMove: (e) {
@@ -350,10 +395,10 @@ class _PressScaleState extends State<PressScale>
       builder: (context, child) {
         final value = Motion.reduced(context) ? 0.0 : controller.value;
         if (!widget.lift) {
-          final scale = widget.child is ButtonStyleButton
-              ? Motion.pressButton
-              : Motion.pressScale;
-          return Transform.scale(scale: 1 + (scale - 1) * value, child: child);
+          return Transform.scale(
+            scale: 1 + (_pressScale - 1) * value,
+            child: child,
+          );
         }
         final shadow = !MotionScope.liteOf(context) && !Motion.reduced(context);
         return Transform.translate(
@@ -765,8 +810,11 @@ class _LivingInkCheckboxState extends State<LivingInkCheckbox>
             ? null
             : () => widget.onChanged!(!widget.checked),
         child: SizedBox(
-          width: 36,
-          height: 36,
+          // The mark is 22px; a live control asks for a full 48px target.
+          // A decorative reflection keeps the tighter 36px box so it can
+          // sit inside a dense checklist row without growing it.
+          width: widget.onChanged == null ? 36 : 48,
+          height: widget.onChanged == null ? 36 : 48,
           child: Center(
             child: AnimatedBuilder(
               animation: bounce,
@@ -1498,6 +1546,7 @@ class MotionPager extends StatefulWidget {
   final AnimationController progress;
   final List<Widget> children;
   final int selected;
+
   /// A swipe settled on a page: the tab changed because of the gesture, not
   /// because someone tapped a destination.
   final ValueChanged<int> onSettled;

@@ -37,9 +37,11 @@ class _ImageViewerPageState extends State<ImageViewerPage> {
       onDismiss: () => Navigator.pop(context),
     ),
     bottomNavigationBar: SafeArea(
-      child: TextButton(
-        onPressed: () => transform.value = Matrix4.identity(),
-        child: const Text('Fit'),
+      child: PressScale(
+        child: TextButton(
+          onPressed: () => transform.value = Matrix4.identity(),
+          child: const Text('Fit'),
+        ),
       ),
     ),
   );
@@ -297,9 +299,9 @@ class _MotionImageViewerState extends State<MotionImageViewer>
                 if (scale < 1 || scale > 6) {
                   zoomToMatrix(
                     Matrix4.diagonal3Values(
-                       scale.clamp(1, 6),
-                       scale.clamp(1, 6),
-                       1,
+                      scale.clamp(1, 6),
+                      scale.clamp(1, 6),
+                      1,
                     ),
                   );
                 }
@@ -382,7 +384,9 @@ class _MotionImageViewerState extends State<MotionImageViewer>
                     icon: AppIcons.chevronRight,
                     mirrorInRtl: true,
                     semanticLabel: 'Next screenshot',
-                    onPressed: index < images.length - 1 ? () => change(1) : null,
+                    onPressed: index < images.length - 1
+                        ? () => change(1)
+                        : null,
                   ),
                 ],
               ),

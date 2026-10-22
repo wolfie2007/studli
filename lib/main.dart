@@ -90,17 +90,27 @@ class _StudyLibraryBootstrapState extends State<StudyLibraryBootstrap> {
         debugShowCheckedModeBanner: false,
         theme: lightTheme,
         darkTheme: darkTheme,
+        builder: (context, child) => Theme(
+          data: Theme.of(context).copyWith(
+            splashFactory: MediaQuery.disableAnimationsOf(context)
+                ? NoSplash.splashFactory
+                : InkRipple.splashFactory,
+          ),
+          child: child!,
+        ),
         home: Scaffold(
           body: SafeArea(
             child: EmptyState(
               title: 'Your library needs attention.',
               body: readableError(error!),
-              action: FilledButton(
-                onPressed: () {
-                  setState(() => error = null);
-                  _boot();
-                },
-                child: const Text('Try opening again'),
+              action: PressScale(
+                child: FilledButton(
+                  onPressed: () {
+                    setState(() => error = null);
+                    _boot();
+                  },
+                  child: const Text('Try opening again'),
+                ),
               ),
             ),
           ),
@@ -223,29 +233,37 @@ class _StudyLibraryAppState extends State<StudyLibraryApp> {
         'dark' => Brightness.dark,
         _ => MediaQuery.platformBrightnessOf(context),
       });
+      final calm =
+          MediaQuery.disableAnimationsOf(context) || motion == 'reduced';
       return MotionScope(
         lite: lite,
         haptics: haptics,
         child: MediaQuery(
-          data: MediaQuery.of(context).copyWith(
-            disableAnimations:
-                MediaQuery.disableAnimationsOf(context) || motion == 'reduced',
-          ),
-          child: AnnotatedRegion<SystemUiOverlayStyle>(
-            value: SystemUiOverlayStyle(
-              statusBarColor: Colors.transparent,
-              statusBarIconBrightness:
-                  Theme.of(context).brightness == Brightness.dark
-                  ? Brightness.light
-                  : Brightness.dark,
-              systemNavigationBarColor: Theme.of(context).colorScheme.surface,
-              systemNavigationBarIconBrightness:
-                  Theme.of(context).brightness == Brightness.dark
-                  ? Brightness.light
-                  : Brightness.dark,
-              systemNavigationBarContrastEnforced: false,
+          data: MediaQuery.of(context).copyWith(disableAnimations: calm),
+          child: Theme(
+            // A splash is an animation too. Reduced motion keeps the press
+            // highlight and the springless color shift, but drops the ripple.
+            data: Theme.of(context).copyWith(
+              splashFactory: calm
+                  ? NoSplash.splashFactory
+                  : InkRipple.splashFactory,
             ),
-            child: child!,
+            child: AnnotatedRegion<SystemUiOverlayStyle>(
+              value: SystemUiOverlayStyle(
+                statusBarColor: Colors.transparent,
+                statusBarIconBrightness:
+                    Theme.of(context).brightness == Brightness.dark
+                    ? Brightness.light
+                    : Brightness.dark,
+                systemNavigationBarColor: Theme.of(context).colorScheme.surface,
+                systemNavigationBarIconBrightness:
+                    Theme.of(context).brightness == Brightness.dark
+                    ? Brightness.light
+                    : Brightness.dark,
+                systemNavigationBarContrastEnforced: false,
+              ),
+              child: child!,
+            ),
           ),
         ),
       );

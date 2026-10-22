@@ -931,9 +931,11 @@ class _NoteEditorPageState extends State<NoteEditorPage>
                 style: Theme.of(context).textTheme.bodySmall,
               ),
               const SizedBox(height: 8),
-              TextButton(
-                onPressed: busy ? null : () => removeAttachment(a),
-                child: const Text('Remove from note'),
+              PressScale(
+                child: TextButton(
+                  onPressed: busy ? null : () => removeAttachment(a),
+                  child: const Text('Remove from note'),
+                ),
               ),
             ],
           ),
@@ -997,15 +999,17 @@ class _NoteEditorPageState extends State<NoteEditorPage>
                           ).colorScheme.surface.withValues(alpha: .85),
                           shape: BoxShape.circle,
                         ),
-                        child: IconButton(
-                          tooltip: 'Attachment actions',
-                          constraints: const BoxConstraints(
-                            minWidth: 36,
-                            minHeight: 36,
+                        child: PressScale(
+                          child: IconButton(
+                            tooltip: 'Attachment actions',
+                            constraints: const BoxConstraints(
+                              minWidth: 44,
+                              minHeight: 44,
+                            ),
+                            padding: EdgeInsets.zero,
+                            icon: const SketchIcon(Sketch.more, size: 20),
+                            onPressed: busy ? null : () => attachmentActions(a),
                           ),
-                          padding: EdgeInsets.zero,
-                          icon: const SketchIcon(Sketch.more, size: 20),
-                          onPressed: busy ? null : () => attachmentActions(a),
                         ),
                       ),
                       const SizedBox(width: 6),
@@ -1016,15 +1020,17 @@ class _NoteEditorPageState extends State<NoteEditorPage>
                           ).colorScheme.surface.withValues(alpha: .85),
                           shape: BoxShape.circle,
                         ),
-                        child: IconButton(
-                          tooltip: 'Remove from note',
-                          constraints: const BoxConstraints(
-                            minWidth: 36,
-                            minHeight: 36,
+                        child: PressScale(
+                          child: IconButton(
+                            tooltip: 'Remove from note',
+                            constraints: const BoxConstraints(
+                              minWidth: 44,
+                              minHeight: 44,
+                            ),
+                            padding: EdgeInsets.zero,
+                            icon: const SketchIcon(Sketch.close, size: 20),
+                            onPressed: busy ? null : () => removeAttachment(a),
                           ),
-                          padding: EdgeInsets.zero,
-                          icon: const Icon(Icons.close_rounded, size: 18),
-                          onPressed: busy ? null : () => removeAttachment(a),
                         ),
                       ),
                     ],
@@ -1211,10 +1217,12 @@ class _NoteEditorPageState extends State<NoteEditorPage>
     child: Row(
       mainAxisSize: MainAxisSize.min,
       children: [
-        IconButton(
-          tooltip: 'Back to tools',
-          icon: const SketchIcon(Sketch.back, size: 20),
-          onPressed: () => setState(() => _showTypographyBar = false),
+        PressScale(
+          child: IconButton(
+            tooltip: 'Back to tools',
+            icon: const SketchIcon(Sketch.back, size: 20),
+            onPressed: () => setState(() => _showTypographyBar = false),
+          ),
         ),
         const SizedBox(width: 4),
         Container(
@@ -1236,7 +1244,7 @@ class _NoteEditorPageState extends State<NoteEditorPage>
             child: TextButton(
               onPressed: busy ? null : () => applyStyle(e.$1),
               style: TextButton.styleFrom(
-                minimumSize: const Size(36, 36),
+                minimumSize: const Size(44, 44),
                 padding: const EdgeInsets.symmetric(
                   horizontal: 10,
                   vertical: 6,

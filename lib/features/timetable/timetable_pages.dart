@@ -73,9 +73,9 @@ class _TimetablePageState extends State<TimetablePage> {
     appBar: AppBar(
       title: const Text('Schedule'),
       actions: [
-        IconButton(
-          tooltip: 'Add exam date',
-          icon: const Icon(Icons.event_note_outlined),
+        AppIconButton(
+          icon: AppIcons.calendar,
+          semanticLabel: 'Add exam date',
           onPressed: () => showExamSheet(context, store: store),
         ),
       ],
@@ -730,13 +730,15 @@ Future<void> editTimetableClass(
                 spacing: 8,
                 children: [
                   for (final k in timetableKinds)
-                    ChoiceChip(
-                      label: Text(_kindName(k)),
-                      selected: kind == k,
-                      onSelected: (_) {
-                        Haptics.select(context);
-                        set(() => kind = k);
-                      },
+                    PressScale(
+                      child: ChoiceChip(
+                        label: Text(_kindName(k)),
+                        selected: kind == k,
+                        onSelected: (_) {
+                          Haptics.select(context);
+                          set(() => kind = k);
+                        },
+                      ),
                     ),
                 ],
               ),
@@ -796,23 +798,25 @@ Future<void> editTimetableClass(
                 runSpacing: 8,
                 children: [
                   for (var d = 1; d <= 7; d++)
-                    ChoiceChip(
-                      label: Text(timetableDayName(d)),
-                      selected: selectedDays.contains(d),
-                      onSelected: (selected) {
-                        Haptics.select(context);
-                        set(() {
-                          if (existing != null) {
-                            selectedDays = {d};
-                          } else {
-                            if (selected) {
-                              selectedDays.add(d);
-                            } else if (selectedDays.length > 1) {
-                              selectedDays.remove(d);
+                    PressScale(
+                      child: ChoiceChip(
+                        label: Text(timetableDayName(d)),
+                        selected: selectedDays.contains(d),
+                        onSelected: (selected) {
+                          Haptics.select(context);
+                          set(() {
+                            if (existing != null) {
+                              selectedDays = {d};
+                            } else {
+                              if (selected) {
+                                selectedDays.add(d);
+                              } else if (selectedDays.length > 1) {
+                                selectedDays.remove(d);
+                              }
                             }
-                          }
-                        });
-                      },
+                          });
+                        },
+                      ),
                     ),
                 ],
               ),
@@ -998,13 +1002,15 @@ Future<void> editTimetableClass(
                   spacing: 8,
                   children: [
                     for (final w in timetableWeeks)
-                      ChoiceChip(
-                        label: Text(_weekName(w)),
-                        selected: weeks == w,
-                        onSelected: (_) {
-                          Haptics.select(context);
-                          set(() => weeks = w);
-                        },
+                      PressScale(
+                        child: ChoiceChip(
+                          label: Text(_weekName(w)),
+                          selected: weeks == w,
+                          onSelected: (_) {
+                            Haptics.select(context);
+                            set(() => weeks = w);
+                          },
+                        ),
                       ),
                   ],
                 ),
@@ -1383,29 +1389,34 @@ class _DayPresetChip extends StatelessWidget {
     return InkWell(
       onTap: onTap,
       borderRadius: BorderRadius.circular(8),
-      child: Container(
-        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
-        decoration: BoxDecoration(
-          color: selected
-              ? theme.colorScheme.primary.withValues(alpha: 0.12)
-              : theme.colorScheme.surfaceContainerHighest.withValues(
-                  alpha: 0.45,
-                ),
-          borderRadius: BorderRadius.circular(8),
-          border: Border.all(
-            color: selected
-                ? theme.colorScheme.primary
-                : theme.colorScheme.outlineVariant.withValues(alpha: 0.3),
-          ),
-        ),
-        child: Text(
-          label,
-          style: TextStyle(
-            fontSize: 11,
-            fontWeight: selected ? FontWeight.w700 : FontWeight.w500,
-            color: selected
-                ? theme.colorScheme.primary
-                : theme.colorScheme.onSurface,
+      child: SizedBox(
+        height: 44,
+        child: Center(
+          child: Container(
+            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+            decoration: BoxDecoration(
+              color: selected
+                  ? theme.colorScheme.primary.withValues(alpha: 0.12)
+                  : theme.colorScheme.surfaceContainerHighest.withValues(
+                      alpha: 0.45,
+                    ),
+              borderRadius: BorderRadius.circular(8),
+              border: Border.all(
+                color: selected
+                    ? theme.colorScheme.primary
+                    : theme.colorScheme.outlineVariant.withValues(alpha: 0.3),
+              ),
+            ),
+            child: Text(
+              label,
+              style: TextStyle(
+                fontSize: 11,
+                fontWeight: selected ? FontWeight.w700 : FontWeight.w500,
+                color: selected
+                    ? theme.colorScheme.primary
+                    : theme.colorScheme.onSurface,
+              ),
+            ),
           ),
         ),
       ),
@@ -1477,14 +1488,16 @@ Future<void> showTimetableReminders(
                 spacing: 8,
                 children: [
                   for (final choice in timetableLeadChoices)
-                    ChoiceChip(
-                      label: Text('$choice min'),
-                      selected: lead == choice,
-                      onSelected: (_) async {
-                        set(() => lead = choice);
-                        await repo.setLeadMinutes(choice);
-                        await syncTimetableReminders(store);
-                      },
+                    PressScale(
+                      child: ChoiceChip(
+                        label: Text('$choice min'),
+                        selected: lead == choice,
+                        onSelected: (_) async {
+                          set(() => lead = choice);
+                          await repo.setLeadMinutes(choice);
+                          await syncTimetableReminders(store);
+                        },
+                      ),
                     ),
                 ],
               ),
@@ -1818,10 +1831,12 @@ class _TimetableImportPageState extends State<TimetableImportPage> {
         spacing: 8,
         children: [
           for (final entry in _termLengths.entries)
-            ChoiceChip(
-              label: Text(entry.value),
-              selected: termWeeks == entry.key,
-              onSelected: (_) => setState(() => termWeeks = entry.key),
+            PressScale(
+              child: ChoiceChip(
+                label: Text(entry.value),
+                selected: termWeeks == entry.key,
+                onSelected: (_) => setState(() => termWeeks = entry.key),
+              ),
             ),
         ],
       ),

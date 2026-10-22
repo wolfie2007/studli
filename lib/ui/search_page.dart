@@ -335,19 +335,21 @@ class SearchPageState extends State<SearchPage> {
                             }),
                           ),
                         ),
-                      ActionChip(
-                        label: Text(
-                          custom == null ? 'Choose dates' : 'Custom dates',
+                      PressScale(
+                        child: ActionChip(
+                          label: Text(
+                            custom == null ? 'Choose dates' : 'Custom dates',
+                          ),
+                          onPressed: () async {
+                            final chosen = await showDateRangePicker(
+                              context: context,
+                              firstDate: DateTime(2000),
+                              lastDate: DateTime.now(),
+                              initialDateRange: custom,
+                            );
+                            if (chosen != null) set(() => custom = chosen);
+                          },
                         ),
-                        onPressed: () async {
-                          final chosen = await showDateRangePicker(
-                            context: context,
-                            firstDate: DateTime(2000),
-                            lastDate: DateTime.now(),
-                            initialDateRange: custom,
-                          );
-                          if (chosen != null) set(() => custom = chosen);
-                        },
                       ),
                     ],
                   ),
@@ -848,7 +850,7 @@ class _ResultAction extends StatelessWidget {
         ),
         splashRadius: 24,
         visualDensity: VisualDensity.compact,
-        constraints: const BoxConstraints(minWidth: 44, minHeight: 44),
+        constraints: const BoxConstraints(minWidth: 48, minHeight: 48),
         padding: EdgeInsets.zero,
       ),
     );

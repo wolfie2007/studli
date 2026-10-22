@@ -302,9 +302,11 @@ class _ImportPageState extends State<ImportPage> {
                       ),
                       Align(
                         alignment: Alignment.centerLeft,
-                        child: TextButton(
-                          onPressed: cancelInspect,
-                          child: const Text('Continue without checking'),
+                        child: PressScale(
+                          child: TextButton(
+                            onPressed: cancelInspect,
+                            child: const Text('Continue without checking'),
+                          ),
                         ),
                       ),
                     ],

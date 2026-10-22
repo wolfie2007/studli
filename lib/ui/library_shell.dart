@@ -852,9 +852,11 @@ class _RestoredSubjectState extends State<_RestoredSubject> {
           body: EmptyState.failed(
             title: 'Subject could not load.',
             body: readableError(snapshot.error!),
-            action: TextButton(
-              onPressed: () => Navigator.of(context).pop(),
-              child: const Text('Back to Library'),
+            action: PressScale(
+              child: TextButton(
+                onPressed: () => Navigator.of(context).pop(),
+                child: const Text('Back to Library'),
+              ),
             ),
           ),
         );
@@ -876,9 +878,11 @@ class _RestoredSubjectState extends State<_RestoredSubject> {
           body: EmptyState.notYet(
             title: 'This subject is no longer here.',
             body: 'Return to your Library to choose another subject.',
-            action: TextButton(
-              onPressed: () => Navigator.of(context).maybePop(),
-              child: const Text('Back to Library'),
+            action: PressScale(
+              child: TextButton(
+                onPressed: () => Navigator.of(context).maybePop(),
+                child: const Text('Back to Library'),
+              ),
             ),
           ),
         );
@@ -1825,9 +1829,10 @@ class _AllSubjectsPageState extends State<AllSubjectsPage> {
                 // A search that cannot be emptied is a dead end (V2).
                 suffixIcon: needle.isEmpty
                     ? null
-                    : IconButton(
-                        tooltip: 'Clear search',
-                        icon: const AppIcon(AppIcons.close, size: 20),
+                    : AppIconButton(
+                        icon: AppIcons.close,
+                        semanticLabel: 'Clear search',
+                        size: 20,
                         onPressed: clearQuery,
                       ),
               ),
@@ -2547,9 +2552,10 @@ class _MaterialsListState extends State<MaterialsList> {
                     // A search that cannot be emptied is a dead end.
                     suffixIcon: favoritesSearch.text.trim().isEmpty
                         ? null
-                        : IconButton(
-                            tooltip: 'Clear search',
-                            icon: const AppIcon(AppIcons.close, size: 20),
+                        : AppIconButton(
+                            icon: AppIcons.close,
+                            semanticLabel: 'Clear search',
+                            size: 20,
                             onPressed: () => setState(() {
                               favoritesSearch.clear();
                               limit = 60;

@@ -171,10 +171,11 @@ class _ExamSheetContentState extends State<_ExamSheetContent> {
                 ),
               ),
               if (widget.existing != null)
-                IconButton(
-                  icon: const Icon(Icons.delete_outline, color: accent),
+                AppIconButton(
+                  icon: AppIcons.delete,
+                  semanticLabel: 'Delete exam',
+                  color: scheme.error,
                   onPressed: _saving ? null : _delete,
-                  tooltip: 'Delete exam',
                 ),
             ],
           ),
@@ -240,55 +241,60 @@ class _ExamSheetContentState extends State<_ExamSheetContent> {
           Row(
             children: [
               Expanded(
-                child: OutlinedButton.icon(
-                  icon: const Icon(Icons.calendar_today, size: 18),
-                  label: Text(
-                    '${_selectedDate.day}/${_selectedDate.month}/${_selectedDate.year}',
-                  ),
-                  style: OutlinedButton.styleFrom(
-                    padding: const EdgeInsets.symmetric(vertical: 14),
-                    shape: RoundedRectangleBorder(
-                      borderRadius: BorderRadius.circular(16),
+                child: PressScale(
+                  child: OutlinedButton.icon(
+                    icon: const SketchIcon(Sketch.calendar, size: 20),
+                    label: Text(
+                      '${_selectedDate.day}/${_selectedDate.month}/${_selectedDate.year}',
                     ),
+                    style: OutlinedButton.styleFrom(
+                      padding: const EdgeInsets.symmetric(vertical: 14),
+                      shape: RoundedRectangleBorder(
+                        borderRadius: BorderRadius.circular(16),
+                      ),
+                    ),
+                    onPressed: () async {
+                      final picked = await showDatePicker(
+                        context: context,
+                        initialDate: _selectedDate,
+                        firstDate: DateTime(1900),
+                        lastDate: DateTime(9999),
+                      );
+                      if (mounted && picked != null) {
+                        setState(() => _selectedDate = picked);
+                      }
+                    },
                   ),
-                  onPressed: () async {
-                    final picked = await showDatePicker(
-                      context: context,
-                      initialDate: _selectedDate,
-                      firstDate: DateTime(1900),
-                      lastDate: DateTime(9999),
-                    );
-                    if (mounted && picked != null) {
-                      setState(() => _selectedDate = picked);
-                    }
-                  },
                 ),
               ),
               const SizedBox(width: 12),
               Expanded(
-                child: OutlinedButton.icon(
-                  icon: const Icon(Icons.access_time, size: 18),
-                  label: Text(
-                    _selectedTime != null
-                        ? '${_selectedTime!.hour.toString().padLeft(2, '0')}:${_selectedTime!.minute.toString().padLeft(2, '0')}'
-                        : 'No time',
-                  ),
-                  style: OutlinedButton.styleFrom(
-                    padding: const EdgeInsets.symmetric(vertical: 14),
-                    shape: RoundedRectangleBorder(
-                      borderRadius: BorderRadius.circular(16),
+                child: PressScale(
+                  child: OutlinedButton.icon(
+                    icon: const SketchIcon(Sketch.clock, size: 20),
+                    label: Text(
+                      _selectedTime != null
+                          ? '${_selectedTime!.hour.toString().padLeft(2, '0')}:${_selectedTime!.minute.toString().padLeft(2, '0')}'
+                          : 'No time',
                     ),
+                    style: OutlinedButton.styleFrom(
+                      padding: const EdgeInsets.symmetric(vertical: 14),
+                      shape: RoundedRectangleBorder(
+                        borderRadius: BorderRadius.circular(16),
+                      ),
+                    ),
+                    onPressed: () async {
+                      final picked = await showTimePicker(
+                        context: context,
+                        initialTime:
+                            _selectedTime ??
+                            const TimeOfDay(hour: 10, minute: 0),
+                      );
+                      if (mounted && picked != null) {
+                        setState(() => _selectedTime = picked);
+                      }
+                    },
                   ),
-                  onPressed: () async {
-                    final picked = await showTimePicker(
-                      context: context,
-                      initialTime:
-                          _selectedTime ?? const TimeOfDay(hour: 10, minute: 0),
-                    );
-                    if (mounted && picked != null) {
-                      setState(() => _selectedTime = picked);
-                    }
-                  },
                 ),
               ),
             ],
@@ -309,17 +315,13 @@ class _ExamSheetContentState extends State<_ExamSheetContent> {
           if (_error != null)
             Text(_error!, style: TextStyle(color: scheme.error)),
           const SizedBox(height: 20),
-          ElevatedButton(
-            style: ElevatedButton.styleFrom(
-              backgroundColor: scheme.primary,
-              foregroundColor: scheme.onPrimary,
-              padding: const EdgeInsets.symmetric(vertical: 16),
-              shape: RoundedRectangleBorder(
-                borderRadius: BorderRadius.circular(18),
+          PressScale(
+            child: FilledButton(
+              onPressed: _saving ? null : _save,
+              child: Text(
+                widget.existing != null ? 'Save changes' : 'Add exam',
               ),
             ),
-            onPressed: _saving ? null : _save,
-            child: Text(widget.existing != null ? 'Save changes' : 'Add exam'),
           ),
         ],
       ),

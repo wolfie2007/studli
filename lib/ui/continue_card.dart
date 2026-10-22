@@ -120,14 +120,11 @@ class _ContinueCardState extends State<ContinueCard> {
               padding: const EdgeInsets.fromLTRB(16, 6, 6, 6),
               child: Row(
                 children: [
-                  SketchIcon(
-                    switch (current.type) {
-                      'pdf' => Sketch.pdf,
-                      'image' => Sketch.image,
-                      _ => Sketch.note,
-                    },
-                    size: 20,
-                  ),
+                  SketchIcon(switch (current.type) {
+                    'pdf' => Sketch.pdf,
+                    'image' => Sketch.image,
+                    _ => Sketch.note,
+                  }, size: 20),
                   const SizedBox(width: 12),
                   Expanded(
                     child: Text(
@@ -138,18 +135,17 @@ class _ContinueCardState extends State<ContinueCard> {
                     ),
                   ),
                   const SizedBox(width: 8),
-                  Text(
-                    _where,
-                    style: Theme.of(context).textTheme.bodyMedium,
-                  ),
-                  IconButton(
-                    onPressed: dismiss,
-                    tooltip: 'Hide continue reading',
-                    icon: AppIcon(AppIcons.close, size: 20),
-                    visualDensity: VisualDensity.compact,
-                    constraints: const BoxConstraints(
-                      minWidth: 44,
-                      minHeight: 44,
+                  Text(_where, style: Theme.of(context).textTheme.bodyMedium),
+                  PressScale(
+                    child: IconButton(
+                      onPressed: dismiss,
+                      tooltip: 'Hide continue reading',
+                      icon: AppIcon(AppIcons.close, size: 20),
+                      visualDensity: VisualDensity.compact,
+                      constraints: const BoxConstraints(
+                        minWidth: 48,
+                        minHeight: 48,
+                      ),
                     ),
                   ),
                 ],

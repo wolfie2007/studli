@@ -14,6 +14,7 @@ enum AppIcons {
   backup,
   calendar,
   checklist,
+  clock,
   close,
   delete,
   deleteBody,
@@ -58,6 +59,7 @@ const Map<AppIcons, String> kIconAsset = {
   AppIcons.backup: 'assets/icons/backup.svg',
   AppIcons.calendar: 'assets/icons/calendar.svg',
   AppIcons.checklist: 'assets/icons/checklist.svg',
+  AppIcons.clock: 'assets/icons/clock.svg',
   AppIcons.close: 'assets/icons/close.svg',
   AppIcons.delete: 'assets/icons/delete.svg',
   AppIcons.deleteBody: 'assets/icons/delete-body.svg',
@@ -159,6 +161,8 @@ class AppIconButton extends StatefulWidget {
 class _AppIconButtonState extends State<AppIconButton>
     with TickerProviderStateMixin {
   bool _pressed = false;
+  bool _hovered = false;
+  bool _focused = false;
   late final AnimationController _favorite = AnimationController(
     vsync: this,
     duration: Motion.base,
@@ -201,10 +205,9 @@ class _AppIconButtonState extends State<AppIconButton>
 
   @override
   Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
     final baseColor =
-        widget.color ??
-        IconTheme.of(context).color ??
-        Theme.of(context).colorScheme.onSurface;
+        widget.color ?? IconTheme.of(context).color ?? scheme.onSurface;
     final enabled = widget.onPressed != null;
     final color = !enabled
         ? baseColor.withValues(alpha: baseColor.a * .38)
@@ -220,6 +223,7 @@ class _AppIconButtonState extends State<AppIconButton>
       visual = _AnimatedDeleteIcon(
         animation: _delete,
         color: color,
+        size: widget.size,
         reduced: _reduced,
       );
     } else {
@@ -256,26 +260,80 @@ class _AppIconButtonState extends State<AppIconButton>
       child: Tooltip(
         message: widget.semanticLabel,
         excludeFromSemantics: true,
-        child: SizedBox(
-          width: 48,
-          height: 48,
-          child: GestureDetector(
-            behavior: HitTestBehavior.opaque,
-            onTapDown: enabled ? _down : null,
-            onTapUp: enabled ? (_) => _release() : null,
-            onTapCancel: enabled ? _release : null,
-            onTap: widget.onPressed,
-            child: ExcludeSemantics(
-              child: Center(
-                child: AnimatedScale(
-                  scale: _reduced || !_pressed ? 1 : Motion.pressIcon,
-                  duration: _reduced
-                      ? Duration.zero
-                      : _pressed
-                      ? Motion.instant
-                      : Motion.base,
-                  curve: Curves.easeOut,
-                  child: visual,
+        child: PressScale(
+          enabled: enabled,
+          scale: Motion.pressIcon,
+          child: FocusableActionDetector(
+            enabled: enabled,
+            mouseCursor: enabled
+                ? SystemMouseCursors.click
+                : SystemMouseCursors.basic,
+            onShowFocusHighlight: (value) {
+              if (mounted && value != _focused) {
+                setState(() => _focused = value);
+              }
+            },
+            onShowHoverHighlight: (value) {
+              if (mounted && value != _hovered) {
+                setState(() => _hovered = value);
+              }
+            },
+            actions: <Type, Action<Intent>>{
+              ActivateIntent: CallbackAction<ActivateIntent>(
+                onInvoke: (_) {
+                  widget.onPressed?.call();
+                  return null;
+                },
+              ),
+              ButtonActivateIntent: CallbackAction<ButtonActivateIntent>(
+                onInvoke: (_) {
+                  widget.onPressed?.call();
+                  return null;
+                },
+              ),
+            },
+            child: GestureDetector(
+              behavior: HitTestBehavior.opaque,
+              onTapDown: enabled ? _down : null,
+              onTapUp: enabled ? (_) => _release() : null,
+              onTapCancel: enabled ? _release : null,
+              onTap: widget.onPressed,
+              child: ExcludeSemantics(
+                child: SizedBox(
+                  width: 48,
+                  height: 48,
+                  child: Center(
+                    child: SizedBox(
+                      width: 40,
+                      height: 40,
+                      child: Stack(
+                        alignment: Alignment.center,
+                        children: [
+                          AnimatedContainer(
+                            duration: Motion.time(context, Motion.fast),
+                            curve: Motion.easeOut,
+                            decoration: BoxDecoration(
+                              shape: BoxShape.circle,
+                              color: !enabled
+                                  ? Colors.transparent
+                                  : _focused
+                                  ? scheme.onSurface.withValues(alpha: .08)
+                                  : _hovered
+                                  ? scheme.onSurface.withValues(alpha: .06)
+                                  : Colors.transparent,
+                              border: Border.all(
+                                color: _focused && enabled
+                                    ? scheme.onSurface
+                                    : Colors.transparent,
+                                width: 2,
+                              ),
+                            ),
+                          ),
+                          visual,
+                        ],
+                      ),
+                    ),
+                  ),
                 ),
               ),
             ),
@@ -290,11 +348,13 @@ class _AnimatedDeleteIcon extends StatelessWidget {
   const _AnimatedDeleteIcon({
     required this.animation,
     required this.color,
+    required this.size,
     required this.reduced,
   });
 
   final Animation<double> animation;
   final Color color;
+  final double size;
   final bool reduced;
 
   @override
@@ -312,21 +372,21 @@ class _AnimatedDeleteIcon extends StatelessWidget {
                 );
       final open = openValue.clamp(0.0, 1.0);
       return SizedBox.square(
-        dimension: 24,
+        dimension: size,
         child: Stack(
           clipBehavior: Clip.none,
           children: [
             Transform.scale(
               scaleY: 1 - .06 * open,
               alignment: Alignment.bottomCenter,
-              child: AppIcon(AppIcons.deleteBody, color: color),
+              child: AppIcon(AppIcons.deleteBody, size: size, color: color),
             ),
             Transform.translate(
               offset: Offset(0, -open),
               child: Transform.rotate(
                 angle: -20 * math.pi / 180 * open,
                 alignment: const Alignment(-.667, -.442),
-                child: AppIcon(AppIcons.deleteLid, color: color),
+                child: AppIcon(AppIcons.deleteLid, size: size, color: color),
               ),
             ),
           ],

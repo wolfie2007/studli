@@ -338,7 +338,9 @@ class _SettingsPageState extends State<SettingsPage> {
     if (!context.mounted) return;
     await Navigator.push(
       context,
-      MaterialPageRoute(builder: (_) => ClassroomSyncPage(store: store, indexer: indexer)),
+      MaterialPageRoute(
+        builder: (_) => ClassroomSyncPage(store: store, indexer: indexer),
+      ),
     );
   }
 
@@ -596,9 +598,11 @@ class IndexProgressPage extends StatelessWidget {
                         Text(
                           'Indexing stopped: ${readableError(indexer!.terminalError.value!)}',
                         ),
-                        TextButton(
-                          onPressed: indexer!.kick,
-                          child: const Text('Try indexing again'),
+                        PressScale(
+                          child: TextButton(
+                            onPressed: indexer!.kick,
+                            child: const Text('Try indexing again'),
+                          ),
                         ),
                       ],
                     ),

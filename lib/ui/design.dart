@@ -77,6 +77,9 @@ ThemeData libraryTheme(Brightness brightness) {
     colorScheme: scheme,
     fontFamily: 'Satoshi',
     scaffoldBackgroundColor: bg,
+    // The moving sparkle of M3's InkSparkle reads as a separate event from
+    // the press. A quiet ripple keeps the control's own spring in charge.
+    splashFactory: InkRipple.splashFactory,
   );
   TextStyle display(double size) => TextStyle(
     fontFamily: 'Cabinet Grotesk',
@@ -170,36 +173,96 @@ ThemeData libraryTheme(Brightness brightness) {
       ),
     ),
     filledButtonTheme: FilledButtonThemeData(
-      style: FilledButton.styleFrom(
-        backgroundColor: fg,
-        foregroundColor: bg,
-        minimumSize: const Size(48, 54),
-        padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 16),
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(17)),
-        textStyle: const TextStyle(
-          fontFamily: 'Satoshi',
-          fontSize: 15,
-          fontWeight: FontWeight.w700,
-        ),
-      ),
+      style:
+          FilledButton.styleFrom(
+            backgroundColor: fg,
+            foregroundColor: bg,
+            minimumSize: const Size(48, 54),
+            padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 16),
+            shape: RoundedRectangleBorder(
+              borderRadius: BorderRadius.circular(17),
+            ),
+            elevation: 0,
+            animationDuration: Motion.fast,
+            textStyle: const TextStyle(
+              fontFamily: 'Satoshi',
+              fontSize: 15,
+              fontWeight: FontWeight.w700,
+            ),
+          ).copyWith(
+            // A keyboard user needs to see where they are. The ring uses the
+            // button's own ink so it survives both themes.
+            side: WidgetStateBorderSide.resolveWith(
+              (states) => states.contains(WidgetState.focused)
+                  ? BorderSide(color: bg, width: 2)
+                  : BorderSide.none,
+            ),
+          ),
     ),
     outlinedButtonTheme: OutlinedButtonThemeData(
-      style: OutlinedButton.styleFrom(
-        foregroundColor: fg,
-        minimumSize: const Size(48, 52),
-        side: BorderSide(color: line),
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(17)),
-      ),
+      style:
+          OutlinedButton.styleFrom(
+            foregroundColor: fg,
+            minimumSize: const Size(48, 52),
+            side: BorderSide(color: line),
+            shape: RoundedRectangleBorder(
+              borderRadius: BorderRadius.circular(17),
+            ),
+            elevation: 0,
+            animationDuration: Motion.fast,
+          ).copyWith(
+            side: WidgetStateBorderSide.resolveWith(
+              (states) => states.contains(WidgetState.focused)
+                  ? BorderSide(color: fg, width: 2)
+                  : BorderSide(color: line),
+            ),
+          ),
     ),
     textButtonTheme: TextButtonThemeData(
-      style: TextButton.styleFrom(
-        foregroundColor: fg,
-        minimumSize: const Size(48, 48),
-        textStyle: const TextStyle(
-          fontFamily: 'Satoshi',
-          fontWeight: FontWeight.w500,
+      style:
+          TextButton.styleFrom(
+            foregroundColor: fg,
+            minimumSize: const Size(48, 48),
+            animationDuration: Motion.fast,
+            textStyle: const TextStyle(
+              fontFamily: 'Satoshi',
+              fontWeight: FontWeight.w500,
+            ),
+          ).copyWith(
+            side: WidgetStateBorderSide.resolveWith(
+              (states) => states.contains(WidgetState.focused)
+                  ? BorderSide(color: fg.withValues(alpha: .55), width: 2)
+                  : BorderSide.none,
+            ),
+          ),
+    ),
+    // One chip language: a quiet paper capsule at rest, an ink capsule when
+    // chosen. The orange selected fill competed with the accent's meaning
+    // (the primary action) and left the label at risk in dark mode.
+    chipTheme: ChipThemeData(
+      backgroundColor: scheme.surfaceContainerHighest,
+      selectedColor: fg,
+      disabledColor: scheme.surfaceContainerHighest.withValues(alpha: .5),
+      labelStyle: TextStyle(
+        fontFamily: 'Satoshi',
+        fontSize: 13,
+        fontWeight: FontWeight.w600,
+        color: WidgetStateColor.resolveWith(
+          (states) => states.contains(WidgetState.selected) ? bg : muted,
         ),
       ),
+      secondaryLabelStyle: TextStyle(color: bg),
+      checkmarkColor: bg,
+      side: WidgetStateBorderSide.resolveWith(
+        (states) => states.contains(WidgetState.selected)
+            ? BorderSide.none
+            : BorderSide(color: line),
+      ),
+      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+      elevation: 0,
+      pressElevation: 0,
+      shadowColor: Colors.transparent,
+      surfaceTintColor: Colors.transparent,
     ),
     snackBarTheme: SnackBarThemeData(
       backgroundColor: scheme.inverseSurface,
@@ -291,6 +354,7 @@ Duration motionTime(
 enum Sketch {
   book,
   calendar,
+  clock,
   search,
   add,
   heart,
@@ -338,6 +402,7 @@ class SketchIcon extends StatelessWidget {
   AppIcons? get appIcon => switch (icon) {
     Sketch.book => AppIcons.library,
     Sketch.calendar => AppIcons.calendar,
+    Sketch.clock => AppIcons.clock,
     Sketch.search => AppIcons.search,
     Sketch.add => AppIcons.add,
     Sketch.heart => filled ? AppIcons.starFilled : AppIcons.star,
@@ -787,8 +852,10 @@ class SectionLabel extends StatelessWidget {
 enum EmptyReason {
   /// Nothing has arrived yet. The pane is waiting for its first item.
   nothingYet,
+
   /// A query or a filter was applied and nothing matched it.
   nothingMatched,
+
   /// The pane could not be read.
   failed,
 }
@@ -882,9 +949,7 @@ class EmptyState extends StatelessWidget {
     if (given != null) return given;
     final q = query;
     if (q == null || q.isEmpty) return 'Nothing here yet.';
-    return noun == null
-        ? 'Nothing matches “$q”.'
-        : 'No $noun matches “$q”.';
+    return noun == null ? 'Nothing matches “$q”.' : 'No $noun matches “$q”.';
   }
 
   Widget? get _action {
@@ -930,9 +995,9 @@ class EmptyState extends StatelessWidget {
           const SizedBox(height: 12),
           Text(
             body,
-            style: Theme.of(context).textTheme.bodyLarge?.copyWith(
-              color: scheme.onSurfaceVariant,
-            ),
+            style: Theme.of(
+              context,
+            ).textTheme.bodyLarge?.copyWith(color: scheme.onSurfaceVariant),
           ),
           if (action != null) ...[
             const SizedBox(height: 24),
@@ -1168,9 +1233,9 @@ class FailureNotice extends StatelessWidget {
             const SizedBox(height: 8),
             Text(
               failure.detail!,
-              style: Theme.of(context).textTheme.bodyMedium?.copyWith(
-                color: scheme.onErrorContainer,
-              ),
+              style: Theme.of(
+                context,
+              ).textTheme.bodyMedium?.copyWith(color: scheme.onErrorContainer),
             ),
           ],
           if (action != null) ...[

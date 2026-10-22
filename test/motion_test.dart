@@ -593,4 +593,64 @@ void main() {
       expect(tester.takeException(), isNull);
     },
   );
+
+  testWidgets('a press belongs to the deepest pressable, not its row', (
+    tester,
+  ) async {
+    final outer = GlobalKey();
+    final inner = GlobalKey();
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: libraryTheme(Brightness.light),
+        home: Scaffold(
+          body: Center(
+            child: PressScale(
+              key: outer,
+              child: InkWell(
+                onTap: () {},
+                child: Padding(
+                  padding: const EdgeInsets.all(16),
+                  child: PressScale(
+                    key: inner,
+                    child: FilledButton(
+                      onPressed: () {},
+                      child: const Text('Retry'),
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+
+    double scaleOf(Key key) => tester
+        .widget<Transform>(
+          find
+              .descendant(of: find.byKey(key), matching: find.byType(Transform))
+              .first,
+        )
+        .transform
+        .storage[0];
+
+    final gesture = await tester.startGesture(
+      tester.getCenter(find.byKey(inner)),
+    );
+    // The first frame starts the ticker; the second advances the spring.
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 120));
+
+    expect(scaleOf(inner), lessThan(1));
+    expect(
+      scaleOf(outer),
+      1,
+      reason: 'the row must not flinch with the button',
+    );
+
+    await gesture.up();
+    await tester.pumpAndSettle();
+    expect(scaleOf(inner), 1);
+    expect(scaleOf(outer), 1);
+  });
 }

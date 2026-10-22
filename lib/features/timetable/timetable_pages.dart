@@ -1,9 +1,11 @@
+import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
 import '../../core/library_store.dart';
 import '../../core/platform_bridge.dart';
 import '../../ui/design.dart';
+import '../exams/exam_sheet.dart';
 import 'timetable_csv.dart';
 import 'timetable_models.dart';
 import 'timetable_occurrences.dart';
@@ -50,7 +52,11 @@ class _TimetablePageState extends State<TimetablePage> {
   }
 
   void reload() {
-    if (mounted) setState(() { future = _load(); });
+    if (mounted) {
+      setState(() {
+        future = _load();
+      });
+    }
   }
 
   Future<_Schedule> _load() async {
@@ -64,7 +70,16 @@ class _TimetablePageState extends State<TimetablePage> {
 
   @override
   Widget build(BuildContext context) => Scaffold(
-    appBar: AppBar(title: const Text('Schedule')),
+    appBar: AppBar(
+      title: const Text('Schedule'),
+      actions: [
+        IconButton(
+          tooltip: 'Add exam date',
+          icon: const Icon(Icons.event_note_outlined),
+          onPressed: () => showExamSheet(context, store: store),
+        ),
+      ],
+    ),
     body: FutureBuilder<_Schedule>(
       future: future,
       builder: (context, snapshot) {
@@ -183,7 +198,8 @@ class _TimetablePageState extends State<TimetablePage> {
         Expanded(
           child: PressScale(
             child: OutlinedButton.icon(
-              onPressed: () => editTimetableClass(context, store, termId: data.term!.id),
+              onPressed: () =>
+                  editTimetableClass(context, store, termId: data.term!.id),
               icon: const SketchIcon(Sketch.add, size: 20),
               label: const Text('Add class'),
             ),
@@ -335,40 +351,55 @@ class _TimetablePageState extends State<TimetablePage> {
       ),
     );
     if (action == null || !context.mounted) return;
-    switch (action) {
-      case 'edit':
-        await editTimetableClass(context, store, termId: item.termId, existing: item);
-      case 'add':
-        await editTimetableClass(context, store, termId: item.termId);
-      case 'cancel':
-        await repo.setOverride(classId: item.id, day: today, action: 'cancel');
-        if (context.mounted) feedback(context, '${item.title} is off today.');
-      case 'undo':
-        await repo.clearOverride(classId: item.id, day: today);
-        if (context.mounted) feedback(context, 'Today is back to normal.');
-      case 'delete':
-        final ok = await studliDialog<bool>(
-          context: context,
-          builder: (context) => AlertDialog(
-            title: const Text('Delete this class?'),
-            content: Text('“${item.title}” will be removed from your timetable.'),
-            actions: [
-              PressScale(
-                child: TextButton(
-                  onPressed: () => Navigator.pop(context, false),
-                  child: const Text('Keep'),
-                ),
+    try {
+      switch (action) {
+        case 'edit':
+          await editTimetableClass(
+            context,
+            store,
+            termId: item.termId,
+            existing: item,
+          );
+        case 'add':
+          await editTimetableClass(context, store, termId: item.termId);
+        case 'cancel':
+          await repo.setOverride(
+            classId: item.id,
+            epochDay: today,
+            action: 'cancel',
+          );
+          if (context.mounted) feedback(context, '${item.title} is off today.');
+        case 'undo':
+          await repo.clearOverride(classId: item.id, day: today);
+          if (context.mounted) feedback(context, 'Today is back to normal.');
+        case 'delete':
+          final ok = await studliDialog<bool>(
+            context: context,
+            builder: (context) => AlertDialog(
+              title: const Text('Delete this class?'),
+              content: Text(
+                '“${item.title}” will be removed from your timetable.',
               ),
-              PressScale(
-                child: FilledButton(
-                  onPressed: () => Navigator.pop(context, true),
-                  child: const Text('Delete'),
+              actions: [
+                PressScale(
+                  child: TextButton(
+                    onPressed: () => Navigator.pop(context, false),
+                    child: const Text('Keep'),
+                  ),
                 ),
-              ),
-            ],
-          ),
-        );
-        if (ok == true) await repo.deleteClass(item.id);
+                PressScale(
+                  child: FilledButton(
+                    onPressed: () => Navigator.pop(context, true),
+                    child: const Text('Delete'),
+                  ),
+                ),
+              ],
+            ),
+          );
+          if (ok == true) await repo.deleteClass(item.id);
+      }
+    } catch (error) {
+      if (context.mounted) feedback(context, readableError(error));
     }
   }
 
@@ -393,23 +424,38 @@ class TimetableStrip extends StatefulWidget {
   State<TimetableStrip> createState() => _TimetableStripState();
 }
 
-class _TimetableStripState extends State<TimetableStrip> {
+class _TimetableStripState extends State<TimetableStrip>
+    with WidgetsBindingObserver {
+  Timer? _boundary;
   late Future<String?> future = _label();
 
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
     widget.store.timetableNotifier.addListener(reload);
   }
 
   @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    _boundary?.cancel();
     widget.store.timetableNotifier.removeListener(reload);
     super.dispose();
   }
 
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed) reload();
+    if (state != AppLifecycleState.resumed) _boundary?.cancel();
+  }
+
   void reload() {
-    if (mounted) setState(() { future = _label(); });
+    if (mounted) {
+      setState(() {
+        future = _label();
+      });
+    }
   }
 
   Future<String?> _label() async {
@@ -424,6 +470,17 @@ class _TimetableStripState extends State<TimetableStrip> {
     final now = DateTime.now();
     final today = epochDayOf(now);
     final minute = now.hour * 60 + now.minute;
+    final boundaries = <DateTime>[
+      DateTime(now.year, now.month, now.day + 1),
+      for (final occurrence in occurrences.where((o) => !o.cancelled)) ...[
+        timetableLocalTime(occurrence.day, occurrence.startMin),
+        timetableLocalTime(occurrence.day, occurrence.endMin),
+      ],
+    ].where((date) => date.isAfter(now)).toList()..sort();
+    _boundary?.cancel();
+    if (mounted && boundaries.isNotEmpty) {
+      _boundary = Timer(boundaries.first.difference(now), reload);
+    }
     final current = currentTimetableOccurrence(
       occurrences,
       day: today,
@@ -499,9 +556,8 @@ class _Schedule {
   final List<TimetableOverride> overrides;
   const _Schedule(this.term, this.classes, this.overrides);
 
-  TimetableOverride? overrideFor(String classId, int day) => overrides
-      .where((o) => o.classId == classId && o.day == day)
-      .firstOrNull;
+  TimetableOverride? overrideFor(String classId, int day) =>
+      overrides.where((o) => o.classId == classId && o.day == day).firstOrNull;
 }
 
 class _ReminderBanner extends StatelessWidget {
@@ -527,13 +583,18 @@ class _ReminderBanner extends StatelessWidget {
                 onTap: onTap,
                 borderRadius: BorderRadius.circular(16),
                 child: Padding(
-                  padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 16,
+                    vertical: 14,
+                  ),
                   child: Row(
                     children: [
                       SketchIcon(
                         Sketch.reminder,
                         size: 20,
-                        color: warning ? Theme.of(context).colorScheme.error : null,
+                        color: warning
+                            ? Theme.of(context).colorScheme.error
+                            : null,
                       ),
                       const SizedBox(width: 12),
                       Expanded(
@@ -582,7 +643,9 @@ Future<void> editTimetableClass(
   }
 
   // Pre-load existing classes in active term to detect live schedule overlaps
-  List<TimetableClass> existingClasses = await repo.classes(termId: resolvedTerm);
+  List<TimetableClass> existingClasses = await repo.classes(
+    termId: resolvedTerm,
+  );
   if (!context.mounted) return;
 
   final name = TextEditingController(text: existing?.title ?? '');
@@ -600,6 +663,7 @@ Future<void> editTimetableClass(
   String? successNote;
   bool isSaving = false;
   bool anyAdded = false;
+  bool sheetOpen = true;
 
   final saved = await sheet<bool>(
     context,
@@ -640,7 +704,10 @@ Future<void> editTimetableClass(
                 controller: name,
                 maxLength: 80,
                 textCapitalization: TextCapitalization.words,
-                style: const TextStyle(fontSize: 18, fontWeight: FontWeight.w600),
+                style: const TextStyle(
+                  fontSize: 18,
+                  fontWeight: FontWeight.w600,
+                ),
                 decoration: const InputDecoration(
                   labelText: 'Class name',
                   hintText: 'e.g. Computer Organization',
@@ -654,7 +721,10 @@ Future<void> editTimetableClass(
               const SizedBox(height: 14),
 
               // Class type segmented chips
-              const Text('Type', style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600)),
+              const Text(
+                'Type',
+                style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600),
+              ),
               const SizedBox(height: 6),
               Wrap(
                 spacing: 8,
@@ -676,14 +746,19 @@ Future<void> editTimetableClass(
               Row(
                 mainAxisAlignment: MainAxisAlignment.spaceBetween,
                 children: [
-                  const Text('Days', style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600)),
+                  const Text(
+                    'Days',
+                    style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600),
+                  ),
                   if (existing == null)
                     Row(
                       mainAxisSize: MainAxisSize.min,
                       children: [
                         _DayPresetChip(
                           label: 'Mon–Fri',
-                          selected: selectedDays.containsAll([1, 2, 3, 4, 5]) && selectedDays.length == 5,
+                          selected:
+                              selectedDays.containsAll([1, 2, 3, 4, 5]) &&
+                              selectedDays.length == 5,
                           onTap: () {
                             Haptics.select(context);
                             set(() => selectedDays = {1, 2, 3, 4, 5});
@@ -692,7 +767,9 @@ Future<void> editTimetableClass(
                         const SizedBox(width: 6),
                         _DayPresetChip(
                           label: 'MWF',
-                          selected: selectedDays.containsAll([1, 3, 5]) && selectedDays.length == 3,
+                          selected:
+                              selectedDays.containsAll([1, 3, 5]) &&
+                              selectedDays.length == 3,
                           onTap: () {
                             Haptics.select(context);
                             set(() => selectedDays = {1, 3, 5});
@@ -701,7 +778,9 @@ Future<void> editTimetableClass(
                         const SizedBox(width: 6),
                         _DayPresetChip(
                           label: 'Tue/Thu',
-                          selected: selectedDays.containsAll([2, 4]) && selectedDays.length == 2,
+                          selected:
+                              selectedDays.containsAll([2, 4]) &&
+                              selectedDays.length == 2,
                           onTap: () {
                             Haptics.select(context);
                             set(() => selectedDays = {2, 4});
@@ -740,7 +819,10 @@ Future<void> editTimetableClass(
               const SizedBox(height: 16),
 
               // Dual tactile time capsules
-              const Text('Time', style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600)),
+              const Text(
+                'Time',
+                style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600),
+              ),
               const SizedBox(height: 6),
               Row(
                 children: [
@@ -750,7 +832,11 @@ Future<void> editTimetableClass(
                     isSelected: pickingTime == 'start',
                     onTap: () {
                       Haptics.select(context);
-                      set(() => pickingTime = pickingTime == 'start' ? null : 'start');
+                      set(
+                        () => pickingTime = pickingTime == 'start'
+                            ? null
+                            : 'start',
+                      );
                     },
                   ),
                   const SizedBox(width: 12),
@@ -760,7 +846,9 @@ Future<void> editTimetableClass(
                     isSelected: pickingTime == 'end',
                     onTap: () {
                       Haptics.select(context);
-                      set(() => pickingTime = pickingTime == 'end' ? null : 'end');
+                      set(
+                        () => pickingTime = pickingTime == 'end' ? null : 'end',
+                      );
                     },
                   ),
                 ],
@@ -800,15 +888,24 @@ Future<void> editTimetableClass(
               if (conflict != null) ...[
                 const SizedBox(height: 12),
                 Container(
-                  padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 12,
+                    vertical: 8,
+                  ),
                   decoration: BoxDecoration(
                     color: Colors.amber.withValues(alpha: 0.12),
                     borderRadius: BorderRadius.circular(10),
-                    border: Border.all(color: Colors.amber.withValues(alpha: 0.35)),
+                    border: Border.all(
+                      color: Colors.amber.withValues(alpha: 0.35),
+                    ),
                   ),
                   child: Row(
                     children: [
-                      const Icon(Icons.info_outline_rounded, size: 16, color: Colors.amber),
+                      const Icon(
+                        Icons.info_outline_rounded,
+                        size: 16,
+                        color: Colors.amber,
+                      ),
                       const SizedBox(width: 8),
                       Expanded(
                         child: Text(
@@ -874,7 +971,9 @@ Future<void> editTimetableClass(
                             ? Icons.keyboard_arrow_up_rounded
                             : Icons.keyboard_arrow_down_rounded,
                         size: 18,
-                        color: theme.colorScheme.onSurface.withValues(alpha: 0.6),
+                        color: theme.colorScheme.onSurface.withValues(
+                          alpha: 0.6,
+                        ),
                       ),
                       const SizedBox(width: 4),
                       Text(
@@ -884,7 +983,9 @@ Future<void> editTimetableClass(
                         style: TextStyle(
                           fontSize: 13,
                           fontWeight: FontWeight.w500,
-                          color: theme.colorScheme.onSurface.withValues(alpha: 0.65),
+                          color: theme.colorScheme.onSurface.withValues(
+                            alpha: 0.65,
+                          ),
                         ),
                       ),
                     ],
@@ -922,7 +1023,10 @@ Future<void> editTimetableClass(
               if (successNote != null) ...[
                 const SizedBox(height: 12),
                 Container(
-                  padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 12,
+                    vertical: 8,
+                  ),
                   decoration: BoxDecoration(
                     color: theme.colorScheme.primary.withValues(alpha: 0.1),
                     borderRadius: BorderRadius.circular(10),
@@ -966,15 +1070,22 @@ Future<void> editTimetableClass(
                               ? null
                               : () async {
                                   if (name.text.trim().isEmpty) {
-                                    set(() => error = 'Give this class a name.');
+                                    set(
+                                      () => error = 'Give this class a name.',
+                                    );
                                     return;
                                   }
                                   if (endMin <= startMin) {
-                                    set(() => error = 'The end time must be after the start.');
+                                    set(
+                                      () => error =
+                                          'The end time must be after the start.',
+                                    );
                                     return;
                                   }
                                   if (selectedDays.isEmpty) {
-                                    set(() => error = 'Select at least one day.');
+                                    set(
+                                      () => error = 'Select at least one day.',
+                                    );
                                     return;
                                   }
                                   set(() {
@@ -983,29 +1094,39 @@ Future<void> editTimetableClass(
                                   });
                                   final savedTitle = name.text.trim();
                                   try {
-                                    for (final d in selectedDays) {
-                                      await repo.saveClass(
-                                        termId: resolvedTerm!,
-                                        title: savedTitle,
-                                        room: room.text,
-                                        teacher: teacher.text,
-                                        day: d,
-                                        startMin: startMin,
-                                        endMin: endMin,
-                                        kind: kind,
-                                        weeks: weeks,
-                                      );
-                                    }
+                                    await repo.saveClassBatch(
+                                      termId: resolvedTerm!,
+                                      rows: [
+                                        for (final d in selectedDays)
+                                          TimetableDraftRow(
+                                            day: d,
+                                            title: savedTitle,
+                                            room: room.text,
+                                            teacher: teacher.text,
+                                            startMin: startMin,
+                                            endMin: endMin,
+                                            kind: kind,
+                                            weeks: weeks,
+                                          ),
+                                      ],
+                                    );
                                     anyAdded = true;
-                                    existingClasses = await repo.classes(termId: resolvedTerm);
+                                    existingClasses = await repo.classes(
+                                      termId: resolvedTerm,
+                                    );
                                     await syncTimetableReminders(store);
-                                    if (context.mounted) Haptics.checkbox(context);
+                                    if (context.mounted) {
+                                      Haptics.checkbox(context);
+                                    }
+                                    if (!sheetOpen || !context.mounted) return;
                                     name.clear();
                                     set(() {
                                       isSaving = false;
-                                      successNote = 'Added "$savedTitle" · Ready for next class';
+                                      successNote =
+                                          'Added "$savedTitle" · Ready for next class';
                                     });
                                   } catch (e) {
+                                    if (!sheetOpen || !context.mounted) return;
                                     set(() {
                                       isSaving = false;
                                       error = readableError(e);
@@ -1024,15 +1145,22 @@ Future<void> editTimetableClass(
                               ? null
                               : () async {
                                   if (name.text.trim().isEmpty) {
-                                    set(() => error = 'Give this class a name.');
+                                    set(
+                                      () => error = 'Give this class a name.',
+                                    );
                                     return;
                                   }
                                   if (endMin <= startMin) {
-                                    set(() => error = 'The end time must be after the start.');
+                                    set(
+                                      () => error =
+                                          'The end time must be after the start.',
+                                    );
                                     return;
                                   }
                                   if (selectedDays.isEmpty) {
-                                    set(() => error = 'Select at least one day.');
+                                    set(
+                                      () => error = 'Select at least one day.',
+                                    );
                                     return;
                                   }
                                   set(() {
@@ -1040,22 +1168,28 @@ Future<void> editTimetableClass(
                                     error = null;
                                   });
                                   try {
-                                    for (final d in selectedDays) {
-                                      await repo.saveClass(
-                                        termId: resolvedTerm!,
-                                        title: name.text.trim(),
-                                        room: room.text,
-                                        teacher: teacher.text,
-                                        day: d,
-                                        startMin: startMin,
-                                        endMin: endMin,
-                                        kind: kind,
-                                        weeks: weeks,
-                                      );
-                                    }
+                                    await repo.saveClassBatch(
+                                      termId: resolvedTerm!,
+                                      rows: [
+                                        for (final d in selectedDays)
+                                          TimetableDraftRow(
+                                            day: d,
+                                            title: name.text.trim(),
+                                            room: room.text,
+                                            teacher: teacher.text,
+                                            startMin: startMin,
+                                            endMin: endMin,
+                                            kind: kind,
+                                            weeks: weeks,
+                                          ),
+                                      ],
+                                    );
                                     anyAdded = true;
-                                    if (context.mounted) Navigator.pop(context, true);
+                                    if (context.mounted) {
+                                      Navigator.pop(context, true);
+                                    }
                                   } catch (e) {
+                                    if (!sheetOpen || !context.mounted) return;
                                     set(() {
                                       isSaving = false;
                                       error = readableError(e);
@@ -1081,7 +1215,10 @@ Future<void> editTimetableClass(
                                 return;
                               }
                               if (endMin <= startMin) {
-                                set(() => error = 'The end time must be after the start.');
+                                set(
+                                  () => error =
+                                      'The end time must be after the start.',
+                                );
                                 return;
                               }
                               set(() {
@@ -1102,8 +1239,11 @@ Future<void> editTimetableClass(
                                   kind: kind,
                                   weeks: weeks,
                                 );
-                                if (context.mounted) Navigator.pop(context, true);
+                                if (context.mounted) {
+                                  Navigator.pop(context, true);
+                                }
                               } catch (e) {
+                                if (!sheetOpen || !context.mounted) return;
                                 set(() {
                                   isSaving = false;
                                   error = readableError(e);
@@ -1120,6 +1260,7 @@ Future<void> editTimetableClass(
       },
     ),
   );
+  sheetOpen = false;
   name.dispose();
   room.dispose();
   teacher.dispose();
@@ -1247,7 +1388,9 @@ class _DayPresetChip extends StatelessWidget {
         decoration: BoxDecoration(
           color: selected
               ? theme.colorScheme.primary.withValues(alpha: 0.12)
-              : theme.colorScheme.surfaceContainerHighest.withValues(alpha: 0.45),
+              : theme.colorScheme.surfaceContainerHighest.withValues(
+                  alpha: 0.45,
+                ),
           borderRadius: BorderRadius.circular(8),
           border: Border.all(
             color: selected
@@ -1260,14 +1403,15 @@ class _DayPresetChip extends StatelessWidget {
           style: TextStyle(
             fontSize: 11,
             fontWeight: selected ? FontWeight.w700 : FontWeight.w500,
-            color: selected ? theme.colorScheme.primary : theme.colorScheme.onSurface,
+            color: selected
+                ? theme.colorScheme.primary
+                : theme.colorScheme.onSurface,
           ),
         ),
       ),
     );
   }
 }
-
 
 (int?, int?) _termRange(int weeks) {
   if (weeks <= 0) return (null, null);
@@ -1314,10 +1458,9 @@ Future<void> showTimetableReminders(
                 await repo.setRemindersEnabled(v);
                 await syncTimetableReminders(store);
                 if (v && !allowed) {
-                  final granted =
-                      await PlatformBridge.notificationPermission(
-                        request: true,
-                      );
+                  final granted = await PlatformBridge.notificationPermission(
+                    request: true,
+                  );
                   set(() => allowed = granted);
                   if (!granted) await PlatformBridge.notificationSettings();
                 }
@@ -1366,10 +1509,9 @@ Future<void> showTimetableReminders(
               PressScale(
                 child: TextButton(
                   onPressed: () async {
-                    final granted =
-                        await PlatformBridge.notificationPermission(
-                          request: true,
-                        );
+                    final granted = await PlatformBridge.notificationPermission(
+                      request: true,
+                    );
                     set(() => allowed = granted);
                     if (!granted) await PlatformBridge.notificationSettings();
                   },
@@ -1398,10 +1540,9 @@ Future<void> showTimetableReminders(
                 onPressed: () async {
                   final sent = await PlatformBridge.timetableTest();
                   if (!sent && context.mounted) {
-                    final granted =
-                        await PlatformBridge.notificationPermission(
-                          request: true,
-                        );
+                    final granted = await PlatformBridge.notificationPermission(
+                      request: true,
+                    );
                     set(() => allowed = granted);
                     if (!granted && context.mounted) {
                       feedback(
@@ -1483,7 +1624,9 @@ class _TimetableImportPageState extends State<TimetableImportPage> {
 
   Future<void> _copyPrompt() async {
     final prompt = aiTimetablePrompt(
-      periodStarts: parseBellSchedule(bell.text).map(timetableMinutesLabel).toList(),
+      periodStarts: parseBellSchedule(
+        bell.text,
+      ).map(timetableMinutesLabel).toList(),
     );
     await Clipboard.setData(ClipboardData(text: prompt));
     if (mounted) feedback(context, 'Question copied. Paste it into any AI.');
@@ -1498,7 +1641,8 @@ class _TimetableImportPageState extends State<TimetableImportPage> {
       if (result.ok) {
         step = 2;
       } else {
-        error = 'That did not look like the table. Keep the header line and try again.';
+        error =
+            'That did not look like the table. Keep the header line and try again.';
       }
     });
   }
@@ -1538,7 +1682,9 @@ class _TimetableImportPageState extends State<TimetableImportPage> {
   Widget build(BuildContext context) => Scaffold(
     appBar: AppBar(title: const Text('Import timetable')),
     body: ListView(
-      padding: EdgeInsets.only(bottom: 40 + MediaQuery.paddingOf(context).bottom),
+      padding: EdgeInsets.only(
+        bottom: 40 + MediaQuery.paddingOf(context).bottom,
+      ),
       children: [
         PageHeading(
           switch (step) {
@@ -1695,8 +1841,7 @@ class _TimetableImportPageState extends State<TimetableImportPage> {
           ),
       ],
       const SizedBox(height: 20),
-      for (var day = 1; day <= 7; day++)
-        ..._dayPreview(context, day),
+      for (var day = 1; day <= 7; day++) ..._dayPreview(context, day),
       if (error != null) ...[
         const SizedBox(height: 12),
         Text(

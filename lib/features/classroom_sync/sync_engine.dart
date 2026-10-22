@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:io';
 import 'dart:math' as math;
 
 import 'classroom_models.dart';
@@ -12,6 +13,10 @@ abstract interface class ClassroomGateway {
 abstract interface class DriveGateway {
   Future<RemoteAttachment> hydrate(RemoteAttachment attachment);
   Future<void> download(RemoteAttachment attachment, String destinationPath);
+}
+
+abstract interface class CancelableDriveGateway {
+  void cancel();
 }
 
 abstract interface class SyncLocalGateway {
@@ -37,6 +42,7 @@ class ClassroomDiffEngine {
     final unavailable = <RemoteAttachment>[];
     final tombstoned = <RemoteAttachment>[];
     final alreadyKnown = <RemoteAttachment>[];
+    final changedSnapshots = <RemoteAttachment>[];
     final duplicates = <String, ContentDuplicate>{};
     final seen = <String>{};
 
@@ -47,7 +53,16 @@ class ClassroomDiffEngine {
         tombstoned.add(item);
       } else if (local?.status == RemoteItemStatus.done &&
           local?.localDocId != null) {
-        alreadyKnown.add(item);
+        final changed = item.md5Checksum != null && local!.md5Checksum != null
+            ? item.md5Checksum != local.md5Checksum
+            : item.modifiedTime != null &&
+                  local!.modifiedTime != null &&
+                  item.modifiedTime!.isAfter(local.modifiedTime!);
+        if (changed && local.acknowledgedVersion != item.versionKey) {
+          changedSnapshots.add(item);
+        } else {
+          alreadyKnown.add(item);
+        }
       } else if (!item.supported) {
         unsupported.add(item);
       } else if (!item.downloadable) {
@@ -68,6 +83,7 @@ class ClassroomDiffEngine {
       unavailable: unavailable,
       tombstoned: tombstoned,
       alreadyKnown: alreadyKnown,
+      changedSnapshots: changedSnapshots,
       contentDuplicates: duplicates,
     );
   }
@@ -84,7 +100,9 @@ class RetryPolicy {
   });
 
   bool retryable(Object error) {
+    if (error is SocketException || error is TimeoutException) return true;
     if (error is! SyncHttpFailure) return false;
+    if (error.transient) return true;
     // A 403 is only worth retrying when it is a rate limit. An admin block or
     // a missing permission will say the same thing next time (CS4).
     return driveFailureRetryable(error);
@@ -104,7 +122,9 @@ class RetryPolicy {
     for (var attempt = 0; attempt < maxAttempts; attempt++) {
       if (canceled?.call() == true) throw const SyncCanceled();
       try {
-        return await action();
+        final result = await action();
+        if (canceled?.call() == true) throw const SyncCanceled();
+        return result;
       } catch (error) {
         last = error;
         if (!retryable(error) || attempt == maxAttempts - 1) rethrow;
@@ -113,59 +133,5 @@ class RetryPolicy {
       }
     }
     throw last!;
-  }
-}
-
-class ClassroomSyncStateMachine {
-  ClassroomSyncPhase _phase;
-  ClassroomSyncStateMachine([this._phase = ClassroomSyncPhase.notConnected]);
-  ClassroomSyncPhase get phase => _phase;
-
-  bool moveTo(ClassroomSyncPhase next) {
-    final valid = switch (_phase) {
-      ClassroomSyncPhase.notConnected => {ClassroomSyncPhase.connecting},
-      ClassroomSyncPhase.connecting => {
-        ClassroomSyncPhase.noCourses,
-        ClassroomSyncPhase.enumerating,
-        ClassroomSyncPhase.needsReconnect,
-        ClassroomSyncPhase.notConnected,
-      },
-      ClassroomSyncPhase.enumerating => {
-        ClassroomSyncPhase.awaitingConfirmation,
-        ClassroomSyncPhase.syncing,
-        ClassroomSyncPhase.partialFailure,
-        ClassroomSyncPhase.storageLow,
-        ClassroomSyncPhase.needsReconnect,
-      },
-      ClassroomSyncPhase.awaitingConfirmation => {
-        ClassroomSyncPhase.syncing,
-        ClassroomSyncPhase.notConnected,
-      },
-      ClassroomSyncPhase.syncing => {
-        ClassroomSyncPhase.upToDate,
-        ClassroomSyncPhase.partialFailure,
-        ClassroomSyncPhase.storageLow,
-        ClassroomSyncPhase.needsReconnect,
-        ClassroomSyncPhase.waitingForWifi,
-      },
-      ClassroomSyncPhase.upToDate ||
-      ClassroomSyncPhase.partialFailure ||
-      ClassroomSyncPhase.storageLow ||
-      ClassroomSyncPhase.waitingForWifi ||
-      ClassroomSyncPhase.noCourses => {
-        ClassroomSyncPhase.enumerating,
-        ClassroomSyncPhase.syncing,
-        ClassroomSyncPhase.connecting,
-        ClassroomSyncPhase.notConnected,
-        ClassroomSyncPhase.needsReconnect,
-      },
-      ClassroomSyncPhase.needsReconnect => {
-        ClassroomSyncPhase.connecting,
-        ClassroomSyncPhase.notConnected,
-      },
-    };
-    if (!valid.contains(next)) return false;
-    _phase = next;
-    return true;
   }
 }

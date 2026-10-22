@@ -10,10 +10,16 @@ import 'package:flutter/foundation.dart';
 import 'package:path/path.dart' as p;
 import 'package:path_provider/path_provider.dart';
 import 'package:sqflite/sqflite.dart';
-import 'package:synchronized/synchronized.dart';
+import 'storage_coordinator.dart';
+import 'persistence_inventory.dart';
+import 'settings_repository.dart';
+import 'material_queries.dart';
+import 'store_change.dart';
+export 'store_change.dart';
 import 'package:uuid/uuid.dart';
 
 import 'models.dart';
+import '../features/classroom_sync/classroom_schema.dart';
 
 const uuid = Uuid();
 const materialColumns = [
@@ -52,6 +58,7 @@ Future<void> _createClassroomTables(DatabaseExecutor d) async {
   await d.execute(
     'CREATE INDEX IF NOT EXISTS remote_local_doc ON remote_items(localDocId)',
   );
+  await createClassroomHubTables(d);
 }
 
 Future<void> _createTimetableTables(DatabaseExecutor d) async {
@@ -75,7 +82,12 @@ Future<void> _createTimetableTables(DatabaseExecutor d) async {
 class LibraryStore extends ChangeNotifier {
   final Directory root;
   final DatabaseFactory factory;
-  final Lock lock = Lock();
+  late final StorageCoordinator lock = StorageCoordinator(
+    root,
+    () => _generationId,
+    factory: factory,
+  );
+  String? _generationId;
   late Database db;
   late Directory generation;
   DataRow profile = {};
@@ -103,6 +115,16 @@ class LibraryStore extends ChangeNotifier {
   ChangeNotifier itemNotifier(String id) =>
       _itemNotifiers.putIfAbsent(id, ChangeNotifier.new);
 
+  void releaseItemNotifier(String id) {
+    final notifier = _itemNotifiers[id];
+    // A subscription owns one listener; another reader may share the notifier.
+    // ignore: invalid_use_of_protected_member
+    if (notifier != null && !notifier.hasListeners) {
+      _itemNotifiers.remove(id);
+      notifier.dispose();
+    }
+  }
+
   void notifyItemChanged(String id) {
     _itemNotifiers[id]?.notifyListeners();
   }
@@ -115,10 +137,19 @@ class LibraryStore extends ChangeNotifier {
     timetableNotifier.notifyListeners();
   }
 
-  void changed() {
+  int dataRevision = 0;
+  StoreChange? lastChange;
+  void changed({StoreChangeDomain domain = StoreChangeDomain.library}) {
+    lastChange = StoreChange(domain, ++dataRevision, generation.path);
     notifyListeners();
-    subjectsNotifier.notifyListeners();
-    timetableNotifier.notifyListeners();
+    if (domain == StoreChangeDomain.library ||
+        domain == StoreChangeDomain.generation) {
+      subjectsNotifier.notifyListeners();
+    }
+    if (domain == StoreChangeDomain.timetable ||
+        domain == StoreChangeDomain.generation) {
+      timetableNotifier.notifyListeners();
+    }
   }
 
   Future<int> storageBytes() async {
@@ -133,7 +164,9 @@ class LibraryStore extends ChangeNotifier {
   /// (headless worker), startup maintenance is skipped: trash purge, temp and
   /// stray-file cleanup would race the foreground app, and a missing library
   /// must not be created or recovered here.
-  Future<void> initialize({bool background = false}) async {
+  Future<void> initialize({
+    bool background = false,
+  }) => lock.synchronized(() async {
     await root.create(recursive: true);
     final pointer = File(p.join(root.path, 'active'));
     if (background && !await pointer.exists()) {
@@ -148,6 +181,7 @@ class LibraryStore extends ChangeNotifier {
       );
     }
     generation = Directory(p.join(root.path, 'generations', id));
+    _generationId = id;
     if (await pointer.exists() &&
         !await File(p.join(generation.path, 'library.db')).exists()) {
       throw const FormatException(
@@ -155,9 +189,49 @@ class LibraryStore extends ChangeNotifier {
       );
     }
     await Directory(p.join(generation.path, 'files')).create(recursive: true);
+    final databaseFile = File(p.join(generation.path, 'library.db'));
+    if (await databaseFile.exists()) {
+      final recovery = Directory(p.join(root.path, 'recovery', id));
+      if (!await File(p.join(recovery.path, 'verified')).exists()) {
+        await recovery.create(recursive: true);
+        for (final suffix in ['', '-wal', '-shm']) {
+          final source = File('${databaseFile.path}$suffix');
+          if (await source.exists()) {
+            final copy = await source.copy(
+              p.join(recovery.path, 'library.db$suffix'),
+            );
+            if ((await sha256.bind(source.openRead()).first).toString() !=
+                (await sha256.bind(copy.openRead()).first).toString()) {
+              throw const FileSystemException(
+                'Recovery copy verification failed.',
+              );
+            }
+          }
+        }
+        final recovered = await factory.openDatabase(
+          p.join(recovery.path, 'library.db'),
+          options: OpenDatabaseOptions(readOnly: true, singleInstance: false),
+        );
+        try {
+          if ((await recovered.rawQuery(
+                'PRAGMA integrity_check',
+              )).single.values.single !=
+              'ok') {
+            throw const FormatException(
+              'Recovery database failed integrity verification.',
+            );
+          }
+        } finally {
+          await recovered.close();
+        }
+        await File(
+          p.join(recovery.path, 'verified'),
+        ).writeAsString('SHA-256 and SQLite integrity verified', flush: true);
+      }
+    }
     db = await openDatabaseAt(generation);
     origin = await value('origin') as String? ?? uuid.v4();
-    await putValue('origin', origin);
+    await _putValue('origin', origin);
     profile = Map<String, Object?>.from(await value('profile') as Map? ?? {});
     settings = Map<String, Object?>.from(await value('settings') as Map? ?? {});
     if (!await pointer.exists()) await publishPointer(id);
@@ -165,56 +239,48 @@ class LibraryStore extends ChangeNotifier {
     await db.update('materials', {
       'state': 'queued',
     }, where: "state='indexing'");
-    await purgeDeleted();
-    // Only abandoned staging and old generations are reclaimed, never the active one.
-    final generations = Directory(p.join(root.path, 'generations'));
-    await for (final entity in generations.list()) {
-      if (entity is Directory && p.basename(entity.path) != id) {
-        await entity.delete(recursive: true);
-      }
-    }
-    final temp = Directory(p.join(root.path, 'temporary'));
-    if (await temp.exists()) await temp.delete(recursive: true);
-    await temp.create();
-    // Files left before a metadata commit are safe to remove at startup.
-    final refs = (await db.query(
-      'materials',
-      columns: ['fileId'],
-    )).map((m) => m['fileId']).toSet();
-    await for (final file in Directory(
-      p.join(generation.path, 'files'),
-    ).list()) {
-      if (file is File && !refs.contains(p.basename(file.path))) {
-        await file.delete();
-      }
-    }
-  }
+    await _purgeDeleted();
+    // Recovery generations and job temporaries are retained. Age alone does
+    // not prove abandonment when another engine may still own a job.
+    await Directory(p.join(root.path, 'temporary')).create(recursive: true);
+  });
 
   Future<Database> openDatabaseAt(Directory directory) => factory.openDatabase(
     p.join(directory.path, 'library.db'),
     options: OpenDatabaseOptions(
-      version: 7,
+      singleInstance: false,
+      version: 9,
       onUpgrade: (d, old, _) async {
-        if (old < 7) {
-          // The content hash Google Drive reports. Stored per material so a
-          // Classroom preview can recognise a duplicate without reading the
-          // whole library again (CS3).
-          try {
-            await d.execute("ALTER TABLE materials ADD COLUMN md5 TEXT");
-          } catch (_) {}
+        Future<void> addColumn(
+          String table,
+          String name,
+          String declaration,
+        ) async {
+          final tables = await d.rawQuery(
+            "SELECT name FROM sqlite_master WHERE type='table' AND name=?",
+            [table],
+          );
+          if (tables.isEmpty) return;
+          final columns = await d.rawQuery('PRAGMA table_info($table)');
+          if (!columns.any((row) => row['name'] == name)) {
+            await d.execute('ALTER TABLE $table ADD COLUMN $name $declaration');
+          }
         }
+
+        if (old < 7) await addColumn('materials', 'md5', 'TEXT');
         if (old < 6) {
-          try {
-            await d.execute(
-              "ALTER TABLE classroom_courses ADD COLUMN teacherName TEXT NOT NULL DEFAULT ''",
-            );
-          } catch (_) {}
-          try {
-            await d.execute(
-              "ALTER TABLE classroom_courses ADD COLUMN courseState TEXT NOT NULL DEFAULT 'ACTIVE'",
-            );
-          } catch (_) {}
+          await addColumn(
+            'classroom_courses',
+            'teacherName',
+            "TEXT NOT NULL DEFAULT ''",
+          );
+          await addColumn(
+            'classroom_courses',
+            'courseState',
+            "TEXT NOT NULL DEFAULT 'ACTIVE'",
+          );
         }
+        await createOwnedTables(d);
         if (old < 5) await _createTimetableTables(d);
         if (old < 4) await _createClassroomTables(d);
         if (old < 3) {
@@ -227,6 +293,7 @@ class LibraryStore extends ChangeNotifier {
             "ALTER TABLE subjects ADD COLUMN cover TEXT NOT NULL DEFAULT 'paper'",
           );
         }
+        await _createClassroomTables(d);
       },
       onConfigure: (d) async {
         await d.execute('PRAGMA foreign_keys=ON');
@@ -260,6 +327,7 @@ class LibraryStore extends ChangeNotifier {
         );
         await _createClassroomTables(d);
         await _createTimetableTables(d);
+        await createOwnedTables(d);
       },
     ),
   );
@@ -268,6 +336,7 @@ class LibraryStore extends ChangeNotifier {
     final temp = File(p.join(root.path, 'active.next'));
     await temp.writeAsString(id, flush: true);
     await temp.rename(p.join(root.path, 'active'));
+    _generationId = id;
   }
 
   Future<Object?> value(String key) async {
@@ -275,7 +344,97 @@ class LibraryStore extends ChangeNotifier {
     return rows.isEmpty ? null : jsonDecode(rows.first['value'] as String);
   }
 
+  /// A store owns its connection; background shutdown never closes the UI's.
+  Future<void> close() async {
+    await lock.drain();
+    await db.close();
+  }
+
+  Future<MaterialItem?> materialWithHash(String hash, {String? type}) async {
+    final rows = await db.rawQuery(
+      'SELECT m.*,s.name AS subjectName FROM materials m JOIN subjects s ON s.id=m.subjectId WHERE m.hash=? AND m.deletedUntil IS NULL ${type == null ? '' : 'AND m.type=?'} ORDER BY m.id LIMIT 1',
+      [hash, ?type],
+    );
+    return rows.isEmpty ? null : MaterialItem(rows.single);
+  }
+
+  Future<List<DataRow>> pageTexts(String id, {int? limit, int? offset}) =>
+      db.query(
+        'pages',
+        columns: ['page', 'text'],
+        where: 'materialId=?',
+        whereArgs: [id],
+        orderBy: 'page',
+        limit: limit,
+        offset: offset,
+      );
+
+  Future<List<DataRow>> storageTotals() => db.rawQuery(
+    'SELECT type,COUNT(*) AS count,COALESCE(SUM(size),0) AS bytes FROM materials WHERE deletedUntil IS NULL GROUP BY type',
+  );
+
+  Future<void> rebuildIndex() => lock.synchronized(() async {
+    await db.transaction((tx) async {
+      await tx.delete(
+        'pages',
+        where: "materialId IN (SELECT id FROM materials WHERE type!='note')",
+      );
+      await tx.delete('page_extractions');
+      await tx.delete(
+        'tokens',
+        where:
+            "page>0 AND materialId IN (SELECT id FROM materials WHERE type!='note')",
+      );
+      await tx.update('materials', {
+        'state': 'queued',
+        'indexed': 0,
+        'total': 0,
+      }, where: "type!='note' AND deletedUntil IS NULL");
+    });
+    changed();
+  });
+
+  Future<void> refreshSettings() async {
+    await StorageCoordinator(
+      root,
+      () => null,
+      factory: factory,
+    ).synchronized(() async {
+      final active = (await File(
+        p.join(root.path, 'active'),
+      ).readAsString()).trim();
+      if (active != _generationId) {
+        if (!RegExp(r'^[a-f0-9-]{36}$').hasMatch(active)) {
+          throw const FormatException(
+            'Library pointer is invalid. Data retained.',
+          );
+        }
+        final next = Directory(p.join(root.path, 'generations', active));
+        final connection = await openDatabaseAt(next);
+        final old = db;
+        db = connection;
+        generation = next;
+        _generationId = active;
+        await old.close();
+        origin = await value('origin') as String;
+      }
+      settings = Map<String, Object?>.from(
+        await value('settings') as Map? ?? {},
+      );
+      profile = Map<String, Object?>.from(await value('profile') as Map? ?? {});
+    });
+    notifyListeners();
+  }
+
   Future<void> putValue(
+    String key,
+    Object? value, [
+    DatabaseExecutor? executor,
+  ]) => executor != null
+      ? _putValue(key, value, executor)
+      : lock.synchronized(() => _putValue(key, value));
+
+  Future<void> _putValue(
     String key,
     Object? value, [
     DatabaseExecutor? executor,
@@ -290,9 +449,10 @@ class LibraryStore extends ChangeNotifier {
   ///
   /// Drafts are removed rather than blanked, so an emptied note never
   /// shadows the saved one when the editor is reopened (M6).
-  Future<void> removeValue(String key) async {
+  Future<void> removeValue(String key) => lock.synchronized(() async {
     await db.delete('meta', where: 'key=?', whereArgs: [key]);
-  }
+  });
+
   Future<void> saveProfile(DataRow data) => lock.synchronized(() async {
     final name = (data['name'] as String? ?? '').trim();
     if (name.length > 60) {
@@ -303,15 +463,36 @@ class LibraryStore extends ChangeNotifier {
         (data['semester'] as String? ?? '').length > 40) {
       throw const FormatException('Your optional details are too long.');
     }
-    await putValue('profile', data);
-    profile = {...data};
+    profile = await db.transaction((tx) async {
+      final rows = await tx.query(
+        'meta',
+        where: 'key=?',
+        whereArgs: ['profile'],
+      );
+      final current = rows.isEmpty
+          ? <String, Object?>{}
+          : Map<String, Object?>.from(
+              jsonDecode(rows.single['value'] as String) as Map,
+            );
+      current.addAll(data);
+      await _putValue('profile', current, tx);
+      return current;
+    });
     changed();
   });
   Future<void> setSetting(String key, Object? val, {bool notify = true}) =>
+      setSettings({key: val}, notify: notify);
+
+  Future<void> setSettings(Map<String, Object?> patch, {bool notify = true}) =>
       lock.synchronized(() async {
-        settings = {...settings, key: val};
-        await putValue('settings', settings);
-        if (notify) changed();
+        settings = await SettingsRepository(db).update(patch);
+        if (notify) {
+          changed(
+            domain: patch.keys.any((key) => key.startsWith('timetable'))
+                ? StoreChangeDomain.timetable
+                : StoreChangeDomain.settings,
+          );
+        }
       });
 
   Future<List<Subject>> subjects() async => (await db.rawQuery(
@@ -387,7 +568,7 @@ class LibraryStore extends ChangeNotifier {
         !actual.containsAll(ids)) {
       throw const FormatException('Subject order changed. Try again.');
     }
-    await db.transaction((tx) async {
+    final committedSettings = await db.transaction((tx) async {
       for (var i = 0; i < ids.length; i++) {
         await tx.update(
           'subjects',
@@ -396,9 +577,9 @@ class LibraryStore extends ChangeNotifier {
           whereArgs: [ids[i]],
         );
       }
-      settings = {...settings, 'subjectSort': 'manual'};
-      await putValue('settings', settings, tx);
+      return SettingsRepository(db).updateIn(tx, {'subjectSort': 'manual'});
     });
+    settings = committedSettings;
     changed();
   });
 
@@ -415,33 +596,19 @@ class LibraryStore extends ChangeNotifier {
     int limit = 60,
     int offset = 0,
     String sort = 'added',
+    String titleQuery = '',
     bool verifyFiles = true,
   }) async {
     // The trash is emptied when it is due, before the list is read (L9).
     await collect();
-    final where = ['m.deletedUntil IS NULL'];
-    final args = <Object?>[];
-    if (subjectId != null) {
-      where.add('m.subjectId=?');
-      args.add(subjectId);
-    }
-    if (type != null) {
-      where.add('m.type=?');
-      args.add(type);
-    }
-    if (favorites) where.add('m.favorite=1');
-    final order = favorites
-        ? 'm.favorited DESC'
-        : switch (sort) {
-            'title' => 'm.title COLLATE NOCASE',
-            'opened' => 'm.opened DESC',
-            'size' => 'm.size DESC',
-            'type' => 'm.type,m.title COLLATE NOCASE',
-            _ => 'm.added DESC',
-          };
-    final rows = await db.rawQuery(
-      'SELECT m.*,s.name AS subjectName,EXISTS(SELECT 1 FROM remote_items r WHERE r.localDocId=m.id AND r.newFlag=1) AS syncNew FROM materials m JOIN subjects s ON s.id=m.subjectId WHERE ${where.join(' AND ')} ORDER BY $order,m.id LIMIT ? OFFSET ?',
-      [...args, limit, offset],
+    final rows = await MaterialQueries(db).page(
+      subjectId: subjectId,
+      type: type,
+      favorites: favorites,
+      limit: limit,
+      offset: offset,
+      sort: sort,
+      titleQuery: titleQuery,
     );
     if (!verifyFiles) {
       return rows
@@ -524,11 +691,10 @@ class LibraryStore extends ChangeNotifier {
   /// and one notification rather than a loop of per-item writes (L3/X7).
   Future<int> requeueFailed() async {
     final count = await lock.synchronized(() async {
-      final updated = await db.update(
-        'materials',
-        {'state': 'queued', 'indexed': 0},
-        where: "state='failed' AND deletedUntil IS NULL",
-      );
+      final updated = await db.update('materials', {
+        'state': 'queued',
+        'indexed': 0,
+      }, where: "state='failed' AND deletedUntil IS NULL");
       if (updated > 0) changed();
       return updated;
     });
@@ -659,7 +825,18 @@ class LibraryStore extends ChangeNotifier {
     bool keepDuplicate = false,
     bool replaceDuplicate = false,
     String? digest,
+    String? relinkId,
+    String? operationId,
+    Future<void> Function()? validateCommit,
   }) => lock.synchronized(() async {
+    await validateCommit?.call();
+    final relinking = relinkId == null ? null : await item(relinkId);
+    if (relinkId != null &&
+        (relinking == null || relinking.type != source.type)) {
+      throw const FormatException(
+        'The material was removed or its type changed.',
+      );
+    }
     await checkSubject(db, subjectId);
     if (!['pdf', 'image'].contains(source.type)) {
       throw const FormatException('Choose a PDF, PNG, JPEG, or WebP image.');
@@ -706,6 +883,27 @@ class LibraryStore extends ChangeNotifier {
     // A caller may pass a digest it already computed during duplicate
     // inspection; it is still re-verified against the copied file below.
     digest ??= (await sha256.bind(file.openRead()).first).toString();
+    if (operationId != null) {
+      if (!RegExp(r'^[a-f0-9-]{36}$').hasMatch(operationId) ||
+          relinkId != null) {
+        throw const FormatException('Invalid import operation identity.');
+      }
+      final prior = await db.query(
+        'materials',
+        where: 'id=?',
+        whereArgs: [operationId],
+      );
+      if (prior.isNotEmpty) {
+        if (prior.single['hash'] != digest ||
+            prior.single['subjectId'] != subjectId ||
+            prior.single['deletedUntil'] != null) {
+          throw const FormatException(
+            'This import operation has already committed different content.',
+          );
+        }
+        return operationId;
+      }
+    }
     final duplicates = await db.query(
       'materials',
       where: 'hash=? AND deletedUntil IS NULL',
@@ -777,7 +975,7 @@ class LibraryStore extends ChangeNotifier {
         );
       }
     }
-    final id = uuid.v4();
+    final id = relinkId ?? operationId ?? uuid.v4();
     final fileId = uuid.v4();
     final staged = fileFor('$fileId.part');
     try {
@@ -824,10 +1022,49 @@ class LibraryStore extends ChangeNotifier {
         'total': 0,
         'deletedUntil': null,
       };
+      await validateCommit?.call();
       await db.transaction((tx) async {
-        await tx.insert('materials', data);
+        if (relinking == null) {
+          await tx.insert('materials', data);
+        } else {
+          final replacement =
+              {
+                  ...relinking.data,
+                  for (final key in [
+                    'fileId',
+                    'size',
+                    'hash',
+                    'md5',
+                    'filename',
+                    'state',
+                    'indexed',
+                    'total',
+                    'page',
+                    'modified',
+                  ])
+                    key: data[key],
+                  'revision': (relinking.data['revision'] as int) + 1,
+                }
+                ..remove('subjectName')
+                ..remove('syncNew');
+          await tx.update(
+            'materials',
+            replacement,
+            where: 'id=? AND deletedUntil IS NULL',
+            whereArgs: [id],
+          );
+          await tx.delete('pages', where: 'materialId=?', whereArgs: [id]);
+          await tx.delete(
+            'page_extractions',
+            where: 'materialId=?',
+            whereArgs: [id],
+          );
+          await tx.delete('tokens', where: 'materialId=?', whereArgs: [id]);
+          data.addAll(replacement);
+        }
         await indexMetadata(tx, data);
       });
+      notifyItemChanged(id);
       changed();
       return id;
     } catch (_) {
@@ -843,49 +1080,66 @@ class LibraryStore extends ChangeNotifier {
   /// other untouched. This is how a Classroom file that is already in the
   /// library still ends up in the course subject (CS1).
   Future<String> copyMaterial(String id, String subjectId) =>
-      lock.synchronized(() async {
-        final original = await item(id);
-        if (original == null) {
-          throw const FormatException('This material is no longer in the library.');
-        }
-        await checkSubject(db, subjectId);
-        var fileId = original.fileId;
-        if (fileId != null) {
-          final source = fileFor(fileId);
-          if (!await source.exists()) {
-            throw const FormatException(
-              'The original file is unavailable. Relink it before copying.',
-            );
-          }
-          final copy = uuid.v4();
-          await source.copy(fileFor(copy).path);
-          fileId = copy;
-        }
-        final now = DateTime.now().millisecondsSinceEpoch;
-        final note = original.type == 'note';
-        final data = <String, Object?>{
-          ...original.data,
-          'id': uuid.v4(),
-          'subjectId': subjectId,
-          'fileId': fileId,
-          'added': now,
-          'modified': now,
-          'revision': 1,
-          'state': note ? 'complete' : 'queued',
-          'indexed': note ? 1 : 0,
-          'total': note ? 1 : 0,
-          'page': 1,
-          'deletedUntil': null,
-        };
-        data.remove('subjectName');
-        data.remove('syncNew');
-        await db.transaction((tx) async {
-          await tx.insert('materials', data);
-          await indexMetadata(tx, data);
-        });
-        changed();
-        return data['id'] as String;
-      });
+      _copyMaterial(id, subjectId);
+  Future<String> _copyMaterial(
+    String id,
+    String subjectId, {
+    bool reuse = false,
+    Future<void> Function()? validateCommit,
+  }) => lock.synchronized(() async {
+    await validateCommit?.call();
+    final original = await item(id);
+    if (original == null) {
+      throw const FormatException('This material is no longer in the library.');
+    }
+    await checkSubject(db, subjectId);
+    if (reuse) {
+      final existing = await db.query(
+        'materials',
+        columns: ['id'],
+        where: 'subjectId=? AND hash=? AND type=? AND deletedUntil IS NULL',
+        whereArgs: [subjectId, original.hash, original.type],
+        limit: 1,
+      );
+      if (existing.isNotEmpty) return existing.first['id'] as String;
+    }
+    var fileId = original.fileId;
+    if (fileId != null) {
+      final source = fileFor(fileId);
+      if (!await source.exists()) {
+        throw const FormatException(
+          'The original file is unavailable. Relink it before copying.',
+        );
+      }
+      final copy = uuid.v4();
+      await source.copy(fileFor(copy).path);
+      fileId = copy;
+    }
+    final now = DateTime.now().millisecondsSinceEpoch;
+    final note = original.type == 'note';
+    final data = <String, Object?>{
+      ...original.data,
+      'id': uuid.v4(),
+      'subjectId': subjectId,
+      'fileId': fileId,
+      'added': now,
+      'modified': now,
+      'revision': 1,
+      'state': note ? 'complete' : 'queued',
+      'indexed': note ? 1 : 0,
+      'total': note ? 1 : 0,
+      'page': 1,
+      'deletedUntil': null,
+    };
+    data.remove('subjectName');
+    data.remove('syncNew');
+    await db.transaction((tx) async {
+      await tx.insert('materials', data);
+      await indexMetadata(tx, data);
+    });
+    changed();
+    return data['id'] as String;
+  });
 
   Future<void> updateItem(String id, DataRow changes) =>
       lock.synchronized(() async {
@@ -934,51 +1188,25 @@ class LibraryStore extends ChangeNotifier {
         notifyItemChanged(id);
         changed();
       });
-  Future<void> relink(String id, IncomingFile source) async {
+  Future<MaterialItem> relink(String id, IncomingFile source) async {
     final original = await item(id);
     if (original == null) throw const FormatException('This item was removed.');
-    if (source.type != original.type) {
-      throw const FormatException('Choose the same file type.');
-    }
-    final copied = await importFile(
+    await importFile(
       source,
       subjectId: original.subjectId,
       title: original.title,
       keepDuplicate: true,
+      relinkId: id,
     );
-    if (copied == null) return;
-    await lock.synchronized(() async {
-      final replacement = await item(copied);
-      if (replacement == null) {
-        throw const FormatException('The replacement copy is unavailable.');
-      }
-      await db.transaction((tx) async {
-        final data = {
-          ...original.data,
-          'fileId': replacement.fileId,
-          'size': replacement.size,
-          'hash': replacement.hash,
-          'filename': replacement.filename,
-          'state': 'queued',
-          'indexed': 0,
-          'total': 0,
-          'page': 1,
-          'revision': (original.data['revision'] as int) + 1,
-        };
-        data.remove('subjectName');
-        data.remove('syncNew');
-        await tx.update('materials', data, where: 'id=?', whereArgs: [id]);
-        await tx.delete('pages', where: 'materialId=?', whereArgs: [id]);
-        await tx.delete('tokens', where: 'materialId=?', whereArgs: [id]);
-        await indexMetadata(tx, data);
-        await tx.delete('materials', where: 'id=?', whereArgs: [copied]);
-      });
-      if (original.fileId != null && await fileFor(original.fileId!).exists()) {
-        await fileFor(original.fileId!).delete();
-      }
-      changed();
-    });
+    return (await item(id))!;
   }
+
+  Future<String> ensureMaterialInSubject(
+    String id,
+    String subjectId, {
+    Future<void> Function()? validateCommit,
+  }) =>
+      _copyMaterial(id, subjectId, reuse: true, validateCommit: validateCommit);
 
   Future<void> toggleFavorite(MaterialItem item) => updateItem(item.id, {
     'favorite': item.favorite ? 0 : 1,
@@ -1081,6 +1309,7 @@ class LibraryStore extends ChangeNotifier {
     changed();
     return count > 0;
   });
+
   /// When the trash is due to be emptied.
   ///
   /// A deleted material keeps its row for ten seconds so the undo can bring
@@ -1099,7 +1328,8 @@ class LibraryStore extends ChangeNotifier {
     await purgeDeleted();
   }
 
-  Future<void> purgeDeleted() async {
+  Future<void> purgeDeleted() => lock.synchronized(_purgeDeleted);
+  Future<void> _purgeDeleted() async {
     final rows = await db.query(
       'materials',
       where: 'deletedUntil<=?',
@@ -1112,7 +1342,7 @@ class LibraryStore extends ChangeNotifier {
         if (await file.exists()) await file.delete();
       }
     }
-    await pruneSearchRows();
+    await _pruneSearchRows();
   }
 
   /// Removes search rows whose material is gone.
@@ -1121,7 +1351,8 @@ class LibraryStore extends ChangeNotifier {
   /// older build, or a material that was removed while the database was
   /// reopened, must not keep a deleted document's text findable or take up
   /// room forever (L9).
-  Future<void> pruneSearchRows() async {
+  Future<void> pruneSearchRows() => lock.synchronized(_pruneSearchRows);
+  Future<void> _pruneSearchRows() async {
     for (final table in ['tokens', 'pages']) {
       if (!await _hasTable(table)) continue;
       await db.rawDelete(

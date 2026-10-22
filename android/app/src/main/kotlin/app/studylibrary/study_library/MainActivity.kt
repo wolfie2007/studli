@@ -166,6 +166,15 @@ class MainActivity : FlutterActivity() {
         channel = MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "study_library/platform")
         channel!!.setMethodCallHandler { call, result ->
             when (call.method) {
+                "openWeb" -> {
+                    val uri = Uri.parse(call.argument<String>("url") ?: "")
+                    if (uri.scheme != "https" || uri.host.isNullOrBlank()) {
+                        result.error("link", "This source has no supported web link.", null)
+                    } else {
+                        try { startActivity(Intent(Intent.ACTION_VIEW, uri)); result.success(null) }
+                        catch (_: Exception) { result.error("link", "No browser could open this link.", null) }
+                    }
+                }
                 "consumeNotice" -> worker.execute {
                     val message = preferences.getString("notice", null)
                     val recoveredBackup = preferences.getBoolean("recoverBackup", false)

@@ -17,7 +17,7 @@ object NextClassRenderer : WidgetRenderer {
         snap: WidgetSnapshot,
         now: ZonedDateTime,
     ): RemoteViews {
-        val state = WidgetLogic.resolveClassState(snap.classes, snap.classExceptions, now)
+        val state = WidgetLogic.resolveClassState(if (now.toInstant().toEpochMilli() > snap.validThrough) emptyList() else snap.classes, snap.classExceptions, now)
         if (state is ClassState.NoTimetable) {
             return empty(ctx, snap)
         }
@@ -107,7 +107,7 @@ object NextClassRenderer : WidgetRenderer {
                 views.setViewVisibility(R.id.widget_class_center_text, View.GONE)
 
                 if (state.nextClass != null) {
-                    val tomorrowLabel = snap.labels["tomorrow"] ?: ctx.getString(R.string.widget_tomorrow)
+                    val tomorrowLabel = state.nextClassDate?.dayOfWeek?.getDisplayName(java.time.format.TextStyle.FULL, java.util.Locale.getDefault()) ?: "Next class"
                     views.setTextViewText(R.id.widget_class_status, tomorrowLabel)
                     views.setTextViewText(R.id.widget_class_title, state.nextClass.subject)
 

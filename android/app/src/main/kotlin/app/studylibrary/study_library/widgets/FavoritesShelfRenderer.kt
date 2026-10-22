@@ -1,6 +1,7 @@
 package app.studylibrary.study_library.widgets
 
 import android.content.Context
+import android.net.Uri
 import android.os.Bundle
 import android.view.View
 import android.widget.RemoteViews
@@ -39,7 +40,7 @@ object FavoritesShelfRenderer : WidgetRenderer {
                 views.setTextViewText(titleIds[i], fav.title)
                 views.setTextViewText(countIds[i], fav.count.toString())
 
-                val bookPi = DeepLinks.tap(ctx, "studli://app/subject/${fav.id}")
+                val bookPi = DeepLinks.tap(ctx, "studli://app/${if (fav.type == "material") "file" else "subject"}/${Uri.encode(fav.id)}")
                 views.setOnClickPendingIntent(bookIds[i], bookPi)
             } else {
                 views.setViewVisibility(bookIds[i], View.GONE)

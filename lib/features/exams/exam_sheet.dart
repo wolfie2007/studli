@@ -20,11 +20,8 @@ Future<void> showExamSheet(
     context: context,
     isScrollControlled: true,
     backgroundColor: Colors.transparent,
-    builder: (ctx) => _ExamSheetContent(
-      store: store,
-      repo: repo,
-      existing: existing,
-    ),
+    builder: (ctx) =>
+        _ExamSheetContent(store: store, repo: repo, existing: existing),
   );
 }
 
@@ -49,6 +46,9 @@ class _ExamSheetContentState extends State<_ExamSheetContent> {
   TimeOfDay? _selectedTime;
   String? _selectedSubjectId;
   List<Subject> _subjects = [];
+  late final String _draftId = widget.existing?.id ?? const Uuid().v4();
+  bool _saving = false;
+  String? _error;
 
   @override
   void initState() {
@@ -58,7 +58,9 @@ class _ExamSheetContentState extends State<_ExamSheetContent> {
     _roomController = TextEditingController(text: ex?.room ?? '');
     _selectedSubjectId = ex?.subjectId;
     if (ex != null && ex.date.isNotEmpty) {
-      _selectedDate = DateTime.tryParse(ex.date) ?? DateTime.now().add(const Duration(days: 7));
+      _selectedDate =
+          DateTime.tryParse(ex.date) ??
+          DateTime.now().add(const Duration(days: 7));
     } else {
       _selectedDate = DateTime.now().add(const Duration(days: 7));
     }
@@ -85,6 +87,7 @@ class _ExamSheetContentState extends State<_ExamSheetContent> {
   }
 
   Future<void> _save() async {
+    if (_saving) return;
     final title = _subjectController.text.trim();
     if (title.isEmpty) return;
     final dateStr = _selectedDate.toIso8601String().substring(0, 10);
@@ -93,34 +96,63 @@ class _ExamSheetContentState extends State<_ExamSheetContent> {
         : null;
 
     final exam = Exam(
-      id: widget.existing?.id ?? const Uuid().v4(),
+      id: _draftId,
       subjectId: _selectedSubjectId,
       subject: title,
       date: dateStr,
       time: timeStr,
-      room: _roomController.text.trim().isNotEmpty ? _roomController.text.trim() : null,
+      room: _roomController.text.trim().isNotEmpty
+          ? _roomController.text.trim()
+          : null,
     );
 
-    await widget.repo.saveExam(exam);
-    WidgetSync.request();
-    if (mounted) Navigator.pop(context);
+    setState(() {
+      _saving = true;
+      _error = null;
+    });
+    try {
+      await widget.repo.saveExam(exam);
+      WidgetSync.request();
+      if (mounted) Navigator.pop(context);
+    } catch (error) {
+      if (mounted) {
+        setState(() {
+          _saving = false;
+          _error = readableError(error);
+        });
+      }
+    }
   }
 
   Future<void> _delete() async {
-    if (widget.existing != null) {
-      await widget.repo.deleteExam(widget.existing!.id);
-      WidgetSync.request();
+    if (_saving) return;
+    setState(() => _saving = true);
+    try {
+      if (widget.existing != null) {
+        await widget.repo.deleteExam(widget.existing!.id);
+        WidgetSync.request();
+      }
+      if (mounted) Navigator.pop(context);
+    } catch (error) {
+      if (mounted) {
+        setState(() {
+          _saving = false;
+          _error = readableError(error);
+        });
+      }
     }
-    if (mounted) Navigator.pop(context);
   }
 
   @override
   Widget build(BuildContext context) {
     final padBottom = MediaQuery.viewInsetsOf(context).bottom;
+    final scheme = Theme.of(context).colorScheme;
     return Container(
-      decoration: const BoxDecoration(
-        color: paper,
-        borderRadius: BorderRadius.vertical(top: Radius.circular(28)),
+      decoration: BoxDecoration(
+        color:
+            Theme.of(context).bottomSheetTheme.backgroundColor ??
+            scheme.surface,
+        borderRadius: const BorderRadius.vertical(top: Radius.circular(28)),
       ),
       padding: EdgeInsets.fromLTRB(24, 20, 24, 24 + padBottom),
       child: Column(
@@ -132,16 +164,16 @@ class _ExamSheetContentState extends State<_ExamSheetContent> {
             children: [
               Text(
                 widget.existing != null ? 'Edit exam' : 'Add exam date',
-                style: const TextStyle(
+                style: TextStyle(
                   fontSize: 20,
                   fontWeight: FontWeight.bold,
-                  color: ink,
+                  color: scheme.onSurface,
                 ),
               ),
               if (widget.existing != null)
                 IconButton(
                   icon: const Icon(Icons.delete_outline, color: accent),
-                  onPressed: _delete,
+                  onPressed: _saving ? null : _delete,
                   tooltip: 'Delete exam',
                 ),
             ],
@@ -150,18 +182,35 @@ class _ExamSheetContentState extends State<_ExamSheetContent> {
           if (_subjects.isNotEmpty) ...[
             DropdownButtonFormField<String?>(
               initialValue: _selectedSubjectId,
+              isExpanded: true,
               decoration: InputDecoration(
                 labelText: 'Link to subject (optional)',
                 filled: true,
-                fillColor: const Color(0xfff7f6f2),
+                fillColor: scheme.surfaceContainerHighest,
                 border: OutlineInputBorder(
                   borderRadius: BorderRadius.circular(16),
                   borderSide: BorderSide.none,
                 ),
               ),
               items: [
-                const DropdownMenuItem(value: null, child: Text('None (custom name)')),
-                ..._subjects.map((s) => DropdownMenuItem(value: s.id, child: Text(s.name))),
+                const DropdownMenuItem(
+                  value: null,
+                  child: Text(
+                    'None (custom name)',
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                  ),
+                ),
+                ..._subjects.map(
+                  (s) => DropdownMenuItem(
+                    value: s.id,
+                    child: Text(
+                      s.name,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                    ),
+                  ),
+                ),
               ],
               onChanged: (id) {
                 setState(() {
@@ -180,7 +229,7 @@ class _ExamSheetContentState extends State<_ExamSheetContent> {
             decoration: InputDecoration(
               labelText: 'Exam / Subject name',
               filled: true,
-              fillColor: const Color(0xfff7f6f2),
+              fillColor: scheme.surfaceContainerHighest,
               border: OutlineInputBorder(
                 borderRadius: BorderRadius.circular(16),
                 borderSide: BorderSide.none,
@@ -198,16 +247,20 @@ class _ExamSheetContentState extends State<_ExamSheetContent> {
                   ),
                   style: OutlinedButton.styleFrom(
                     padding: const EdgeInsets.symmetric(vertical: 14),
-                    shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
+                    shape: RoundedRectangleBorder(
+                      borderRadius: BorderRadius.circular(16),
+                    ),
                   ),
                   onPressed: () async {
                     final picked = await showDatePicker(
                       context: context,
                       initialDate: _selectedDate,
-                      firstDate: DateTime.now().subtract(const Duration(days: 30)),
-                      lastDate: DateTime.now().add(const Duration(days: 365)),
+                      firstDate: DateTime(1900),
+                      lastDate: DateTime(9999),
                     );
-                    if (picked != null) setState(() => _selectedDate = picked);
+                    if (mounted && picked != null) {
+                      setState(() => _selectedDate = picked);
+                    }
                   },
                 ),
               ),
@@ -222,14 +275,19 @@ class _ExamSheetContentState extends State<_ExamSheetContent> {
                   ),
                   style: OutlinedButton.styleFrom(
                     padding: const EdgeInsets.symmetric(vertical: 14),
-                    shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
+                    shape: RoundedRectangleBorder(
+                      borderRadius: BorderRadius.circular(16),
+                    ),
                   ),
                   onPressed: () async {
                     final picked = await showTimePicker(
                       context: context,
-                      initialTime: _selectedTime ?? const TimeOfDay(hour: 10, minute: 0),
+                      initialTime:
+                          _selectedTime ?? const TimeOfDay(hour: 10, minute: 0),
                     );
-                    if (picked != null) setState(() => _selectedTime = picked);
+                    if (mounted && picked != null) {
+                      setState(() => _selectedTime = picked);
+                    }
                   },
                 ),
               ),
@@ -241,22 +299,26 @@ class _ExamSheetContentState extends State<_ExamSheetContent> {
             decoration: InputDecoration(
               labelText: 'Room / Hall (optional)',
               filled: true,
-              fillColor: const Color(0xfff7f6f2),
+              fillColor: scheme.surfaceContainerHighest,
               border: OutlineInputBorder(
                 borderRadius: BorderRadius.circular(16),
                 borderSide: BorderSide.none,
               ),
             ),
           ),
+          if (_error != null)
+            Text(_error!, style: TextStyle(color: scheme.error)),
           const SizedBox(height: 20),
           ElevatedButton(
             style: ElevatedButton.styleFrom(
-              backgroundColor: ink,
-              foregroundColor: paper,
+              backgroundColor: scheme.primary,
+              foregroundColor: scheme.onPrimary,
               padding: const EdgeInsets.symmetric(vertical: 16),
-              shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(18)),
+              shape: RoundedRectangleBorder(
+                borderRadius: BorderRadius.circular(18),
+              ),
             ),
-            onPressed: _save,
+            onPressed: _saving ? null : _save,
             child: Text(widget.existing != null ? 'Save changes' : 'Add exam'),
           ),
         ],

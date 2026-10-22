@@ -23,7 +23,6 @@ class ExamRepository {
   }
 
   Future<List<Exam>> upcomingExams({int limit = 8}) async {
-    await ensureTable(store.db);
     final today = DateTime.now().toIso8601String().substring(0, 10);
     final rows = await store.db.query(
       'exams',
@@ -36,16 +35,11 @@ class ExamRepository {
   }
 
   Future<List<Exam>> allExams() async {
-    await ensureTable(store.db);
-    final rows = await store.db.query(
-      'exams',
-      orderBy: 'date ASC, time ASC',
-    );
+    final rows = await store.db.query('exams', orderBy: 'date ASC, time ASC');
     return rows.map(Exam.fromMap).toList();
   }
 
   Future<Exam?> examById(String id) async {
-    await ensureTable(store.db);
     final rows = await store.db.query(
       'exams',
       where: 'id = ?',
@@ -56,21 +50,30 @@ class ExamRepository {
     return Exam.fromMap(rows.first);
   }
 
-  Future<void> saveExam(Exam exam) async {
-    await ensureTable(store.db);
-    await store.db.insert(
-      'exams',
-      exam.toMap(),
-      conflictAlgorithm: ConflictAlgorithm.replace,
-    );
-  }
+  Future<void> saveExam(Exam exam) => store.lock.synchronized(() async {
+    final title = exam.subject.trim();
+    final date = DateTime.tryParse(exam.date);
+    if (title.isEmpty ||
+        title.length > 80 ||
+        date == null ||
+        date.toIso8601String().substring(0, 10) != exam.date ||
+        (exam.room?.length ?? 0) > 80 ||
+        (exam.time != null &&
+            !RegExp(r'^(?:[01]\d|2[0-3]):[0-5]\d$').hasMatch(exam.time!))) {
+      throw const FormatException('Check the exam name, date, time and room.');
+    }
+    await store.db.transaction((tx) async {
+      if (exam.subjectId != null) await store.checkSubject(tx, exam.subjectId!);
+      await tx.insert('exams', {
+        ...exam.toMap(),
+        'subject': title,
+      }, conflictAlgorithm: ConflictAlgorithm.replace);
+    });
+    store.changed(domain: StoreChangeDomain.exams);
+  });
 
-  Future<void> deleteExam(String id) async {
-    await ensureTable(store.db);
-    await store.db.delete(
-      'exams',
-      where: 'id = ?',
-      whereArgs: [id],
-    );
-  }
+  Future<void> deleteExam(String id) => store.lock.synchronized(() async {
+    await store.db.delete('exams', where: 'id=?', whereArgs: [id]);
+    store.changed(domain: StoreChangeDomain.exams);
+  });
 }

@@ -62,7 +62,7 @@ String requiredText(String value, String label, int max) {
 
 class Subject {
   final DataRow data;
-  const Subject(this.data);
+  Subject(DataRow data) : data = Map.unmodifiable(data);
   String get id => data['id'] as String;
   String get name => data['name'] as String;
   String get semester => data['semester'] as String? ?? '';
@@ -80,7 +80,7 @@ class Subject {
 /// removed from a subject. "Item" is not used in user-facing copy.
 class MaterialItem {
   final DataRow data;
-  const MaterialItem(this.data);
+  MaterialItem(DataRow data) : data = Map.unmodifiable(data);
   String get id => data['id'] as String;
   String get subjectId => data['subjectId'] as String;
   String get subjectName => data['subjectName'] as String? ?? '';

@@ -97,7 +97,9 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
-  testWidgets('reduced motion lands on the library immediately', (tester) async {
+  testWidgets('reduced motion lands on the library immediately', (
+    tester,
+  ) async {
     tester.view.physicalSize = const Size(390, 844);
     tester.view.devicePixelRatio = 1;
     addTearDown(() {
@@ -129,7 +131,9 @@ void main() {
       tester.view.resetDevicePixelRatio();
     });
 
-    await store.saveProfile({'name': '', 'complete': true});
+    await tester.runAsync(
+      () => store.saveProfile({'name': '', 'complete': true}),
+    );
 
     await tester.pumpWidget(_host(ColdLaunch(store: store, indexer: indexer)));
     await tester.pump();
@@ -218,4 +222,3 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 }
-

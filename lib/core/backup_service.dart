@@ -12,6 +12,7 @@ import 'package:sqflite/sqflite.dart';
 import 'library_store.dart';
 import 'models.dart';
 import 'backup_crypto.dart';
+import 'persistence_inventory.dart';
 
 const maxArchiveBytes = 2 * 1024 * 1024 * 1024;
 bool opaqueId(Object? id) =>
@@ -85,6 +86,7 @@ class BackupService {
           where:
               'localId IN (SELECT id FROM materials WHERE deletedUntil IS NULL)',
         ),
+        'exams': await store.db.query('exams'),
         'subjectSort': store.settings['subjectSort'] ?? 'manual',
         'timetable': {
           'terms': await store.db.query('timetable_terms'),
@@ -249,18 +251,7 @@ class BackupService {
     var created = 0, skipped = 0, conflicts = 0;
     try {
       if (!replace) {
-        for (final table in [
-          'meta',
-          'subjects',
-          'materials',
-          'pages',
-          'tokens',
-          'provenance',
-          'timetable_terms',
-          'timetable_classes',
-          'timetable_overrides',
-          'timetable_breaks',
-        ]) {
+        for (final table in generationTables) {
           for (var offset = 0; ; offset += 500) {
             final rows = await store.db.query(
               table,
@@ -279,7 +270,10 @@ class BackupService {
         for (final row in binaries) {
           if (row['fileId'] != null) {
             final id = row['fileId'] as String;
-            await store.fileFor(id).copy(p.join(next.path, 'files', id));
+            final source = store.fileFor(id);
+            if (await source.exists()) {
+              await source.copy(p.join(next.path, 'files', id));
+            }
           }
         }
       }
@@ -297,7 +291,7 @@ class BackupService {
             ) +
             1;
         final names = localSubjects
-            .map((s) => '${s['normalized']}|${s['semester']}')
+            .map((s) => (s['normalized'] as String, s['semester'] as String))
             .toSet();
         for (final raw in preview.records['subjects'] as List) {
           final s = Map<String, Object?>.from(raw as Map);
@@ -309,18 +303,33 @@ class BackupService {
             subjectMap[source] = source;
             continue;
           }
-          final id = replace ? source : uuid.v4();
+          final id = replace
+              ? source
+              : uuid.v5(
+                  '6ba7b811-9dad-11d1-80b4-00c04fd430c8',
+                  '$incomingOrigin:subject:$source',
+                );
+          if (!replace && localSubjects.any((row) => row['id'] == id)) {
+            subjectMap[source] = id;
+            continue;
+          }
           var name = s['name'] as String;
-          final semester = s['semester'] as String? ?? '';
-          if (names.contains('${normalize(name)}|$semester')) {
+          final semester = normalize(s['semester'] as String? ?? '');
+          if (names.contains((normalize(name), semester))) {
             var suffix = 2;
             final original = name;
             do {
-              name = limited('$original ($suffix)', 60);
+              final ending = ' ($suffix)';
+              name = '${limited(original, 120 - ending.length)}$ending';
+              if (suffix > 10000) {
+                throw const FormatException(
+                  'Too many subject name collisions.',
+                );
+              }
               suffix++;
-            } while (names.contains('${normalize(name)}|$semester'));
+            } while (names.contains((normalize(name), semester)));
           }
-          names.add('${normalize(name)}|$semester');
+          names.add((normalize(name), semester));
           subjectMap[source] = id;
           await tx.insert('subjects', {
             'id': id,
@@ -419,19 +428,67 @@ class BackupService {
           created++;
           onProgress?.call(created + skipped, recordMaterials.length);
         }
+        for (final raw in preview.records['exams'] as List? ?? []) {
+          final exam = Map<String, Object?>.from(raw as Map);
+          final sourceId = exam['id'] as String;
+          final key = '$incomingOrigin:exam:$sourceId:${payloadHash(exam)}';
+          final seen = await tx.query(
+            'exam_provenance',
+            where: 'sourceKey=?',
+            whereArgs: [key],
+          );
+          if (!replace && seen.isNotEmpty) continue;
+          final existing = await tx.query(
+            'exams',
+            where: 'id=?',
+            whereArgs: [sourceId],
+          );
+          if (!replace &&
+              incomingOrigin == store.origin &&
+              existing.isNotEmpty &&
+              payloadHash(existing.first) == payloadHash(exam)) {
+            continue;
+          }
+          final id = replace ? sourceId : uuid.v4();
+          exam['id'] = id;
+          if (exam['subjectId'] != null) {
+            exam['subjectId'] = subjectMap[exam['subjectId']];
+          }
+          await tx.insert('exams', exam);
+          await tx.insert('exam_provenance', {
+            'sourceKey': key,
+            'localId': id,
+          }, conflictAlgorithm: ConflictAlgorithm.replace);
+        }
         final timetable = preview.records['timetable'] as Map?;
         if (timetable != null) {
           final termMap = <String, String>{};
           for (final raw in (timetable['terms'] as List? ?? [])) {
             final term = Map<String, Object?>.from(raw as Map);
             final source = term['id'] as String;
-            final id = replace ? source : uuid.v4();
+            final id = replace || incomingOrigin == store.origin
+                ? source
+                : uuid.v5(
+                    '6ba7b811-9dad-11d1-80b4-00c04fd430c8',
+                    '$incomingOrigin:term:$source',
+                  );
             termMap[source] = id;
             term['id'] = id;
+            if (!replace &&
+                term['active'] == 1 &&
+                (await tx.query(
+                  'timetable_terms',
+                  where: 'active=1',
+                  limit: 1,
+                )).isNotEmpty) {
+              term['active'] = 0;
+            }
             await tx.insert(
               'timetable_terms',
               term,
-              conflictAlgorithm: ConflictAlgorithm.replace,
+              conflictAlgorithm: replace
+                  ? ConflictAlgorithm.replace
+                  : ConflictAlgorithm.ignore,
             );
           }
           final classMap = <String, String>{};
@@ -440,7 +497,12 @@ class BackupService {
             final termId = termMap[entry['termId']];
             if (termId == null) continue;
             final source = entry['id'] as String;
-            final id = replace ? source : uuid.v4();
+            final id = replace || incomingOrigin == store.origin
+                ? source
+                : uuid.v5(
+                    '6ba7b811-9dad-11d1-80b4-00c04fd430c8',
+                    '$incomingOrigin:class:$source',
+                  );
             classMap[source] = id;
             entry['id'] = id;
             entry['termId'] = termId;
@@ -449,31 +511,47 @@ class BackupService {
             await tx.insert(
               'timetable_classes',
               entry,
-              conflictAlgorithm: ConflictAlgorithm.replace,
+              conflictAlgorithm: replace
+                  ? ConflictAlgorithm.replace
+                  : ConflictAlgorithm.ignore,
             );
           }
           for (final raw in (timetable['overrides'] as List? ?? [])) {
             final override = Map<String, Object?>.from(raw as Map);
             final classId = classMap[override['classId']];
             if (classId == null) continue;
-            override['id'] = replace ? override['id'] : uuid.v4();
+            override['id'] = replace || incomingOrigin == store.origin
+                ? override['id']
+                : uuid.v5(
+                    '6ba7b811-9dad-11d1-80b4-00c04fd430c8',
+                    "$incomingOrigin:override:${override['id']}",
+                  );
             override['classId'] = classId;
             await tx.insert(
               'timetable_overrides',
               override,
-              conflictAlgorithm: ConflictAlgorithm.replace,
+              conflictAlgorithm: replace
+                  ? ConflictAlgorithm.replace
+                  : ConflictAlgorithm.ignore,
             );
           }
           for (final raw in (timetable['breaks'] as List? ?? [])) {
             final rest = Map<String, Object?>.from(raw as Map);
             final termId = termMap[rest['termId']];
             if (termId == null) continue;
-            rest['id'] = replace ? rest['id'] : uuid.v4();
+            rest['id'] = replace || incomingOrigin == store.origin
+                ? rest['id']
+                : uuid.v5(
+                    '6ba7b811-9dad-11d1-80b4-00c04fd430c8',
+                    "$incomingOrigin:break:${rest['id']}",
+                  );
             rest['termId'] = termId;
             await tx.insert(
               'timetable_breaks',
               rest,
-              conflictAlgorithm: ConflictAlgorithm.replace,
+              conflictAlgorithm: replace
+                  ? ConflictAlgorithm.replace
+                  : ConflictAlgorithm.ignore,
             );
           }
         }
@@ -481,15 +559,27 @@ class BackupService {
             ? Map<String, Object?>.from(
                 preview.profileSettings!['profile'] as Map,
               )
-            : store.profile;
+            : Map<String, Object?>.from(
+                await store.value('profile') as Map? ?? {},
+              );
+        final currentSettings = Map<String, Object?>.from(
+          await store.value('settings') as Map? ?? {},
+        );
         final settings = useProfile && preview.full
             ? portableSettings(
                 Map<String, Object?>.from(
                   preview.profileSettings!['settings'] as Map,
                 ),
               )
-            : {...store.settings};
+            : {...currentSettings};
         if (replace) {
+          settings['classroomAccountEpoch'] =
+              (currentSettings['classroomAccountEpoch'] as int? ?? 0) + 1;
+          settings['classroomConnected'] = false;
+          settings['classroomNeedsReconnect'] = true;
+          settings.remove('classroomAccount');
+          settings.remove('classroomAccountId');
+          settings.remove('classroomAccountEmail');
           settings['subjectSort'] =
               preview.records['subjectSort'] ?? 'alphabetical';
         }
@@ -528,7 +618,7 @@ class BackupService {
       store.settings = Map<String, Object?>.from(
         await store.value('settings') as Map,
       );
-      store.changed();
+      store.changed(domain: StoreChangeDomain.generation);
       return {
         'created': created,
         'skipped': skipped,
@@ -537,7 +627,7 @@ class BackupService {
         'favorites': preview.favorites,
       };
     } catch (_) {
-      if (staged.isOpen) await staged.close();
+      if (!published && staged.isOpen) await staged.close();
       if (!published) await next.delete(recursive: true);
       rethrow;
     }
@@ -757,7 +847,7 @@ void _validateRecords(Map records, Map manifest, Map entries, Map? full) {
     throw const FormatException('Backup counts do not match.');
   }
   final subjectIds = <String>{}, materialIds = <String>{}, fileIds = <String>{};
-  final names = <String>{};
+  final names = <(String, String)>{};
   for (final raw in subjects) {
     final s = raw as Map;
     if (!opaqueId(s['id']) || !subjectIds.add(s['id'] as String)) {
@@ -767,7 +857,10 @@ void _validateRecords(Map records, Map manifest, Map entries, Map? full) {
     if (s['semester'] is! String ||
         (s['semester'] as String).length > 40 ||
         s['sort'] is! int ||
-        !names.add('${normalize(s['name'] as String)}|${s['semester']}')) {
+        !names.add((
+          normalize(s['name'] as String),
+          normalize(s['semester'] as String),
+        ))) {
       throw const FormatException('Invalid subject details.');
     }
   }
@@ -841,6 +934,41 @@ void _validateRecords(Map records, Map manifest, Map entries, Map? full) {
       throw const FormatException('Invalid import provenance.');
     }
   }
+  final examIds = <String>{};
+  for (final raw in records['exams'] as List? ?? []) {
+    if (raw is! Map ||
+        !opaqueId(raw['id']) ||
+        !examIds.add(raw['id'] as String) ||
+        (raw['subjectId'] != null && !subjectIds.contains(raw['subjectId'])) ||
+        raw.keys.any(
+          (k) => ![
+            'id',
+            'subjectId',
+            'subject',
+            'date',
+            'time',
+            'room',
+          ].contains(k),
+        ) ||
+        raw['subject'] is! String ||
+        raw['date'] is! String ||
+        !RegExp(r'^\d{4}-\d{2}-\d{2}$').hasMatch(raw['date'] as String) ||
+        (DateTime.tryParse(
+              raw['date'] as String,
+            )?.toIso8601String().substring(0, 10) !=
+            raw['date']) ||
+        (raw['subject'] as String).trim().isEmpty ||
+        (raw['subject'] as String).length > 80 ||
+        (raw['time'] != null &&
+            (raw['time'] is! String ||
+                !RegExp(
+                  r'^([01]\d|2[0-3]):[0-5]\d$',
+                ).hasMatch(raw['time'] as String))) ||
+        (raw['room'] != null &&
+            (raw['room'] is! String || (raw['room'] as String).length > 80))) {
+      throw const FormatException('Invalid exam record.');
+    }
+  }
   final timetable = records['timetable'];
   if (timetable != null) {
     if (timetable is! Map) {
@@ -881,9 +1009,17 @@ void _validateRecords(Map records, Map manifest, Map entries, Map? full) {
       if (!opaqueId(o['id']) ||
           !classIds.contains(o['classId']) ||
           o['day'] is! int ||
-          (o['day'] as int) < 1 ||
-          (o['day'] as int) > 7 ||
-          !['cancel', 'move'].contains(o['action'])) {
+          (o['day'] as int) < -25567 ||
+          (o['day'] as int) > 2932896 ||
+          !['cancel', 'move'].contains(o['action']) ||
+          (o['room'] != null &&
+              (o['room'] is! String || (o['room'] as String).length > 40)) ||
+          (o['action'] == 'move' &&
+              (o['startMin'] is! int ||
+                  o['endMin'] is! int ||
+                  (o['startMin'] as int) < 0 ||
+                  (o['endMin'] as int) > 1440 ||
+                  (o['startMin'] as int) >= (o['endMin'] as int)))) {
         throw const FormatException('Invalid timetable change.');
       }
     }
@@ -921,7 +1057,13 @@ void _validateRecords(Map records, Map manifest, Map entries, Map? full) {
             settings['timetableStartPing'] is! bool ||
         settings['timetableLead'] != null &&
             (settings['timetableLead'] is! int ||
-                !const [5, 10, 15, 30, 60].contains(settings['timetableLead']))) {
+                !const [
+                  5,
+                  10,
+                  15,
+                  30,
+                  60,
+                ].contains(settings['timetableLead']))) {
       throw const FormatException('Unsupported app settings.');
     }
   }

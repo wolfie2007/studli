@@ -11,6 +11,10 @@ import 'package:study_library/ui/library_shell.dart';
 void main() {
   sqfliteFfiInit();
 
+  late Directory directory;
+  late LibraryStore store;
+  late LibraryIndexer indexer;
+
   /// The Library has looping artwork, so it never truly settles. The app's
   /// own tests pump it by hand.
   Future<void> settle(WidgetTester tester) async {
@@ -20,11 +24,15 @@ void main() {
       );
       await tester.pump(const Duration(milliseconds: 100));
     }
+    for (var i = 0; i < 100 && store.lock.pendingOperations > 0; i++) {
+      await tester.runAsync(
+        () => Future<void>.delayed(const Duration(milliseconds: 20)),
+      );
+      await tester.pump(const Duration(milliseconds: 50));
+    }
+    expect(store.lock.pendingOperations, 0);
   }
 
-  late Directory directory;
-  late LibraryStore store;
-  late LibraryIndexer indexer;
 
   setUp(() async {
     directory = await Directory.systemTemp.createTemp('studli-states');
@@ -35,7 +43,7 @@ void main() {
 
   tearDown(() async {
     indexer.close();
-    await store.db.close();
+    await store.close();
     if (await directory.exists()) await directory.delete(recursive: true);
   });
 
@@ -84,13 +92,15 @@ void main() {
       tester.view.devicePixelRatio = 1;
       addTearDown(tester.view.resetPhysicalSize);
       addTearDown(tester.view.resetDevicePixelRatio);
-      final subject = await store.saveSubject('Biology');
-      final note = await store.saveNote(
-        subjectId: subject,
-        title: 'Cell revision',
-        body: 'Mitochondria make energy.',
-      );
-      await store.toggleFavorite((await store.item(note))!);
+      await tester.runAsync(() async {
+        final subject = await store.saveSubject('Biology');
+        final note = await store.saveNote(
+          subjectId: subject,
+          title: 'Cell revision',
+          body: 'Mitochondria make energy.',
+        );
+        await store.toggleFavorite((await store.item(note))!);
+      });
       await tester.pumpWidget(
         MaterialApp(
           theme: libraryTheme(Brightness.light),
@@ -125,13 +135,15 @@ void main() {
       tester.view.devicePixelRatio = 1;
       addTearDown(tester.view.resetPhysicalSize);
       addTearDown(tester.view.resetDevicePixelRatio);
-      final subject = await store.saveSubject('Biology');
-      final note = await store.saveNote(
-        subjectId: subject,
-        title: 'Cell revision',
-        body: 'Mitochondria make energy.',
-      );
-      await store.setSetting('continueItem', note);
+      await tester.runAsync(() async {
+        final subject = await store.saveSubject('Biology');
+        final note = await store.saveNote(
+          subjectId: subject,
+          title: 'Cell revision',
+          body: 'Mitochondria make energy.',
+        );
+        await store.setSetting('continueItem', note);
+      });
       await tester.pumpWidget(
         MaterialApp(
           theme: libraryTheme(Brightness.light),
@@ -217,11 +229,7 @@ void main() {
         isEmpty,
       );
       expect(
-        await store.db.query(
-          'pages',
-          where: 'materialId=?',
-          whereArgs: [note],
-        ),
+        await store.db.query('pages', where: 'materialId=?', whereArgs: [note]),
         isEmpty,
       );
     });

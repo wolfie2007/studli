@@ -84,7 +84,7 @@ object WidgetLogic {
 
         // Today's active classes sorted by start time
         val todayClasses = classes
-            .filter { it.weekday == currentWeekday && !isCancelled(todayDate, it.start) }
+            .filter { (if (it.date != null) it.date == todayDate.toString() else it.weekday == currentWeekday) && !isCancelled(todayDate, it.start) }
             .sortedBy { parseLocalTime(it.start) ?: LocalTime.MIN }
 
         for (i in todayClasses.indices) {
@@ -123,11 +123,11 @@ object WidgetLogic {
         }
 
         // No more classes today. Find the next class day in the next 7 days.
-        for (dayOffset in 1..7) {
+        for (dayOffset in 1..32) {
             val targetDate = todayDate.plusDays(dayOffset.toLong())
             val targetWeekday = targetDate.dayOfWeek.value
             val targetClasses = classes
-                .filter { it.weekday == targetWeekday && !isCancelled(targetDate, it.start) }
+                .filter { (if (it.date != null) it.date == targetDate.toString() else it.weekday == targetWeekday) && !isCancelled(targetDate, it.start) }
                 .sortedBy { parseLocalTime(it.start) ?: LocalTime.MIN }
 
             if (targetClasses.isNotEmpty()) {
@@ -191,6 +191,9 @@ object WidgetLogic {
 
     fun nextBoundary(snapshot: WidgetSnapshot, now: ZonedDateTime): ZonedDateTime? {
         val candidates = mutableListOf<ZonedDateTime>()
+        if (snapshot.validThrough != Long.MAX_VALUE) {
+            candidates.add(java.time.Instant.ofEpochMilli(snapshot.validThrough).atZone(now.zone))
+        }
 
         // 1. Midnight boundary
         val midnight = now.toLocalDate().plusDays(1).atStartOfDay(now.zone).plusSeconds(5)
@@ -210,6 +213,7 @@ object WidgetLogic {
                             candidates.add(nextFiveMin)
                         }
                     }
+                    candidates.add(classState.startDateTime.minusMinutes(60))
                     candidates.add(classState.startDateTime)
                 }
             }

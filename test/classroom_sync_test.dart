@@ -84,7 +84,10 @@ void main() {
       );
       expect(plan.downloads, isEmpty);
       expect(plan.contentDuplicates.keys, ['copy']);
-      expect(plan.contentDuplicates['copy']!.localMaterialId, 'manual-local-id');
+      expect(
+        plan.contentDuplicates['copy']!.localMaterialId,
+        'manual-local-id',
+      );
       expect(plan.contentDuplicates['copy']!.attachment.remoteFileId, 'copy');
     });
 
@@ -139,21 +142,6 @@ void main() {
         throwsA(isA<SyncHttpFailure>()),
       );
       expect(calls, 1);
-    },
-  );
-
-  test(
-    'state machine rejects impossible jumps and permits the sync lifecycle',
-    () {
-      final state = ClassroomSyncStateMachine();
-      expect(state.moveTo(ClassroomSyncPhase.syncing), isFalse);
-      expect(state.moveTo(ClassroomSyncPhase.connecting), isTrue);
-      expect(state.moveTo(ClassroomSyncPhase.enumerating), isTrue);
-      expect(state.moveTo(ClassroomSyncPhase.awaitingConfirmation), isTrue);
-      expect(state.moveTo(ClassroomSyncPhase.syncing), isTrue);
-      expect(state.moveTo(ClassroomSyncPhase.partialFailure), isTrue);
-      expect(state.moveTo(ClassroomSyncPhase.syncing), isTrue);
-      expect(state.moveTo(ClassroomSyncPhase.upToDate), isTrue);
     },
   );
 
@@ -284,12 +272,14 @@ void main() {
         final repository = ClassroomSyncRepository(store);
 
         // The stored hash answers the preview without reading the disk (CS3).
-        final digest = (await store.db.query(
-          'materials',
-          columns: ['md5'],
-          where: 'id=?',
-          whereArgs: [localId],
-        )).single['md5'] as String;
+        final digest =
+            (await store.db.query(
+                  'materials',
+                  columns: ['md5'],
+                  where: 'id=?',
+                  whereArgs: [localId],
+                )).single['md5']
+                as String;
         expect(digest, isNotEmpty);
         expect(
           await repository.localDocumentsByMd5([

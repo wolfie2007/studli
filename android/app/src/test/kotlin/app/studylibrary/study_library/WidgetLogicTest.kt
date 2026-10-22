@@ -12,6 +12,33 @@ class WidgetLogicTest {
     private val berlinZone = ZoneId.of("Europe/Berlin")
 
     @Test
+    fun emittedActionsAppearInSharedRouteContract() {
+        val fixture = java.io.File("../../test/fixtures/widget_routes.properties").readLines().map { it.substringBefore('=') }
+        assertTrue(fixture.contains(DeepLinks.NEW_NOTE))
+        assertTrue(fixture.contains(DeepLinks.IMPORT))
+        assertTrue(fixture.contains(DeepLinks.NEW_EXAM))
+    }
+
+    @Test
+    fun datedOccurrencesDoNotRepeatAndPreserveIdentity() {
+        val friday = ZonedDateTime.of(2026, 10, 23, 12, 0, 0, 0, berlinZone)
+        val monday = ClassEntry(null, "Real Monday", "Room", 5, "09:00", "10:00", "2026-10-26", "c#20752")
+        val state = WidgetLogic.resolveClassState(listOf(monday), emptyList(), friday)
+        assertTrue(state is ClassState.DoneForToday)
+        assertEquals(LocalDate.of(2026, 10, 26), (state as ClassState.DoneForToday).nextClassDate)
+        val after = WidgetLogic.resolveClassState(listOf(monday), emptyList(), friday.plusWeeks(1))
+        assertEquals(null, (after as ClassState.DoneForToday).nextClass)
+    }
+
+    @Test
+    fun countdownRepaintsAtSixtyMinuteThreshold() {
+        val now = ZonedDateTime.of(2026, 10, 26, 7, 59, 0, 0, berlinZone)
+        val entry = ClassEntry(null, "Class", "", 1, "09:00", "10:00", "2026-10-26", "c#20752")
+        val snapshot = WidgetSnapshot.EMPTY.copy(v=2, classes=listOf(entry))
+        assertEquals(now.plusMinutes(1), WidgetLogic.nextBoundary(snapshot, now))
+    }
+
+    @Test
     fun testDaysBetweenAcrossMonthEnd() {
         val today = LocalDate.of(2026, 10, 28)
         val examDate = LocalDate.of(2026, 11, 2)

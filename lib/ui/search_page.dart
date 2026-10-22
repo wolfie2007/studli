@@ -130,7 +130,8 @@ class SearchPageState extends State<SearchPage> {
     );
   }
 
-  Future<void> loadRecent() async {    final value = await widget.store.value('queries');
+  Future<void> loadRecent() async {
+    final value = await widget.store.value('queries');
     final status = await widget.store.indexStatus();
     if (mounted) {
       setState(() {
@@ -158,18 +159,14 @@ class SearchPageState extends State<SearchPage> {
     final text = query.text.trim();
     if (text.isEmpty) return;
     recent = [text, ...recent.where((q) => q != text)].take(20).toList();
-    await widget.store.lock.synchronized(
-      () => widget.store.putValue('queries', recent),
-    );
+    await widget.store.putValue('queries', recent);
   }
 
   Future<void> clearRecent() async {
     if (clearingRecent) return;
     setState(() => clearingRecent = true);
     await Future<void>.delayed(const Duration(milliseconds: 180));
-    await widget.store.lock.synchronized(
-      () => widget.store.putValue('queries', []),
-    );
+    await widget.store.putValue('queries', []);
     if (mounted) {
       setState(() {
         recent = [];
@@ -636,8 +633,7 @@ class SearchPageState extends State<SearchPage> {
                 : favorites || type != null || days > 0 || custom != null
                 ? 'Try clearing filters or another word.'
                 : 'Try a shorter word, a different phrase, or a title.',
-            resetLabel:
-                favorites || type != null || days > 0 || custom != null
+            resetLabel: favorites || type != null || days > 0 || custom != null
                 ? 'Clear filters and edit search'
                 : 'Edit search',
             onReset: () {
@@ -918,11 +914,7 @@ class _SearchResultCardState extends State<SearchResultCard> {
     final hit = widget.hit;
     stored = hit == null || hit.pages.isEmpty
         ? null
-        : widget.store.db.query(
-            'pages',
-            where: 'materialId=?',
-            whereArgs: [widget.item.id],
-          );
+        : widget.store.pageTexts(widget.item.id);
   }
 
   void go(int? page) {
@@ -1079,16 +1071,12 @@ class _SearchResultCardState extends State<SearchResultCard> {
                             children: [
                               Text(
                                 widget.item.title,
-                                style: Theme.of(
-                                  context,
-                                ).textTheme.titleMedium,
+                                style: Theme.of(context).textTheme.titleMedium,
                               ),
                               const SizedBox(height: 5),
                               Text(
                                 '${widget.item.subjectName} · ${hit.pages.isEmpty ? typeLabel : countLabel(hit.pages.length, 'matching page')}',
-                                style: Theme.of(
-                                  context,
-                                ).textTheme.bodyMedium,
+                                style: Theme.of(context).textTheme.bodyMedium,
                               ),
                             ],
                           ),

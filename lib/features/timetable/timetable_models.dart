@@ -13,17 +13,19 @@ String timetableDayName(int day) =>
 /// Calendar-day index (1970-01-01 = 0) computed from the local date only, so
 /// wall-clock math stays stable across timezones and daylight saving.
 int epochDayOf(DateTime date) =>
-    DateTime.utc(
-      date.year,
-      date.month,
-      date.day,
-    ).millisecondsSinceEpoch ~/
+    DateTime.utc(date.year, date.month, date.day).millisecondsSinceEpoch ~/
     Duration.millisecondsPerDay;
 
 /// Local midnight for a calendar-day index.
 DateTime timetableDate(int epochDay) {
   final utc = DateTime.utc(1970, 1, 1).add(Duration(days: epochDay));
   return DateTime(utc.year, utc.month, utc.day);
+}
+
+/// Resolve a wall-clock class minute without elapsed-time DST arithmetic.
+DateTime timetableLocalTime(int epochDay, int minutes) {
+  final day = timetableDate(epochDay);
+  return DateTime(day.year, day.month, day.day, minutes ~/ 60, minutes % 60);
 }
 
 /// ISO weekday (1 = Monday … 7 = Sunday) for a calendar-day index.

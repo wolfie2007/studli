@@ -19,6 +19,8 @@ data class ClassEntry(
     val weekday: Int,
     val start: String,
     val end: String,
+    val date: String? = null,
+    val id: String? = null,
 )
 
 data class ClassExceptionEntry(
@@ -55,6 +57,7 @@ data class WidgetSnapshot(
     val classExceptions: List<ClassExceptionEntry>,
     val recent: List<RecentEntry>,
     val favorites: List<FavoriteEntry>,
+    val validThrough: Long = Long.MAX_VALUE,
 ) {
     fun label(key: String, fallback: String): String = labels[key] ?: fallback
 
@@ -83,7 +86,7 @@ data class WidgetSnapshot(
             return try {
                 val root = JSONObject(jsonStr)
                 val version = root.optInt("v", 1)
-                if (version > 1) {
+                if (version > 2) {
                     return EMPTY
                 }
                 val locale = root.optString("locale", "en")
@@ -114,7 +117,7 @@ data class WidgetSnapshot(
                 }
 
                 val classesList = mutableListOf<ClassEntry>()
-                val classesArr = root.optJSONArray("classes")
+                val classesArr = root.optJSONArray(if (version >= 2) "occurrences" else "classes")
                 if (classesArr != null) {
                     for (i in 0 until classesArr.length()) {
                         val item = classesArr.optJSONObject(i) ?: continue
@@ -126,6 +129,8 @@ data class WidgetSnapshot(
                                 weekday = item.optInt("weekday", 1),
                                 start = item.optString("start", ""),
                                 end = item.optString("end", ""),
+                                date = if (version >= 2) item.optString("date", "") else null,
+                                id = if (version >= 2) item.optString("id", "") else null,
                             )
                         )
                     }
@@ -192,6 +197,7 @@ data class WidgetSnapshot(
                     classExceptions = exceptionsList,
                     recent = recentList,
                     favorites = favoritesList,
+                    validThrough = root.optLong("validThrough", Long.MAX_VALUE),
                 )
             } catch (t: Throwable) {
                 EMPTY

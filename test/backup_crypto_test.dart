@@ -103,7 +103,7 @@ void main() {
           File('${directory.path}/opened.zip'),
           'the right passphrase',
         ),
-        throwsA(isA<BackupUnlockError>()),
+        throwsA(isA<FormatException>()),
       );
     });
 

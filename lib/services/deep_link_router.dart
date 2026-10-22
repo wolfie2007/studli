@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'studli_route.dart';
 import '../core/indexer.dart';
 import '../core/library_store.dart';
 import '../features/exams/exam_repository.dart';
@@ -19,8 +20,8 @@ class DeepLinkRouter {
     VoidCallback? onOpenImport,
     void Function(String subjectId)? onOpenSubject,
   }) async {
-    final uri = Uri.tryParse(uriString);
-    if (uri == null || uri.scheme != 'studli' || uri.host != 'app') return;
+    final uri = StudliRoute.parse(uriString)?.uri;
+    if (uri == null) return;
 
     final segments = uri.pathSegments;
     if (segments.isEmpty) {
@@ -88,25 +89,39 @@ class DeepLinkRouter {
         if (segments.length >= 2) {
           final fileId = segments[1];
           final pageParam = uri.queryParameters['page'];
-          final targetPage = pageParam != null ? int.tryParse(pageParam) : null;
+          final parsedPage = pageParam != null ? int.tryParse(pageParam) : null;
+          final targetPage =
+              parsedPage != null && parsedPage > 0 && parsedPage <= 1000000
+              ? parsedPage
+              : null;
 
-          final materials = await store.materials(verifyFiles: false);
-          final matching = materials.where(
-            (m) => m.id == fileId || m.fileId == fileId,
-          ).toList();
-
+          final direct = await store.item(fileId);
+          final legacy = direct == null
+              ? await store.db.query(
+                  'materials',
+                  where: 'fileId=? AND deletedUntil IS NULL',
+                  whereArgs: [fileId],
+                  limit: 1,
+                )
+              : const <Map<String, Object?>>[];
+          final item =
+              direct ??
+              (legacy.isEmpty
+                  ? null
+                  : await store.item(legacy.first['id'] as String));
           if (!context.mounted) return;
-          if (matching.isNotEmpty) {
-            final item = matching.first;
+          if (item != null && item.data['deletedUntil'] == null) {
             await Navigator.push(
               context,
               MaterialPageRoute(
-                builder: (_) => ReaderPage(
-                  store: store,
-                  indexer: indexer,
-                  item: item,
-                  matchPage: targetPage,
-                ),
+                builder: (_) => item.type == 'note'
+                    ? NoteEditorPage(store: store, item: item)
+                    : ReaderPage(
+                        store: store,
+                        indexer: indexer,
+                        item: item,
+                        matchPage: targetPage,
+                      ),
               ),
             );
           } else {
@@ -127,24 +142,25 @@ class DeepLinkRouter {
         } else {
           await Navigator.push(
             context,
-            MaterialPageRoute(
-              builder: (_) => TimetablePage(store: store),
-            ),
+            MaterialPageRoute(builder: (_) => TimetablePage(store: store)),
           );
         }
         break;
 
+      case 'notes':
       case 'note':
         if (segments.length >= 2 && segments[1] == 'new') {
           await Navigator.push(
             context,
-            MaterialPageRoute(
-              builder: (_) => NoteEditorPage(store: store),
-            ),
+            MaterialPageRoute(builder: (_) => NoteEditorPage(store: store)),
           );
         }
         break;
 
+      case 'files':
+        if (segments.length != 2 || segments[1] != 'add') return;
+        continue openImport;
+      openImport:
       case 'import':
         if (onOpenImport != null) {
           onOpenImport();

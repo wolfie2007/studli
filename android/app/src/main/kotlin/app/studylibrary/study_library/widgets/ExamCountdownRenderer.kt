@@ -151,7 +151,7 @@ object ExamCountdownRenderer : WidgetRenderer {
     }
 
     override fun empty(ctx: Context, snap: WidgetSnapshot): RemoteViews {
-        val emptyPi = DeepLinks.tap(ctx, "studli://app/timetable")
+        val emptyPi = DeepLinks.tap(ctx, DeepLinks.NEW_EXAM)
         return RemoteViews(ctx.packageName, R.layout.widget_exam_empty).apply {
             setOnClickPendingIntent(android.R.id.background, emptyPi)
         }

@@ -82,6 +82,7 @@ class ClassReminder : BroadcastReceiver() {
         private const val TEST_ID = 9001
 
         /** Replaces every planned reminder with [reminders]. */
+        @Synchronized
         fun sync(context: Context, enabled: Boolean, lead: Int, reminders: List<Reminder>) {
             val prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
             val oldReminders = parse(prefs.getString("reminders", "[]") ?: "[]")
@@ -188,6 +189,8 @@ class ClassReminder : BroadcastReceiver() {
         private fun show(context: Context, intent: Intent) {
             val id = intent.getStringExtra("id") ?: return
             if (!NotificationManagerCompat.from(context).areNotificationsEnabled()) return
+            val prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+            if (!prefs.getBoolean("enabled", false) || parse(prefs.getString("reminders", "[]") ?: "[]").none { it.id == id }) return
             val title = intent.getStringExtra("title") ?: "Class"
             val room = intent.getStringExtra("room").orEmpty()
             val lead = intent.getIntExtra("lead", 0)

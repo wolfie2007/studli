@@ -33,9 +33,7 @@ enum DriveFailureKind {
 /// The machine reason Drive gave, when it gave one.
 String driveFailureReason(Object error) {
   final body = error is SyncHttpFailure ? error.message : error.toString();
-  final match = RegExp(
-    r'"reason"\s*:\s*"([A-Za-z]+)"',
-  ).firstMatch(body);
+  final match = RegExp(r'"reason"\s*:\s*"([A-Za-z]+)"').firstMatch(body);
   return match?.group(1) ?? '';
 }
 

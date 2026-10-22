@@ -57,6 +57,16 @@ void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
 
   group('timetable csv', () {
+    test('rejects invalid twelve-hour clock input before conversion', () {
+      for (final time in ['00am', '00pm', '13am', '13pm', '23am', '23pm']) {
+        final parsed = parseTimetableCsv(
+          'day,start,end,subject\nMon,$time,23:59,Invalid',
+        );
+        expect(parsed.rows, isEmpty, reason: time);
+        expect(parsed.problems, isNotEmpty, reason: time);
+      }
+    });
+
     test('parses aliases, 12-hour times and A/B week patterns', () {
       final result = parseTimetableCsv('''
 Here is the timetable your assistant produced:
@@ -140,7 +150,10 @@ Mon,08:00,09:00,Maths,C1,,lecture,all
 
     test('prompt embeds a bell schedule only when periods are supplied', () {
       final withPeriods = aiTimetablePrompt(periodStarts: ['08:30', '09:30']);
-      expect(withPeriods, contains('day,start,end,subject,room,teacher,type,weeks'));
+      expect(
+        withPeriods,
+        contains('day,start,end,subject,room,teacher,type,weeks'),
+      );
       expect(withPeriods, contains('P1 = 08:30'));
       expect(withPeriods, contains('P2 = 09:30'));
       final plain = aiTimetablePrompt();
@@ -199,8 +212,22 @@ Mon,08:00,09:00,Maths,C1,,lecture,all
       final occurrences = timetableOccurrences(
         term: _term(start, start + 119),
         classes: [
-          _cls(id: 'odd', day: 1, startMin: 480, endMin: 540, weeks: 'odd', title: 'Odd'),
-          _cls(id: 'even', day: 1, startMin: 510, endMin: 570, weeks: 'even', title: 'Even'),
+          _cls(
+            id: 'odd',
+            day: 1,
+            startMin: 480,
+            endMin: 540,
+            weeks: 'odd',
+            title: 'Odd',
+          ),
+          _cls(
+            id: 'even',
+            day: 1,
+            startMin: 510,
+            endMin: 570,
+            weeks: 'even',
+            title: 'Even',
+          ),
         ],
         fromDay: start,
         toDay: start + 20,
@@ -215,7 +242,13 @@ Mon,08:00,09:00,Maths,C1,,lecture,all
       final occurrences = timetableOccurrences(
         term: _term(start, start + 119),
         classes: [
-          _cls(id: 'c1', day: 1, startMin: 480, endMin: 540, title: 'Cancelled'),
+          _cls(
+            id: 'c1',
+            day: 1,
+            startMin: 480,
+            endMin: 540,
+            title: 'Cancelled',
+          ),
           _cls(id: 'c2', day: 3, startMin: 600, endMin: 660, title: 'Moved'),
           _cls(id: 'c3', day: 5, startMin: 540, endMin: 600, title: 'Holiday'),
         ],
@@ -274,7 +307,10 @@ Mon,08:00,09:00,Maths,C1,,lecture,all
         currentTimetableOccurrence(occurrences, day: 0, minute: 630)!.startMin,
         600,
       );
-      expect(currentTimetableOccurrence(occurrences, day: 0, minute: 30), isNull);
+      expect(
+        currentTimetableOccurrence(occurrences, day: 0, minute: 30),
+        isNull,
+      );
       expect(nextTimetableOccurrence(occurrences, day: 2, minute: 0), isNull);
     });
   });
@@ -285,7 +321,9 @@ Mon,08:00,09:00,Maths,C1,,lecture,all
 
     setUpAll(sqfliteFfiInit);
     setUp(() async {
-      directory = await Directory.systemTemp.createTemp('study-library-timetable');
+      directory = await Directory.systemTemp.createTemp(
+        'study-library-timetable',
+      );
       store = LibraryStore(directory, factory: databaseFactoryFfi);
       await store.initialize();
     });
@@ -296,7 +334,9 @@ Mon,08:00,09:00,Maths,C1,,lecture,all
 
     test('migrates a version 4 database to the current schema', () async {
       const id = '00000000-0000-4000-8000-000000000000';
-      final root = await Directory.systemTemp.createTemp('study-library-legacy');
+      final root = await Directory.systemTemp.createTemp(
+        'study-library-legacy',
+      );
       addTearDown(() => root.delete(recursive: true));
       final generation = Directory(p.join(root.path, 'generations', id));
       await generation.create(recursive: true);
@@ -323,13 +363,10 @@ Mon,08:00,09:00,Maths,C1,,lecture,all
       final migrated = LibraryStore(root, factory: databaseFactoryFfi);
       await migrated.initialize();
       addTearDown(migrated.db.close);
-      expect(await migrated.db.getVersion(), 7);
-      final names =
-          (await migrated.db.rawQuery(
-                "SELECT name FROM sqlite_master WHERE type='table' AND name LIKE 'timetable_%'",
-              ))
-              .map((row) => row['name'] as String)
-              .toSet();
+      expect(await migrated.db.getVersion(), 9);
+      final names = (await migrated.db.rawQuery(
+        "SELECT name FROM sqlite_master WHERE type='table' AND name LIKE 'timetable_%'",
+      )).map((row) => row['name'] as String).toSet();
       expect(names, {
         'timetable_terms',
         'timetable_classes',
@@ -339,13 +376,14 @@ Mon,08:00,09:00,Maths,C1,,lecture,all
       expect(
         names,
         isNot(contains('classroom_courses')),
-        reason: 'classroom tables only exist on a fresh create, so their '
+        reason:
+            'classroom tables only exist on a fresh create, so their '
             'absence proves the version 4 database was upgraded in place',
       );
       // The content hash Classroom matching needs is added in place (CS3).
-      final columns = (await migrated.db.rawQuery('PRAGMA table_info(materials)'))
-          .map((row) => row['name'] as String)
-          .toSet();
+      final columns = (await migrated.db.rawQuery(
+        'PRAGMA table_info(materials)',
+      )).map((row) => row['name'] as String).toSet();
       expect(columns, contains('md5'));
     });
 
@@ -393,6 +431,89 @@ Wed,10:00,11:00,Algorithms,Lab 3,,lab,all
       expect(await repository.classes(termId: again.termId), hasLength(2));
     });
 
+    test(
+      'real dated cancellation affects one occurrence and reminder only',
+      () async {
+        final repo = TimetableRepository(store);
+        final term = await repo.saveTerm(name: 'Dates');
+        final day = epochDayOf(DateTime(2026, 10, 26));
+        final id = await repo.saveClass(
+          termId: term,
+          title: 'Math',
+          day: 1,
+          startMin: 600,
+          endMin: 660,
+        );
+        await repo.setOverride(classId: id, epochDay: day, action: 'cancel');
+        final events = await repo.occurrences(fromDay: day, toDay: day + 7);
+        expect(events.first.cancelled, isTrue);
+        expect(events.last.cancelled, isFalse);
+        final reminders = await repo.reminderPayload(
+          now: DateTime(2026, 10, 26, 8),
+          days: 7,
+        );
+        expect(reminders.map((r) => r['day']), [day + 7]);
+        await repo.clearOverride(classId: id, day: day);
+        expect(
+          (await repo.occurrences(fromDay: day, toDay: day)).single.cancelled,
+          isFalse,
+        );
+      },
+    );
+
+    test('multi-day write rolls every row back on an insert failure', () async {
+      final repo = TimetableRepository(store);
+      final term = await repo.saveTerm(name: 'Batch');
+      await store.db.execute(
+        "CREATE TRIGGER reject_wednesday BEFORE INSERT ON timetable_classes WHEN NEW.day=3 BEGIN SELECT RAISE(ABORT, 'injected'); END",
+      );
+      final rows = [
+        for (final day in [1, 3, 5])
+          TimetableDraftRow(
+            day: day,
+            startMin: 600,
+            endMin: 660,
+            title: 'Atomic',
+          ),
+      ];
+      await expectLater(
+        repo.saveClassBatch(termId: term, rows: rows),
+        throwsA(anything),
+      );
+      expect(await repo.classes(), isEmpty);
+      await store.db.execute('DROP TRIGGER reject_wednesday');
+      await repo.saveClassBatch(termId: term, rows: rows);
+      expect((await repo.classes()).map((c) => c.day), [1, 3, 5]);
+    });
+
+    test(
+      'reminder safety horizon extends beyond fourteen days and sixty entries',
+      () async {
+        final repo = TimetableRepository(store);
+        final term = await repo.saveTerm(name: 'Dense');
+        for (var index = 0; index < 3; index++) {
+          await repo.saveClassBatch(
+            termId: term,
+            rows: [
+              for (var day = 1; day <= 7; day++)
+                TimetableDraftRow(
+                  day: day,
+                  startMin: 600 + index * 120,
+                  endMin: 660 + index * 120,
+                  title: 'Daily',
+                ),
+            ],
+          );
+        }
+        final plan = await repo.reminderPayload(now: DateTime(2026, 10, 26, 8));
+        expect(plan.length, greaterThan(60));
+        expect(
+          plan.last['day'] as int,
+          greaterThan(epochDayOf(DateTime(2026, 10, 26)) + 28),
+        );
+      },
+    );
+
     test('saves, overrides and clears a class', () async {
       final repository = TimetableRepository(store);
       final termId = await repository.saveTerm(name: 'T1');
@@ -404,11 +525,15 @@ Wed,10:00,11:00,Algorithms,Lab 3,,lab,all
         endMin: 600,
         room: 'R1',
       );
-      await repository.setOverride(classId: classId, day: 5, action: 'cancel');
+      await repository.setOverride(
+        classId: classId,
+        epochDay: epochDayOf(DateTime(2026, 10, 27)),
+        action: 'cancel',
+      );
       expect((await repository.overrides()).single.action, 'cancel');
       await repository.setOverride(
         classId: classId,
-        day: 5,
+        epochDay: epochDayOf(DateTime(2026, 10, 27)),
         action: 'move',
         startMin: 660,
         endMin: 720,
@@ -418,7 +543,10 @@ Wed,10:00,11:00,Algorithms,Lab 3,,lab,all
       expect(moved.action, 'move');
       expect(moved.startMin, 660);
       expect(moved.room, 'R2');
-      await repository.clearOverride(classId: classId, day: 5);
+      await repository.clearOverride(
+        classId: classId,
+        day: epochDayOf(DateTime(2026, 10, 27)),
+      );
       expect(await repository.overrides(), isEmpty);
       await repository.deleteClass(classId);
       expect(await repository.classes(termId: termId), isEmpty);
@@ -524,7 +652,7 @@ Wed,10:00,11:00,Algorithms,Lab 3,,lab,all
         ],
       );
       final now = DateTime(2026, 1, 5, 8, 0);
-      final plan = await repository.reminderPayload(now: now);
+      final plan = await repository.reminderPayload(now: now, days: 14);
       expect(plan, hasLength(3));
       final first = plan.first;
       expect(first['title'], 'Data Structures');
@@ -544,63 +672,73 @@ Wed,10:00,11:00,Algorithms,Lab 3,,lab,all
         hasLength(1),
       );
       await repository.setRemindersEnabled(false);
-      expect(await repository.reminderPayload(now: now), isEmpty);
+      expect(await repository.reminderPayload(now: now, days: 14), isEmpty);
     });
 
-    test('reminders carry wall-clock fields so a timezone change keeps the local time', () async {
-      final repository = TimetableRepository(store);
-      final start = epochDayOf(DateTime(2026, 1, 5));
-      await repository.importClasses(
-        termName: 'Semester 1',
-        startDay: start,
-        endDay: start + 119,
-        rows: const [
-          TimetableDraftRow(
-            day: 1,
-            startMin: 510,
-            endMin: 590,
-            title: 'Data Structures',
-            room: 'C-204',
-          ),
-        ],
-      );
-      final plan = await repository.reminderPayload(now: DateTime(2026, 1, 5, 8));
-      final first = plan.first;
-      expect(first['day'], epochDayOf(DateTime(2026, 1, 5)));
-      expect(first['startMin'], 510);
-      // The native receiver rebuilds the instant from the calendar day and the
-      // minute, so those two fields alone must describe 08:30 local (TR1).
-      final calendar = DateTime.utc(1970, 1, 1).add(
-        Duration(days: first['day'] as int),
-      );
-      final rebuilt = DateTime(
-        calendar.year,
-        calendar.month,
-        calendar.day,
-        (first['startMin'] as int) ~/ 60,
-        (first['startMin'] as int) % 60,
-      );
-      expect(rebuilt, DateTime(2026, 1, 5, 8, 30));
-    });
+    test(
+      'reminders carry wall-clock fields so a timezone change keeps the local time',
+      () async {
+        final repository = TimetableRepository(store);
+        final start = epochDayOf(DateTime(2026, 1, 5));
+        await repository.importClasses(
+          termName: 'Semester 1',
+          startDay: start,
+          endDay: start + 119,
+          rows: const [
+            TimetableDraftRow(
+              day: 1,
+              startMin: 510,
+              endMin: 590,
+              title: 'Data Structures',
+              room: 'C-204',
+            ),
+          ],
+        );
+        final plan = await repository.reminderPayload(
+          now: DateTime(2026, 1, 5, 8),
+        );
+        final first = plan.first;
+        expect(first['day'], epochDayOf(DateTime(2026, 1, 5)));
+        expect(first['startMin'], 510);
+        // The native receiver rebuilds the instant from the calendar day and the
+        // minute, so those two fields alone must describe 08:30 local (TR1).
+        final calendar = DateTime.utc(
+          1970,
+          1,
+          1,
+        ).add(Duration(days: first['day'] as int));
+        final rebuilt = DateTime(
+          calendar.year,
+          calendar.month,
+          calendar.day,
+          (first['startMin'] as int) ~/ 60,
+          (first['startMin'] as int) % 60,
+        );
+        expect(rebuilt, DateTime(2026, 1, 5, 8, 30));
+      },
+    );
 
-    test('ensureActiveTerm auto-creates an ongoing term if none exists', () async {
-      final repository = TimetableRepository(store);
-      expect(await repository.activeTerm(), isNull);
+    test(
+      'ensureActiveTerm auto-creates an ongoing term if none exists',
+      () async {
+        final repository = TimetableRepository(store);
+        expect(await repository.activeTerm(), isNull);
 
-      final termId = await repository.ensureActiveTerm();
-      expect(termId, isNotEmpty);
+        final termId = await repository.ensureActiveTerm();
+        expect(termId, isNotEmpty);
 
-      final active = await repository.activeTerm();
-      expect(active, isNotNull);
-      expect(active!.id, termId);
-      expect(active.name, 'My Schedule');
-      expect(active.startDay, isNull);
-      expect(active.endDay, isNull);
+        final active = await repository.activeTerm();
+        expect(active, isNotNull);
+        expect(active!.id, termId);
+        expect(active.name, 'My Schedule');
+        expect(active.startDay, isNull);
+        expect(active.endDay, isNull);
 
-      // Re-calling ensureActiveTerm reuses existing active term
-      final secondCall = await repository.ensureActiveTerm();
-      expect(secondCall, termId);
-    });
+        // Re-calling ensureActiveTerm reuses existing active term
+        final secondCall = await repository.ensureActiveTerm();
+        expect(secondCall, termId);
+      },
+    );
 
     test('can schedule multi-day classes for the same subject', () async {
       final repository = TimetableRepository(store);

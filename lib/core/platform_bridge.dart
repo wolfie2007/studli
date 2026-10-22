@@ -43,6 +43,7 @@ class PlatformBridge {
       return null;
     }
   }
+
   static Future<void> timetableReminders({
     required bool enabled,
     required int leadMinutes,
@@ -80,6 +81,14 @@ class PlatformBridge {
       channel.invokeMethod('share', {'path': path, 'name': name, 'mime': mime});
   static Future<void> externalOpen(String path, String mime) =>
       channel.invokeMethod('open', {'path': path, 'mime': mime});
+  static Future<void> openWeb(String url) async {
+    final uri = Uri.tryParse(url);
+    if (uri == null || uri.scheme != 'https' || uri.host.isEmpty) {
+      throw const FormatException('This source has no supported web link.');
+    }
+    await channel.invokeMethod('openWeb', {'url': uri.toString()});
+  }
+
   static Future<bool> saveImage(String path, String name) async =>
       await channel.invokeMethod<bool>('save', {
         'path': path,

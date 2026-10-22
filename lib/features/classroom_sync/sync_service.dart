@@ -22,6 +22,50 @@ class ClassroomSyncService {
   final ClassroomSyncRepository repository;
   final RetryPolicy retryPolicy;
   bool _canceled = false;
+  bool _syncing = false;
+  final Set<Future<Object?>> _active = {};
+  Future<void>? _closing;
+  String? _leaseOwner;
+  String? _leaseCourse;
+  SyncProgress _lastProgress = const SyncProgress(
+    ClassroomSyncPhase.notConnected,
+  );
+
+  Future<T> _track<T>(Future<T> Function() action) {
+    if (_canceled) return Future.error(const SyncCanceled());
+    final future = Future<T>.sync(action);
+    _active.add(future);
+    return future.whenComplete(() => _active.remove(future));
+  }
+
+  Future<void> _checkActive() async {
+    _checkCanceled();
+    await repository.assertAccount();
+    if (_leaseOwner != null) {
+      await repository.checkLease(_leaseCourse!, _leaseOwner!);
+    }
+    _checkCanceled();
+  }
+
+  void _emit(SyncProgress value) {
+    _lastProgress = value;
+    if (!_canceled && !_progress.isClosed) {
+      _progress.add(
+        SyncProgress(
+          value.phase,
+          completed: value.completed,
+          total: value.total,
+          failed: value.failed,
+          currentTitle: value.currentTitle,
+          courseId: value.courseId ?? _leaseCourse,
+          skipped: value.skipped,
+          bytes: value.bytes,
+          saved: value.saved,
+        ),
+      );
+    }
+  }
+
   final _progress = StreamController<SyncProgress>.broadcast();
 
   ClassroomSyncService({
@@ -30,7 +74,21 @@ class ClassroomSyncService {
     required this.drive,
     ClassroomSyncRepository? repository,
     this.retryPolicy = const RetryPolicy(),
-  }) : repository = repository ?? ClassroomSyncRepository(store);
+  }) : repository = repository ?? ClassroomSyncRepository(store) {
+    if (drive is GoogleDriveGateway) {
+      (drive as GoogleDriveGateway).onProgress = (item, bytes) => _emit(
+        SyncProgress(
+          ClassroomSyncPhase.syncing,
+          completed: _lastProgress.completed,
+          total: _lastProgress.total,
+          failed: _lastProgress.failed,
+          currentTitle: item.title,
+          bytes: bytes,
+          courseId: item.courseId,
+        ),
+      );
+    }
+  }
 
   factory ClassroomSyncService.google(LibraryStore store, AuthClient client) =>
       ClassroomSyncService(
@@ -40,66 +98,123 @@ class ClassroomSyncService {
       );
 
   Stream<SyncProgress> get progress => _progress.stream;
-  void cancel() => _canceled = true;
+  void cancel() {
+    _canceled = true;
+    if (drive is CancelableDriveGateway) {
+      (drive as CancelableDriveGateway).cancel();
+    }
+  }
+
   void _checkCanceled() {
     if (_canceled) throw const SyncCanceled();
   }
 
-  Future<List<ClassroomCourse>> listCourses() => retryPolicy.run(
-    classroom.listActiveStudentCourses,
-    canceled: () => _canceled,
+  Future<List<ClassroomCourse>> listCourses() => _track(
+    () => retryPolicy.run(
+      classroom.listActiveStudentCourses,
+      canceled: () => _canceled,
+    ),
   );
 
-  Future<SyncPlan> previewCourse(String courseId) async {
+  Future<SyncPlan> previewCourse(String courseId) => _track(() async {
+    final owner = await repository.acquireLease(courseId);
+    _leaseOwner = repository.leaseOwner = owner;
+    _leaseCourse = repository.leaseCourse = courseId;
+    final timer = Timer.periodic(const Duration(minutes: 1), (_) {
+      repository.renewLease(courseId, owner).catchError((Object _) {
+        cancel();
+      });
+    });
+    try {
+      final plan = await _previewCourse(courseId);
+      await repository.savePlan(courseId, plan);
+      for (final failure in plan.hydrationFailures) {
+        await repository.recordHydrationFailure(failure);
+      }
+      await repository.setCourseState(
+        courseId,
+        plan.hydrationFailures.isEmpty ? 'checked' : 'partialFailure',
+      );
+      return plan;
+    } finally {
+      timer.cancel();
+      _leaseOwner = repository.leaseOwner = null;
+      _leaseCourse = repository.leaseCourse = null;
+      await repository.releaseLease(courseId, owner);
+    }
+  });
+
+  Future<SyncPlan> _previewCourse(String courseId) async {
     _checkCanceled();
-    _progress.add(const SyncProgress(ClassroomSyncPhase.enumerating));
+    _emit(const SyncProgress(ClassroomSyncPhase.enumerating));
     final basic = await retryPolicy.run(
       () => classroom.listAttachments(courseId),
       canceled: () => _canceled,
     );
     final hydrated = <RemoteAttachment>[];
-    await _pool(basic, 3, (item) async {
+    final hydrationFailures = <HydrationFailure>[];
+    final metadata = <String, RemoteAttachment>{};
+    final unique = {for (final item in basic) item.remoteFileId: item};
+    await _pool(unique.values.toList(), 3, (item) async {
       _checkCanceled();
       try {
-        hydrated.add(
-          await retryPolicy.run(
-            () => drive.hydrate(item),
-            canceled: () => _canceled,
-          ),
-        );
-      } catch (_) {
-        hydrated.add(
-          RemoteAttachment(
-            remoteFileId: item.remoteFileId,
-            courseId: item.courseId,
-            sourceItemId: item.sourceItemId,
-            sourceKind: item.sourceKind,
-            title: item.title,
-            mimeType: item.mimeType,
-            modifiedTime: item.modifiedTime,
-            downloadable: false,
-          ),
-        );
+        final value = item.isFile
+            ? await retryPolicy.run(
+                () => drive.hydrate(item),
+                canceled: () => _canceled,
+              )
+            : item;
+        metadata[item.remoteFileId] = value;
+        hydrated.add(value);
+      } on SyncCanceled {
+        rethrow;
+      } catch (error) {
+        if (isAuthFailure(error)) {
+          cancel();
+          rethrow;
+        }
+        hydrationFailures.add(HydrationFailure(item, error));
       }
     });
+    await _checkActive();
+    final inventory = basic.map((item) {
+      final value = metadata[item.remoteFileId];
+      return value == null
+          ? item
+          : item.withMetadata(
+              title: value.title,
+              mimeType: value.mimeType,
+              modifiedTime: value.modifiedTime,
+              md5Checksum: value.md5Checksum,
+              size: value.size,
+              downloadable: value.downloadable,
+            );
+    }).toList();
+    await repository.rememberInventory(courseId, inventory);
     final stored = await repository.remoteItems(courseId);
     final localHashes = await repository.localDocumentsByMd5(
       hydrated
           .where((item) => item.md5Checksum != null)
           .map((item) => Md5Candidate(item.md5Checksum!, item.size)),
     );
-    final plan = const ClassroomDiffEngine().diff(
+    final diff = const ClassroomDiffEngine().diff(
       remote: hydrated,
       stored: stored,
       localDocumentsByMd5: localHashes,
     );
-    await repository.savePlan(courseId, plan);
-    // A duplicate is not finished yet: the course subject still needs its
-    // own copy of the file, so the row waits for the sync (CS1).
-    for (final duplicate in plan.contentDuplicates.values) {
-      await repository.saveDuplicate(duplicate.attachment, duplicate);
-    }
-    _progress.add(
+    final plan = SyncPlan(
+      inventory: inventory,
+      downloads: diff.downloads,
+      unsupported: diff.unsupported,
+      unavailable: diff.unavailable,
+      tombstoned: diff.tombstoned,
+      alreadyKnown: diff.alreadyKnown,
+      contentDuplicates: diff.contentDuplicates,
+      changedSnapshots: diff.changedSnapshots,
+      hydrationFailures: hydrationFailures,
+    );
+    _checkCanceled();
+    _emit(
       SyncProgress(
         ClassroomSyncPhase.awaitingConfirmation,
         total: plan.fileCount,
@@ -112,13 +227,193 @@ class ClassroomSyncService {
     LinkedClassroomCourse course, {
     SyncPlan? plan,
     bool confirmFirstSync = false,
+    Set<String>? onlyIds,
+    bool requestLatest = false,
+    bool restore = false,
+  }) => _track(() async {
+    if (_syncing) {
+      throw const SyncUnavailable('A sync operation is already running.');
+    }
+    _syncing = true;
+    try {
+      return await _leasedSync(
+        course,
+        plan: plan,
+        confirmFirstSync: confirmFirstSync,
+        onlyIds: onlyIds,
+        requestLatest: requestLatest,
+        restore: restore,
+      );
+    } finally {
+      _syncing = false;
+    }
+  });
+
+  Future<SyncProgress> _leasedSync(
+    LinkedClassroomCourse course, {
+    required bool confirmFirstSync,
+    SyncPlan? plan,
+    Set<String>? onlyIds,
+    bool requestLatest = false,
+    bool restore = false,
+  }) async {
+    final owner = await repository.acquireLease(course.course.id);
+    _leaseOwner = owner;
+    _leaseCourse = course.course.id;
+    repository.leaseOwner = owner;
+    repository.leaseCourse = course.course.id;
+    final heartbeat = Timer.periodic(const Duration(minutes: 1), (_) {
+      repository.renewLease(course.course.id, owner).catchError((Object _) {
+        cancel();
+      });
+    });
+    try {
+      // Never trust a preview made before another worker or remapping committed.
+      final latest = (await repository.courses())
+          .where((value) => value.course.id == course.course.id)
+          .firstOrNull;
+      if (latest == null) throw const SyncCanceled();
+      if (requestLatest && onlyIds != null) {
+        for (final id in onlyIds) {
+          await repository.requestFile(course.course.id, id, restore: restore);
+        }
+      }
+      final fresh = await _previewCourse(course.course.id);
+      if (plan != null && plan.fingerprint != fresh.fingerprint) {
+        throw const SyncUnavailable(
+          'The files changed since your review. Review the updated list before saving.',
+        );
+      }
+      return await _syncCourse(
+        latest,
+        plan: fresh,
+        confirmFirstSync: confirmFirstSync,
+        onlyIds: onlyIds,
+      );
+    } on SyncCanceled {
+      try {
+        await repository.setCourseState(
+          course.course.id,
+          'partialFailure',
+          error: 'Sync paused before finishing. Try syncing again.',
+        );
+      } on SyncCanceled {
+        /* Reset/disconnect owns the newer course state. */
+      }
+      rethrow;
+    } catch (error) {
+      await repository.setCourseState(
+        course.course.id,
+        'partialFailure',
+        error: classroomError(error),
+      );
+      rethrow;
+    } finally {
+      heartbeat.cancel();
+      _leaseOwner = null;
+      _leaseCourse = null;
+      repository.leaseOwner = null;
+      repository.leaseCourse = null;
+      await repository.releaseLease(course.course.id, owner);
+    }
+  }
+
+  Future<SyncProgress> _syncCourse(
+    LinkedClassroomCourse course, {
+    SyncPlan? plan,
+    bool confirmFirstSync = false,
+    Set<String>? onlyIds,
   }) async {
     if (!course.enabled || course.subjectId == null) {
       throw const FormatException(
         'Map this Classroom course to a subject first.',
       );
     }
-    plan ??= await previewCourse(course.course.id);
+    await _checkActive();
+    plan ??= await _previewCourse(course.course.id);
+    if (onlyIds != null) {
+      plan = SyncPlan(
+        inventory: plan.inventory,
+        downloads: plan.downloads
+            .where((i) => onlyIds.contains(i.remoteFileId))
+            .toList(),
+        contentDuplicates: Map.fromEntries(
+          plan.contentDuplicates.entries.where((e) => onlyIds.contains(e.key)),
+        ),
+        changedSnapshots: plan.changedSnapshots,
+        hydrationFailures: plan.hydrationFailures
+            .where((f) => onlyIds.contains(f.attachment.remoteFileId))
+            .toList(),
+        alreadyKnown: plan.alreadyKnown,
+        unsupported: plan.unsupported,
+        unavailable: plan.unavailable,
+      );
+    }
+    final free = await PlatformBridge.freeSpace(store.root.path);
+    final snapshots = await repository.details(courseId: course.course.id);
+    var copyBytes = 0;
+    for (final row in snapshots) {
+      if (row['deletedByUser'] == 1 || row['localDocId'] == null) continue;
+      final original = await store.item(row['localDocId'] as String);
+      if (original != null && original.subjectId != course.subjectId) {
+        copyBytes += original.size;
+      }
+    }
+    for (final duplicate in plan.contentDuplicates.values) {
+      final material = await store.item(duplicate.localMaterialId);
+      if (material != null && material.subjectId != course.subjectId) {
+        copyBytes += material.size;
+      }
+    }
+    // Three in-flight files may coexist with their verified library copies.
+    final reserve =
+        plan.knownBytes * 2 +
+        plan.unknownSizeCount * 40 * 1024 * 1024 +
+        copyBytes +
+        25 * 1024 * 1024;
+    if (free > 0 && free < reserve) {
+      await repository.setCourseState(
+        course.course.id,
+        'storageLow',
+        error:
+            'Not enough space. Allow at least ${((reserve - free) / (1024 * 1024)).ceil()} MB more for files and temporary copies.',
+      );
+      final result = SyncProgress(
+        ClassroomSyncPhase.storageLow,
+        total: plan.fileCount,
+      );
+      _emit(result);
+      return result;
+    }
+    // Repair interrupted remaps before planning. Existing versions/annotations
+    // remain in their original subject; target copies are reused by hash.
+    for (final row in snapshots) {
+      if (row['deletedByUser'] == 1 || row['localDocId'] == null) continue;
+      await _checkActive();
+      final original = await store.item(row['localDocId'] as String);
+      if (original == null) continue;
+      if (original.fileId != null &&
+          !await store.fileFor(original.fileId!).exists()) {
+        continue;
+      }
+      final target = await _ensureInSubject(original.id, course.subjectId!);
+      await repository.relinkSnapshot(
+        course.course.id,
+        row['remoteFileId'] as String,
+        target,
+        _leaseOwner!,
+      );
+    }
+    await _checkActive();
+    await repository.savePlan(course.course.id, plan);
+    for (final failure in plan.hydrationFailures) {
+      await _checkActive();
+      await repository.recordHydrationFailure(failure);
+    }
+    for (final duplicate in plan.contentDuplicates.values) {
+      await _checkActive();
+      await repository.saveDuplicate(duplicate.attachment, duplicate);
+    }
     if (!course.firstSyncConfirmed && !confirmFirstSync) {
       return SyncProgress(
         ClassroomSyncPhase.awaitingConfirmation,
@@ -128,30 +423,15 @@ class ClassroomSyncService {
     if (!course.firstSyncConfirmed) {
       await repository.confirmFirstSync(course.course.id);
     }
-    final reserve =
-        plan.knownBytes +
-        plan.unknownSizeCount * 20 * 1024 * 1024 +
-        25 * 1024 * 1024;
-    final free = await PlatformBridge.freeSpace(store.root.path);
-    if (free > 0 && free < reserve) {
-      await repository.setCourseState(
-        course.course.id,
-        'storageLow',
-        error: 'Free more storage before syncing.',
-      );
-      return SyncProgress(ClassroomSyncPhase.storageLow, total: plan.fileCount);
-    }
-
     await repository.setCourseState(course.course.id, 'syncing');
     var completed = 0;
-    var failures = 0;
-    _progress.add(
-      SyncProgress(ClassroomSyncPhase.syncing, total: plan.fileCount),
-    );
+    var saved = 0;
+    var failures = plan.hydrationFailures.length + plan.unavailable.length;
+    _emit(SyncProgress(ClassroomSyncPhase.syncing, total: plan.fileCount));
     await _pool(plan.downloads, 3, (item) async {
-      _checkCanceled();
+      await _checkActive();
       await repository.setItemStatus(item, RemoteItemStatus.downloading);
-      _progress.add(
+      _emit(
         SyncProgress(
           ClassroomSyncPhase.syncing,
           completed: completed,
@@ -162,10 +442,22 @@ class ClassroomSyncService {
       );
       try {
         await _downloadAndImport(item, course.subjectId!);
+        saved++;
       } on SyncCanceled {
-        await repository.setItemStatus(item, RemoteItemStatus.pending);
+        if (_leaseOwner != null) {
+          try {
+            await _checkActive();
+            await repository.setItemStatus(item, RemoteItemStatus.pending);
+          } on SyncCanceled {
+            /* Invalidated job must not write. */
+          }
+        }
         rethrow;
       } catch (error) {
+        if (isAuthFailure(error)) {
+          cancel();
+          rethrow;
+        }
         failures++;
         // Drive's own reason is turned into a sentence the student can act
         // on: a blocked download, an oversized export and a missing file are
@@ -179,11 +471,17 @@ class ClassroomSyncService {
         await repository.setItemStatus(
           item,
           permanent ? RemoteItemStatus.unavailable : RemoteItemStatus.failed,
-          error: driveFailureMessage(kind, title: item.title),
+          error: error is SyncHttpFailure
+              ? driveFailureMessage(kind, title: item.title)
+              : error is FormatException
+              ? error.message
+              : error is FileSystemException
+              ? 'This device could not save the file. Check free storage and try again.'
+              : error.toString(),
         );
       } finally {
         completed++;
-        _progress.add(
+        _emit(
           SyncProgress(
             ClassroomSyncPhase.syncing,
             completed: completed,
@@ -196,10 +494,18 @@ class ClassroomSyncService {
     // A file that is already in the library still has to reach the course
     // subject before the sync can honestly say it is done (CS1).
     for (final duplicate in plan.contentDuplicates.values) {
+      await _checkActive();
       try {
         await _linkDuplicate(duplicate, course.subjectId!);
+        saved++;
         completed++;
+      } on SyncCanceled {
+        rethrow;
       } catch (error) {
+        if (isAuthFailure(error)) {
+          cancel();
+          rethrow;
+        }
         failures++;
         await repository.setItemStatus(
           duplicate.attachment,
@@ -208,18 +514,27 @@ class ClassroomSyncService {
         );
       }
     }
-    final phase = failures == 0
+    await _checkActive();
+    final phase = failures == 0 && plan.changedSnapshots.isEmpty
         ? ClassroomSyncPhase.upToDate
         : ClassroomSyncPhase.partialFailure;
-    await repository.setCourseState(course.course.id, phase.name);
+    await repository.setCourseState(
+      course.course.id,
+      phase.name,
+      error: plan.changedSnapshots.isEmpty
+          ? null
+          : '${plan.changedSnapshots.length} files changed in Classroom. Downloaded snapshots and annotations are preserved.',
+    );
     store.changed();
     final result = SyncProgress(
       phase,
       completed: completed,
       total: plan.fileCount,
       failed: failures,
+      skipped: plan.unsupported.length + plan.tombstoned.length,
+      saved: saved,
     );
-    _progress.add(result);
+    _emit(result);
     return result;
   }
 
@@ -232,15 +547,15 @@ class ClassroomSyncService {
     ContentDuplicate duplicate,
     String subjectId,
   ) async {
+    await _checkActive();
     final original = await store.item(duplicate.localMaterialId);
     if (original == null) {
       throw const FormatException(
         'The matching file is no longer in the library.',
       );
     }
-    final localId = original.subjectId == subjectId
-        ? original.id
-        : await store.copyMaterial(original.id, subjectId);
+    final localId = await _ensureInSubject(original.id, subjectId);
+    await _checkActive();
     await repository.setItemStatus(
       duplicate.attachment,
       RemoteItemStatus.done,
@@ -248,11 +563,22 @@ class ClassroomSyncService {
     );
   }
 
+  Future<String> _ensureInSubject(String localId, String subjectId) async {
+    await _checkActive();
+    return store.ensureMaterialInSubject(
+      localId,
+      subjectId,
+      validateCommit: _checkActive,
+    );
+  }
+
   Future<void> _downloadAndImport(
     RemoteAttachment item,
     String subjectId,
   ) async {
-    final folder = Directory(p.join(store.root.path, 'temporary', 'classroom'));
+    final folder = Directory(
+      p.join(store.root.path, 'temporary', 'classroom-${uuid.v4()}'),
+    );
     await folder.create(recursive: true);
     final part = File(
       p.join(
@@ -268,7 +594,10 @@ class ClassroomSyncService {
       );
       _checkCanceled();
       final length = await part.length();
-      if (length == 0 || (item.size != null && length != item.size)) {
+      if (length == 0 ||
+          (!item.isGoogleDocument &&
+              item.size != null &&
+              length != item.size)) {
         throw const FormatException(
           'Downloaded file size did not match Google Drive.',
         );
@@ -283,6 +612,25 @@ class ClassroomSyncService {
       }
       await part.rename(ready.path);
       final sha = (await sha256.bind(ready.openRead()).first).toString();
+      await _checkActive();
+      final free = await PlatformBridge.freeSpace(store.root.path);
+      if (free > 0 && free < length + 25 * 1024 * 1024) {
+        throw const FormatException(
+          'Not enough space to save this file and its temporary copy. Free space and try again.',
+        );
+      }
+      final prior = (await repository.details(
+        courseId: item.courseId,
+      )).where((r) => r['remoteFileId'] == item.remoteFileId).firstOrNull;
+      final old = prior?['localDocId'] == null
+          ? null
+          : await store.item(prior!['localDocId'] as String);
+      final repairId =
+          old?.fileId != null &&
+              old!.hash == sha &&
+              !await store.fileFor(old.fileId!).exists()
+          ? old.id
+          : null;
       var localId = await store.importFile(
         IncomingFile(
           path: ready.path,
@@ -292,9 +640,12 @@ class ClassroomSyncService {
         ),
         subjectId: subjectId,
         title: limited(item.title, 80),
+        validateCommit: _checkActive,
+        relinkId: repairId,
+        keepDuplicate: repairId != null,
         details: 'From Google Classroom · ${item.sourceKind}',
       );
-      var isNew = true;
+      var isNew = repairId == null;
       if (localId == null) {
         final rows = await store.db.query(
           'materials',
@@ -310,11 +661,11 @@ class ClassroomSyncService {
         // The bytes are already in the library. The course subject still
         // needs its own copy, or the sync would report a file the student
         // cannot find there (CS1).
-        localId = existing['subjectId'] == subjectId
-            ? existing['id'] as String
-            : await store.copyMaterial(existing['id'] as String, subjectId);
+        localId = await _ensureInSubject(existing['id'] as String, subjectId);
         isNew = false;
       }
+      localId = await _ensureInSubject(localId, subjectId);
+      await _checkActive();
       await repository.setItemStatus(
         item,
         RemoteItemStatus.done,
@@ -324,10 +675,22 @@ class ClassroomSyncService {
     } finally {
       if (await part.exists()) await part.delete();
       if (await ready.exists()) await ready.delete();
+      if (await folder.exists()) await folder.delete();
     }
   }
 
-  Future<void> close() async {
+  Future<void> close() => _closing ??= _close();
+
+  Future<void> _close() async {
+    cancel();
+    while (_active.isNotEmpty) {
+      await Future.wait(
+        _active.map(
+          (future) =>
+              future.then<void>((_) {}, onError: (Object _, StackTrace _) {}),
+        ),
+      );
+    }
     await _progress.close();
   }
 }

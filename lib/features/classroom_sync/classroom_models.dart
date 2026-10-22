@@ -1,3 +1,24 @@
+import 'dart:async';
+import 'dart:io';
+
+String classroomError(Object error) {
+  if (error is FormatException) return error.message;
+  if (error is SyncUnavailable) return error.message;
+  if (error is SocketException || error is TimeoutException) {
+    return 'The connection did not finish. Check your network and try again.';
+  }
+  if (error is SyncHttpFailure) {
+    if (isAuthFailure(error)) {
+      return 'Reconnect your Google account to continue.';
+    }
+    if (error.statusCode == 403) {
+      return 'Google did not allow this request. Check the account permissions or your school’s app policy.';
+    }
+    return 'Google could not finish this check. Your saved files are safe. Try again.';
+  }
+  return 'This could not finish. Files already saved are safe. Try again.';
+}
+
 enum RemoteItemStatus {
   pending,
   downloading,
@@ -44,6 +65,8 @@ class LinkedClassroomCourse {
   final int? lastSync;
   final String status;
   final String? error;
+  final bool autoSave;
+  final String? accountId;
   const LinkedClassroomCourse({
     required this.course,
     this.subjectId,
@@ -52,6 +75,8 @@ class LinkedClassroomCourse {
     this.lastSync,
     this.status = 'upToDate',
     this.error,
+    this.autoSave = false,
+    this.accountId,
   });
 }
 
@@ -66,6 +91,14 @@ class RemoteAttachment {
   final String? md5Checksum;
   final int? size;
   final bool downloadable;
+  final String kind;
+  final String? url;
+  final String postTitle;
+  final String postBody;
+  final String? postUrl;
+  final int? published;
+  final String? dueDate;
+  final String? topic;
 
   const RemoteAttachment({
     required this.remoteFileId,
@@ -78,15 +111,86 @@ class RemoteAttachment {
     this.md5Checksum,
     this.size,
     this.downloadable = true,
+    this.kind = 'drive',
+    this.url,
+    this.postTitle = '',
+    this.postBody = '',
+    this.postUrl,
+    this.published,
+    this.dueDate,
+    this.topic,
+  });
+
+  bool get isFile => kind == 'drive';
+  String get versionKey =>
+      md5Checksum ?? modifiedTime?.toUtc().toIso8601String() ?? '';
+  Map<String, Object?> toMap() => {
+    'remoteFileId': remoteFileId,
+    'courseId': courseId,
+    'sourceItemId': sourceItemId,
+    'sourceKind': sourceKind,
+    'title': title,
+    'mimeType': mimeType,
+    'modifiedTime': modifiedTime?.millisecondsSinceEpoch,
+    'md5Checksum': md5Checksum,
+    'size': size,
+    'downloadable': downloadable,
+    'kind': kind,
+    'url': url,
+    'postTitle': postTitle,
+    'postBody': postBody,
+    'postUrl': postUrl,
+    'published': published,
+    'dueDate': dueDate,
+    'topic': topic,
+  };
+  factory RemoteAttachment.fromMap(Map<String, Object?> m) => RemoteAttachment(
+    remoteFileId: m['remoteFileId'] as String,
+    courseId: m['courseId'] as String,
+    sourceItemId: m['sourceItemId'] as String,
+    sourceKind: m['sourceKind'] as String,
+    title: m['title'] as String,
+    mimeType: m['mimeType'] as String,
+    modifiedTime: m['modifiedTime'] == null
+        ? null
+        : DateTime.fromMillisecondsSinceEpoch(m['modifiedTime'] as int),
+    md5Checksum: m['md5Checksum'] as String?,
+    size: m['size'] as int?,
+    downloadable: m['downloadable'] != false,
+    kind: m['kind'] as String? ?? 'drive',
+    url: m['url'] as String?,
+    postTitle: m['postTitle'] as String? ?? '',
+    postBody: m['postBody'] as String? ?? '',
+    postUrl: m['postUrl'] as String?,
+    published: m['published'] as int?,
+    dueDate: m['dueDate'] as String?,
+    topic: m['topic'] as String?,
+  );
+  RemoteAttachment withMetadata({
+    required String title,
+    required String mimeType,
+    DateTime? modifiedTime,
+    String? md5Checksum,
+    int? size,
+    bool downloadable = true,
+  }) => RemoteAttachment.fromMap({
+    ...toMap(),
+    'title': title,
+    'mimeType': mimeType,
+    'modifiedTime': modifiedTime?.millisecondsSinceEpoch,
+    'md5Checksum': md5Checksum,
+    'size': size,
+    'downloadable': downloadable,
   });
 
   bool get isGoogleDocument =>
       mimeType == 'application/vnd.google-apps.document' ||
       mimeType == 'application/vnd.google-apps.presentation';
   bool get supported =>
-      mimeType == 'application/pdf' ||
-      const {'image/png', 'image/jpeg', 'image/webp'}.contains(mimeType) ||
-      isGoogleDocument;
+      isFile &&
+      (mimeType == 'application/pdf' ||
+          const {'image/png', 'image/jpeg', 'image/webp'}.contains(mimeType) ||
+          isGoogleDocument);
   String get localType => mimeType.startsWith('image/') ? 'image' : 'pdf';
   String get filename {
     final safe = title.replaceAll(RegExp(r'[\\/:*?"<>|]'), '_').trim();
@@ -133,21 +237,22 @@ bool isAuthFailure(Object error) {
   final message = error.toString().toLowerCase();
   return message.contains('invalid_grant') ||
       message.contains('unauthorized') ||
-      message.contains('401') ||
       message.contains('invalid credentials') ||
       message.contains('token expired') ||
       message.contains('token has been expired') ||
       message.contains('revoked') ||
-      message.contains('reconnect') ||
-      message.contains('auth');
+      message.contains('reconnect');
 }
 
-class StoredRemoteItem {  final String remoteFileId;
+class StoredRemoteItem {
+  final String remoteFileId;
   final String courseId;
   final String? localDocId;
   final RemoteItemStatus status;
   final bool deletedByUser;
   final String? md5Checksum;
+  final DateTime? modifiedTime;
+  final String? acknowledgedVersion;
   const StoredRemoteItem({
     required this.remoteFileId,
     required this.courseId,
@@ -155,31 +260,60 @@ class StoredRemoteItem {  final String remoteFileId;
     required this.status,
     this.deletedByUser = false,
     this.md5Checksum,
+    this.modifiedTime,
+    this.acknowledgedVersion,
   });
 }
 
+class HydrationFailure {
+  final RemoteAttachment attachment;
+  final Object error;
+  const HydrationFailure(this.attachment, this.error);
+}
+
 class SyncPlan {
+  final List<RemoteAttachment> inventory;
   final List<RemoteAttachment> downloads;
   final List<RemoteAttachment> unsupported;
   final List<RemoteAttachment> unavailable;
   final List<RemoteAttachment> tombstoned;
   final List<RemoteAttachment> alreadyKnown;
+  final List<RemoteAttachment> changedSnapshots;
+  final List<HydrationFailure> hydrationFailures;
   final Map<String, ContentDuplicate> contentDuplicates;
 
   const SyncPlan({
+    this.inventory = const [],
     this.downloads = const [],
     this.unsupported = const [],
     this.unavailable = const [],
     this.tombstoned = const [],
     this.alreadyKnown = const [],
+    this.changedSnapshots = const [],
+    this.hydrationFailures = const [],
     this.contentDuplicates = const {},
   });
 
   int get fileCount => downloads.length + contentDuplicates.length;
-  int get knownBytes =>
-      downloads.fold(0, (sum, item) => sum + (item.size ?? 0));
-  int get unknownSizeCount =>
-      downloads.where((item) => item.size == null).length;
+  int get knownBytes => downloads.fold(
+    0,
+    (sum, item) => sum + (item.isGoogleDocument ? 0 : item.size ?? 0),
+  );
+  int get unknownSizeCount => downloads
+      .where((item) => item.size == null || item.isGoogleDocument)
+      .length;
+  String get fingerprint =>
+      (downloads
+              .map((i) => '${i.remoteFileId}:${i.versionKey}:${i.size}')
+              .followedBy(
+                contentDuplicates.values.map((value) {
+                  final item = value.attachment;
+                  return 'duplicate:${item.remoteFileId}:${item.versionKey}:${item.size}';
+                }),
+              )
+              .toList()
+            ..sort())
+          .join('|');
 }
 
 class SyncProgress {
@@ -188,12 +322,20 @@ class SyncProgress {
   final int total;
   final int failed;
   final String? currentTitle;
+  final String? courseId;
+  final int skipped;
+  final int bytes;
+  final int saved;
   const SyncProgress(
     this.phase, {
     this.completed = 0,
     this.total = 0,
     this.failed = 0,
     this.currentTitle,
+    this.courseId,
+    this.skipped = 0,
+    this.bytes = 0,
+    this.saved = 0,
   });
 }
 
@@ -211,7 +353,12 @@ class SyncUnavailable implements Exception {
 class SyncHttpFailure implements Exception {
   final int? statusCode;
   final String message;
-  const SyncHttpFailure(this.message, {this.statusCode});
+  final bool transient;
+  const SyncHttpFailure(
+    this.message, {
+    this.statusCode,
+    this.transient = false,
+  });
   @override
   String toString() => message;
 }

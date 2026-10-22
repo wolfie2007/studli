@@ -26,37 +26,97 @@ class TimetableParseResult {
 }
 
 const _dayAliases = {
-  'mon': 1, 'monday': 1, 'mo': 1,
-  'tue': 2, 'tues': 2, 'tuesday': 2, 'tu': 2,
-  'wed': 3, 'weds': 3, 'wednesday': 3, 'we': 3,
-  'thu': 4, 'thur': 4, 'thurs': 4, 'thursday': 4, 'th': 4,
-  'fri': 5, 'friday': 5, 'fr': 5,
-  'sat': 6, 'saturday': 6, 'sa': 6,
-  'sun': 7, 'sunday': 7, 'su': 7,
+  'mon': 1,
+  'monday': 1,
+  'mo': 1,
+  'tue': 2,
+  'tues': 2,
+  'tuesday': 2,
+  'tu': 2,
+  'wed': 3,
+  'weds': 3,
+  'wednesday': 3,
+  'we': 3,
+  'thu': 4,
+  'thur': 4,
+  'thurs': 4,
+  'thursday': 4,
+  'th': 4,
+  'fri': 5,
+  'friday': 5,
+  'fr': 5,
+  'sat': 6,
+  'saturday': 6,
+  'sa': 6,
+  'sun': 7,
+  'sunday': 7,
+  'su': 7,
 };
 
 const _headerAliases = <String, String>{
-  'day': 'day', 'days': 'day', 'weekday': 'day', 'week day': 'day',
-  'start': 'start', 'starts': 'start', 'start time': 'start',
-  'starttime': 'start', 'from': 'start', 'begin': 'start', 'begins': 'start',
-  'begin time': 'start', 'start at': 'start',
-  'end': 'end', 'ends': 'end', 'end time': 'end', 'endtime': 'end',
-  'to': 'end', 'finish': 'end', 'finishes': 'end', 'till': 'end',
-  'until': 'end', 'end at': 'end',
-  'subject': 'subject', 'subject name': 'subject', 'class': 'subject',
-  'class name': 'subject', 'course': 'subject', 'course name': 'subject',
-  'title': 'subject', 'module': 'subject', 'paper': 'subject',
-  'room': 'room', 'rooms': 'room', 'room no': 'room', 'room number': 'room',
-  'location': 'room', 'venue': 'room', 'hall': 'room', 'classroom': 'room',
-  'class room': 'room', 'place': 'room',
-  'teacher': 'teacher', 'instructor': 'teacher', 'faculty': 'teacher',
-  'professor': 'teacher', 'prof': 'teacher', 'tutor': 'teacher',
-  'lecturer': 'teacher', 'taught by': 'teacher',
-  'type': 'kind', 'kind': 'kind', 'class type': 'kind',
-  'session': 'kind', 'session type': 'kind',
-  'weeks': 'weeks', 'week': 'weeks', 'pattern': 'weeks',
-  'week pattern': 'weeks', 'week type': 'weeks', 'alternating': 'weeks',
-  'alternation': 'weeks', 'parity': 'weeks',
+  'day': 'day',
+  'days': 'day',
+  'weekday': 'day',
+  'week day': 'day',
+  'start': 'start',
+  'starts': 'start',
+  'start time': 'start',
+  'starttime': 'start',
+  'from': 'start',
+  'begin': 'start',
+  'begins': 'start',
+  'begin time': 'start',
+  'start at': 'start',
+  'end': 'end',
+  'ends': 'end',
+  'end time': 'end',
+  'endtime': 'end',
+  'to': 'end',
+  'finish': 'end',
+  'finishes': 'end',
+  'till': 'end',
+  'until': 'end',
+  'end at': 'end',
+  'subject': 'subject',
+  'subject name': 'subject',
+  'class': 'subject',
+  'class name': 'subject',
+  'course': 'subject',
+  'course name': 'subject',
+  'title': 'subject',
+  'module': 'subject',
+  'paper': 'subject',
+  'room': 'room',
+  'rooms': 'room',
+  'room no': 'room',
+  'room number': 'room',
+  'location': 'room',
+  'venue': 'room',
+  'hall': 'room',
+  'classroom': 'room',
+  'class room': 'room',
+  'place': 'room',
+  'teacher': 'teacher',
+  'instructor': 'teacher',
+  'faculty': 'teacher',
+  'professor': 'teacher',
+  'prof': 'teacher',
+  'tutor': 'teacher',
+  'lecturer': 'teacher',
+  'taught by': 'teacher',
+  'type': 'kind',
+  'kind': 'kind',
+  'class type': 'kind',
+  'session': 'kind',
+  'session type': 'kind',
+  'weeks': 'weeks',
+  'week': 'weeks',
+  'pattern': 'weeks',
+  'week pattern': 'weeks',
+  'week type': 'weeks',
+  'alternating': 'weeks',
+  'alternation': 'weeks',
+  'parity': 'weeks',
 };
 
 String _headerKey(String cell) {
@@ -140,6 +200,7 @@ int? _parseTime(String raw) {
   if (match == null) return null;
   var hours = int.parse(match.group(1)!);
   final minutes = match.group(2) == null ? 0 : int.parse(match.group(2)!);
+  if (meridiem != null && (hours < 1 || hours > 12)) return null;
   if (meridiem == 'pm' && hours < 12) hours += 12;
   if (meridiem == 'am' && hours == 12) hours = 0;
   if (hours > 23 || minutes > 59) return null;
@@ -168,12 +229,23 @@ String? _parseWeeks(String raw) {
       ].contains(value)) {
     return 'all';
   }
-  if (const ['odd', 'a', 'week a', 'alternate', 'odd week', 'odd weeks']
-      .contains(value)) {
+  if (const [
+    'odd',
+    'a',
+    'week a',
+    'alternate',
+    'odd week',
+    'odd weeks',
+  ].contains(value)) {
     return 'odd';
   }
-  if (const ['even', 'b', 'week b', 'even week', 'even weeks']
-      .contains(value)) {
+  if (const [
+    'even',
+    'b',
+    'week b',
+    'even week',
+    'even weeks',
+  ].contains(value)) {
     return 'even';
   }
   return null;
@@ -195,8 +267,17 @@ String _parseKind(String raw) {
 String _cleanPlace(String raw) {
   final value = raw.replaceAll(RegExp(r'\s+'), ' ').trim();
   final lower = value.toLowerCase();
-  if (const ['unknown', 'n/a', 'na', 'none', '-', '—', 'tba', 'tbd', '?']
-      .contains(lower)) {
+  if (const [
+    'unknown',
+    'n/a',
+    'na',
+    'none',
+    '-',
+    '—',
+    'tba',
+    'tbd',
+    '?',
+  ].contains(lower)) {
     return '';
   }
   return value;
@@ -251,7 +332,7 @@ TimetableParseResult parseTimetableCsv(String input) {
           0,
           '',
           'Could not find a table header. Keep the first line exactly '
-          'day,start,end,subject,room,teacher,type,weeks',
+              'day,start,end,subject,room,teacher,type,weeks',
         ),
       ],
     );
@@ -268,11 +349,13 @@ TimetableParseResult parseTimetableCsv(String input) {
       continue;
     }
     if (rows.length >= timetableMaxClasses) {
-      problems.add(TimetableProblem(
-        i + 1,
-        limited(line, 60),
-        'Only the first $timetableMaxClasses classes are imported.',
-      ));
+      problems.add(
+        TimetableProblem(
+          i + 1,
+          limited(line, 60),
+          'Only the first $timetableMaxClasses classes are imported.',
+        ),
+      );
       break;
     }
     final cells = _splitRow(line, delimiter);
@@ -284,11 +367,13 @@ TimetableParseResult parseTimetableCsv(String input) {
 
     final day = _parseDay(cell('day'));
     if (day == null) {
-      problems.add(TimetableProblem(
-        i + 1,
-        limited(line, 60),
-        'Unrecognized day. Use Mon, Tue, Wed, Thu, Fri, Sat or Sun.',
-      ));
+      problems.add(
+        TimetableProblem(
+          i + 1,
+          limited(line, 60),
+          'Unrecognized day. Use Mon, Tue, Wed, Thu, Fri, Sat or Sun.',
+        ),
+      );
       continue;
     }
     var startText = cell('start');
@@ -304,36 +389,40 @@ TimetableParseResult parseTimetableCsv(String input) {
       }
     }
     if (start == null) {
-      problems.add(TimetableProblem(
-        i + 1,
-        limited(line, 60),
-        'Could not read the start time. Use 24-hour HH:MM like 08:30.',
-      ));
+      problems.add(
+        TimetableProblem(
+          i + 1,
+          limited(line, 60),
+          'Could not read the start time. Use 24-hour HH:MM like 08:30.',
+        ),
+      );
       continue;
     }
     if (end == null) {
-      problems.add(TimetableProblem(
-        i + 1,
-        limited(line, 60),
-        'Could not read the end time. Use 24-hour HH:MM like 09:50.',
-      ));
+      problems.add(
+        TimetableProblem(
+          i + 1,
+          limited(line, 60),
+          'Could not read the end time. Use 24-hour HH:MM like 09:50.',
+        ),
+      );
       continue;
     }
     if (end <= start) {
-      problems.add(TimetableProblem(
-        i + 1,
-        limited(line, 60),
-        'The end time is not after the start time.',
-      ));
+      problems.add(
+        TimetableProblem(
+          i + 1,
+          limited(line, 60),
+          'The end time is not after the start time.',
+        ),
+      );
       continue;
     }
     final title = limited(cell('subject').trim(), 80);
     if (title.isEmpty) {
-      problems.add(TimetableProblem(
-        i + 1,
-        limited(line, 60),
-        'This class has no name.',
-      ));
+      problems.add(
+        TimetableProblem(i + 1, limited(line, 60), 'This class has no name.'),
+      );
       continue;
     }
     String weeks = 'all';
@@ -343,11 +432,13 @@ TimetableParseResult parseTimetableCsv(String input) {
     } else {
       final parsed = _parseWeeks(weeksText);
       if (parsed == null) {
-        problems.add(TimetableProblem(
-          i + 1,
-          limited(line, 60),
-          'Unclear week pattern "$weeksText". Use all, odd or even.',
-        ));
+        problems.add(
+          TimetableProblem(
+            i + 1,
+            limited(line, 60),
+            'Unclear week pattern "$weeksText". Use all, odd or even.',
+          ),
+        );
         continue;
       }
       weeks = parsed;
@@ -361,16 +452,18 @@ TimetableParseResult parseTimetableCsv(String input) {
       duplicates++;
       continue;
     }
-    rows.add(TimetableDraftRow(
-      day: day,
-      startMin: start,
-      endMin: end,
-      title: title,
-      room: room,
-      teacher: teacher,
-      kind: kind,
-      weeks: weeks,
-    ));
+    rows.add(
+      TimetableDraftRow(
+        day: day,
+        startMin: start,
+        endMin: end,
+        title: title,
+        room: room,
+        teacher: teacher,
+        kind: kind,
+        weeks: weeks,
+      ),
+    );
   }
   return TimetableParseResult(
     rows: rows,

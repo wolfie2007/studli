@@ -7,6 +7,9 @@ import android.net.Uri
 import app.studylibrary.study_library.MainActivity
 
 object DeepLinks {
+    const val NEW_NOTE = "studli://app/note/new"
+    const val IMPORT = "studli://app/import"
+    const val NEW_EXAM = "studli://app/exam/new"
     fun tap(ctx: Context, uri: String): PendingIntent {
         val intent = Intent(Intent.ACTION_VIEW, Uri.parse(uri)).apply {
             setClass(ctx, MainActivity::class.java)

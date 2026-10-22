@@ -67,9 +67,7 @@ class _SettingsPageState extends State<SettingsPage> {
   Widget build(BuildContext context) {
     if (dirty && widget.active) {
       dirty = false;
-      totalsFuture = store.db.rawQuery(
-        'SELECT type,COUNT(*) AS count,COALESCE(SUM(size),0) AS bytes FROM materials WHERE deletedUntil IS NULL GROUP BY type',
-      );
+      totalsFuture = store.storageTotals();
       final now = DateTime.now();
       if (lastScan == null ||
           now.difference(lastScan!) > const Duration(seconds: 5)) {
@@ -337,14 +335,10 @@ class _SettingsPageState extends State<SettingsPage> {
   );
 
   Future<void> openClassroom(BuildContext context) async {
-    if (store.settings['classroomConnected'] != true) {
-      final connected = await showClassroomConnectSheet(context, store);
-      if (!connected || !context.mounted) return;
-    }
     if (!context.mounted) return;
     await Navigator.push(
       context,
-      MaterialPageRoute(builder: (_) => ClassroomSyncPage(store: store)),
+      MaterialPageRoute(builder: (_) => ClassroomSyncPage(store: store, indexer: indexer)),
     );
   }
 
@@ -489,20 +483,9 @@ class _SettingsPageState extends State<SettingsPage> {
       ),
     );
     if (ok != true) return;
-    await store.lock.synchronized(() async {
-      await store.db.transaction((tx) async {
-        await tx.delete('pages');
-        await tx.delete('tokens', where: 'page>0');
-        await tx.update('materials', {
-          'state': 'queued',
-          'indexed': 0,
-          'total': 0,
-        }, where: "type!='note' AND deletedUntil IS NULL");
-      });
-    });
+    await store.rebuildIndex();
     indexer?.paused = false;
     indexer?.kick();
-    store.changed();
     if (context.mounted) {
       await Navigator.push(
         context,
@@ -563,7 +546,11 @@ class IndexProgressPage extends StatelessWidget {
     // to the scoped signal to stay live.
     final Listenable listenable = indexer == null
         ? store
-        : Listenable.merge([store, indexer!.progressNotifier]);
+        : Listenable.merge([
+            store,
+            indexer!.progressNotifier,
+            indexer!.terminalError,
+          ]);
     return Scaffold(
       appBar: AppBar(title: const Text('Search index')),
       body: ListenableBuilder(
@@ -601,6 +588,21 @@ class IndexProgressPage extends StatelessWidget {
                     value: files.isEmpty ? 1 : done / files.length,
                   ),
                 ),
+                if (indexer?.terminalError.value != null)
+                  Padding(
+                    padding: const EdgeInsets.symmetric(horizontal: 24),
+                    child: Column(
+                      children: [
+                        Text(
+                          'Indexing stopped: ${readableError(indexer!.terminalError.value!)}',
+                        ),
+                        TextButton(
+                          onPressed: indexer!.kick,
+                          child: const Text('Try indexing again'),
+                        ),
+                      ],
+                    ),
+                  ),
                 for (final file in files)
                   PressScale(
                     child: ListTile(
@@ -754,10 +756,7 @@ Widget _storageRow(
       textBaseline: TextBaseline.alphabetic,
       children: [
         Expanded(child: Text(label)),
-        Text(
-          value,
-          style: const TextStyle(fontWeight: FontWeight.w700),
-        ),
+        Text(value, style: const TextStyle(fontWeight: FontWeight.w700)),
       ],
     ),
     const SizedBox(height: 2),
@@ -775,9 +774,7 @@ class StoragePage extends StatelessWidget {
       children: [
         const PageHeading('Space on this phone.'),
         FutureBuilder<List<DataRow>>(
-          future: store.db.rawQuery(
-            'SELECT type,COUNT(*) AS count,COALESCE(SUM(size),0) AS bytes FROM materials WHERE deletedUntil IS NULL GROUP BY type',
-          ),
+          future: store.storageTotals(),
           builder: (context, snapshot) {
             final files = (snapshot.data ?? []).fold<int>(
               0,
@@ -810,9 +807,7 @@ class StoragePage extends StatelessWidget {
           },
         ),
         FutureBuilder<List<DataRow>>(
-          future: store.db.rawQuery(
-            'SELECT type,COUNT(*) AS count,COALESCE(SUM(size),0) AS bytes FROM materials WHERE deletedUntil IS NULL GROUP BY type',
-          ),
+          future: store.storageTotals(),
           builder: (context, snapshot) => Column(
             children: [
               for (final row in snapshot.data ?? [])

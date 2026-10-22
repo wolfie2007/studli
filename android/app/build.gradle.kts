@@ -8,11 +8,29 @@ plugins {
 
 val releasePropertiesFile = rootProject.file("key.properties")
 val releaseProperties = Properties()
+val developmentRelease = providers.gradleProperty("studliDevelopmentRelease")
+    .map { it.toBooleanStrict() }.getOrElse(false)
 if (releasePropertiesFile.exists()) {
     releasePropertiesFile.inputStream().use { releaseProperties.load(it) }
     for (name in listOf("storeFile", "storePassword", "keyAlias", "keyPassword")) {
         require(!releaseProperties.getProperty(name).isNullOrBlank()) {
             "android/key.properties is missing $name"
+        }
+    }
+}
+
+// Bundles always require production credentials. Only explicitly requested
+// local release APKs may use the development certificate.
+gradle.taskGraph.whenReady {
+    val releaseTasks = allTasks.filter { it.project == project && it.name.contains("Release") }
+    if (releaseTasks.isNotEmpty() && !releasePropertiesFile.exists()) {
+        val bundles = releaseTasks.any {
+            it.name.equals("bundleRelease", ignoreCase = true) ||
+                it.name.contains("ReleaseBundle", ignoreCase = true)
+        }
+        require(developmentRelease && !bundles) {
+            "Production release signing is required. Configure android/key.properties. " +
+                "For a local development APK only, explicitly set -PstudliDevelopmentRelease=true."
         }
     }
 }
@@ -42,6 +60,8 @@ android {
         versionName = flutter.versionName
     }
 
+    sourceSets.getByName("test").resources.srcDir("../../test/fixtures")
+
     signingConfigs {
         if (releasePropertiesFile.exists()) {
             create("release") {
@@ -54,12 +74,19 @@ android {
     }
 
     buildTypes {
+        debug {
+            if (providers.gradleProperty("studliGcrQa").orNull == "true" ||
+                providers.environmentVariable("STUDLI_GCR_QA").orNull == "true") {
+                applicationIdSuffix = ".gcrqa"
+            }
+        }
         release {
             proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
-            // Missing credentials permit local builds; invalid credentials fail closed.
-            signingConfig = signingConfigs.getByName(
-                if (releasePropertiesFile.exists()) "release" else "debug"
-            )
+            signingConfig = when {
+                releasePropertiesFile.exists() -> signingConfigs.getByName("release")
+                developmentRelease -> signingConfigs.getByName("debug")
+                else -> null
+            }
         }
     }
 }
@@ -77,4 +104,5 @@ flutter {
 dependencies {
     implementation("androidx.core:core-ktx:1.17.0")
     testImplementation("junit:junit:4.13.2")
+    testImplementation("org.json:json:20260814")
 }

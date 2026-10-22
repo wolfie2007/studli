@@ -116,9 +116,7 @@ Future<BackupHeader> readBackupHeader(File file) async {
     if (prefix.length < backupMagic.length + 4 ||
         String.fromCharCodes(prefix.sublist(0, backupMagic.length)) !=
             backupMagic) {
-      throw const FormatException(
-        'That is not an encrypted Studli backup.',
-      );
+      throw const FormatException('That is not an encrypted Studli backup.');
     }
     final version = prefix[backupMagic.length];
     if (version != backupCryptoVersion) {
@@ -133,17 +131,16 @@ Future<BackupHeader> readBackupHeader(File file) async {
       );
     }
     final headerLength =
-        (prefix[backupMagic.length + 2] << 8) |
-        prefix[backupMagic.length + 3];
+        (prefix[backupMagic.length + 2] << 8) | prefix[backupMagic.length + 3];
     final rest = await handle.read(16 + 12 + headerLength);
     if (rest.length < 28 + headerLength) {
       throw const FormatException('This backup is incomplete.');
     }
-    final json = jsonDecode(
-      utf8.decode(rest.sublist(28, 28 + headerLength)),
-    ) as Map;
-    final size = (json['size'] as num?)?.toInt() ?? 0;
-    final chunks = (json['chunks'] as num?)?.toInt() ?? 0;
+    final json =
+        jsonDecode(utf8.decode(rest.sublist(28, 28 + headerLength))) as Map;
+    _validateFraming(json, await handle.length(), prefix.length + rest.length);
+    final size = json['size'] as int;
+    final chunks = json['chunks'] as int;
     final scope = json['scope'] as String? ?? 'library';
     final createdAt = DateTime.tryParse(json['createdAt'] as String? ?? '');
     return BackupHeader(
@@ -167,13 +164,24 @@ Future<void> encryptBackup(
   String passphrase, {
   String scope = 'library',
   void Function(int done, int total)? onProgress,
+  bool Function()? isCanceled,
 }) async {
+  void checkCanceled() {
+    if (isCanceled?.call() == true) {
+      throw const FormatException('Backup operation canceled.');
+    }
+  }
+
+  checkCanceled();
   if (passphrase.length < backupMinPassphraseLength) {
     throw const FormatException(
       'Use a passphrase of at least eight characters.',
     );
   }
   final size = await source.length();
+  if (size <= 0 || size > 2 * 1024 * 1024 * 1024) {
+    throw const FormatException('Backup size must be between 1 byte and 2 GB.');
+  }
   final chunks = (size + backupChunkBytes - 1) ~/ backupChunkBytes;
   final salt = _randomBytes(16);
   final baseNonce = _randomBytes(12);
@@ -198,7 +206,9 @@ Future<void> encryptBackup(
     ...baseNonce,
     ...header,
   ];
+  checkCanceled();
   final key = await _deriveKey(passphrase, salt);
+  checkCanceled();
   final cipher = AesGcm.with256bits();
   final input = await source.open();
   final output = target.openWrite();
@@ -208,6 +218,7 @@ Future<void> encryptBackup(
     final buffer = Uint8List(backupChunkBytes);
     var index = 0;
     while (true) {
+      checkCanceled();
       final read = await _readFull(input, buffer);
       if (read == 0) break;
       final chunk = Uint8List.sublistView(buffer, 0, read);
@@ -244,16 +255,22 @@ Future<void> decryptBackup(
   File target,
   String passphrase, {
   void Function(int done, int total)? onProgress,
+  bool Function()? isCanceled,
 }) async {
+  void checkCanceled() {
+    if (isCanceled?.call() == true) {
+      throw const FormatException('Backup operation canceled.');
+    }
+  }
+
+  checkCanceled();
   final handle = await source.open();
   try {
     final prefix = await handle.read(backupMagic.length + 4);
     if (prefix.length < backupMagic.length + 4 ||
         String.fromCharCodes(prefix.sublist(0, backupMagic.length)) !=
             backupMagic) {
-      throw const FormatException(
-        'That is not an encrypted Studli backup.',
-      );
+      throw const FormatException('That is not an encrypted Studli backup.');
     }
     if (prefix[backupMagic.length] != backupCryptoVersion) {
       throw const FormatException(
@@ -266,8 +283,7 @@ Future<void> decryptBackup(
       );
     }
     final headerLength =
-        (prefix[backupMagic.length + 2] << 8) |
-        prefix[backupMagic.length + 3];
+        (prefix[backupMagic.length + 2] << 8) | prefix[backupMagic.length + 3];
     final rest = await handle.read(16 + 12 + headerLength);
     if (rest.length < 28 + headerLength) {
       throw const FormatException('This backup is incomplete.');
@@ -277,15 +293,19 @@ Future<void> decryptBackup(
     final header = rest.sublist(28, 28 + headerLength);
     final full = <int>[...prefix, ...rest];
     final json = jsonDecode(utf8.decode(header)) as Map;
-    final rounds = (json['iterations'] as num?)?.toInt() ?? backupKdfIterations;
-    final size = (json['size'] as num?)?.toInt() ?? 0;
-    final chunks = (json['chunks'] as num?)?.toInt() ?? 0;
+    _validateFraming(json, await handle.length(), full.length);
+    final rounds = json['iterations'] as int;
+    final size = json['size'] as int;
+    final chunks = json['chunks'] as int;
+    checkCanceled();
     final key = await _deriveKey(passphrase, salt, rounds: rounds);
+    checkCanceled();
     final cipher = AesGcm.with256bits();
     final output = target.openWrite();
     var written = 0;
     try {
       for (var index = 0; index < chunks; index++) {
+        checkCanceled();
         final expected = size - written;
         final length = expected > backupChunkBytes
             ? backupChunkBytes
@@ -333,6 +353,27 @@ Future<void> decryptBackup(
   }
 }
 
+void _validateFraming(Map header, int fileLength, int headerBytes) {
+  final size = header['size'], chunks = header['chunks'];
+  if (header['kdf'] != 'pbkdf2-hmac-sha256' ||
+      header['cipher'] != 'aes-256-gcm' ||
+      header['iterations'] is! int ||
+      header['iterations'] != backupKdfIterations ||
+      size is! int ||
+      size <= 0 ||
+      size > 2 * 1024 * 1024 * 1024 ||
+      chunks is! int ||
+      chunks != (size + backupChunkBytes - 1) ~/ backupChunkBytes ||
+      !['library', 'full'].contains(header['scope']) ||
+      header['createdAt'] is! String ||
+      DateTime.tryParse(header['createdAt'] as String) == null ||
+      fileLength != headerBytes + size + chunks * 16) {
+    throw const FormatException(
+      'Invalid encrypted backup framing or resource limits.',
+    );
+  }
+}
+
 Future<List<int>> _decryptChunk(
   Cipher cipher,
   SecretKey key,
@@ -353,9 +394,7 @@ Future<List<int>> _decryptChunk(
       aad: _aad(aad, index),
     );
   } on SecretBoxAuthenticationError {
-    throw const BackupUnlockError(
-      'That passphrase does not open this backup.',
-    );
+    throw const BackupUnlockError('That passphrase does not open this backup.');
   }
 }
 

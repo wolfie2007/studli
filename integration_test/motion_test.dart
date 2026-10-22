@@ -1,5 +1,6 @@
 import 'dart:convert';
 import 'dart:io';
+import 'dart:ui' show FrameTiming;
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:integration_test/integration_test.dart';
@@ -19,12 +20,21 @@ void main() {
       final root = await Directory(
         '${support.path}/motion-qa-${DateTime.now().microsecondsSinceEpoch}',
       ).create();
+      // Artwork loops indefinitely; settling all scheduled frames would hang.
+      // Sample the actual animation over a bounded one-second interval.
+      Future<void> settle() async {
+        for (var frame = 0; frame < 20; frame++) {
+          await tester.pump(const Duration(milliseconds: 50));
+          await Future<void>.delayed(const Duration(milliseconds: 5));
+        }
+      }
+
       final store = LibraryStore(root);
       await store.initialize();
       final indexer = LibraryIndexer(store)..paused = true;
       addTearDown(() async {
-        indexer.close();
-        await store.db.close();
+        await indexer.shutdown();
+        await store.close();
         await root.delete(recursive: true);
       });
       await store.saveProfile({'name': '', 'complete': true});
@@ -43,10 +53,13 @@ void main() {
         if (i.isEven) await store.toggleFavorite((await store.item(note))!);
       }
       await tester.pumpWidget(StudyLibraryApp(store: store, indexer: indexer));
-      await tester.pumpAndSettle();
+      await settle();
       final size = tester.view.physicalSize / tester.view.devicePixelRatio;
       final origin = Offset(size.width * .6, size.height * .35);
-      await binding.watchPerformance(() async {
+      final frames = <FrameTiming>[];
+      void collectFrames(List<FrameTiming> batch) => frames.addAll(batch);
+      WidgetsBinding.instance.addTimingsCallback(collectFrames);
+      try {
         for (var i = 0; i < 18; i++) {
           final left = i % 6 < 3;
           await tester.flingFrom(
@@ -54,10 +67,10 @@ void main() {
             Offset(left ? -size.width * .35 : size.width * .35, 0),
             1800,
           );
-          await tester.pumpAndSettle();
+          await settle();
         }
         await tester.tap(find.byKey(const ValueKey('nav-0')));
-        await tester.pumpAndSettle();
+        await settle();
         final gesture = await tester.startGesture(origin);
         await gesture.moveBy(const Offset(-80, 0));
         await tester.pump();
@@ -67,27 +80,40 @@ void main() {
         await reverse.moveBy(const Offset(90, 0));
         await tester.pump();
         await reverse.up();
-        await tester.pumpAndSettle();
-      }, reportKey: 'root_swipes');
+        await settle();
+      } finally {
+        WidgetsBinding.instance.removeTimingsCallback(collectFrames);
+      }
+      expect(frames, isNotEmpty);
+      binding.reportData = {
+        'mode': 'debug emulator; diagnostic, not a performance benchmark',
+        'frames': frames.length,
+        'buildMicros': frames
+            .map((f) => f.buildDuration.inMicroseconds)
+            .toList(),
+        'rasterMicros': frames
+            .map((f) => f.rasterDuration.inMicroseconds)
+            .toList(),
+      };
       expect(tester.takeException(), isNull);
       await tester.tap(find.byKey(const ValueKey('nav-0')));
-      await tester.pumpAndSettle();
+      await settle();
       await tester.tap(
         find.text('Advanced Digital Signal Processing and Applications').first,
       );
-      await tester.pumpAndSettle();
+      await settle();
       await tester.tap(find.byTooltip('Add material'));
       await tester.pump(const Duration(milliseconds: 60));
       Navigator.pop(tester.element(find.text('Add material').last));
-      await tester.pumpAndSettle();
+      await settle();
       await tester.tap(find.byTooltip('Back').first);
-      await tester.pumpAndSettle();
+      await settle();
       await store.setSetting('motion', 'reduced');
       await store.setSetting('theme', 'dark');
-      await tester.pumpAndSettle();
+      await settle();
       await tester.flingFrom(origin, Offset(-size.width * .45, 0), 1600);
-      await tester.pumpAndSettle();
-      expect(find.text('Search inside your files'), findsWidgets);
+      await settle();
+      expect(find.text('Search inside your materials'), findsWidgets);
       expect(tester.takeException(), isNull);
       await tester.pumpWidget(
         MaterialApp(
@@ -99,11 +125,11 @@ void main() {
           ),
         ),
       );
-      await tester.pumpAndSettle();
+      await settle();
       await tester.tap(find.text('Next').first);
-      await tester.pumpAndSettle();
+      await settle();
       await tester.flingFrom(origin, Offset(-size.width * .4, 0), 1700);
-      await tester.pumpAndSettle();
+      await settle();
       expect(tester.takeException(), isNull);
       final report = File('${support.path}/motion-performance.json');
       await report.writeAsString(jsonEncode(binding.reportData));
@@ -111,7 +137,7 @@ void main() {
         'MOTION_REPORT ${report.path} ${jsonEncode(binding.reportData)}',
       );
       await tester.pumpWidget(const SizedBox.shrink());
-      await tester.pumpAndSettle();
+      await settle();
     },
   );
 }

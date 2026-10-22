@@ -63,7 +63,7 @@ void main() {
     await store.initialize();
     var indexer = LibraryIndexer(store)..paused = true;
     addTearDown(() async {
-      indexer.close();
+      await indexer.shutdown();
       await store.db.close();
       await root.delete(recursive: true);
     });
@@ -190,8 +190,33 @@ void main() {
     await Future<void>.delayed(const Duration(milliseconds: 500));
     await tester.pumpAndSettle();
     expect(find.text('1 / 2'), findsOneWidget);
+    // A missing-file reader must recover from the committed replacement even
+    // while indexing is paused; no later index notification should be needed.
+    indexer.paused = true;
+    await store.fileFor((await store.item(id))!.fileId!).delete();
+    final dynamic readerState = tester.state(find.byType(ReaderPage));
+    await readerState.check();
+    await tester.pump();
+    expect(find.text('This file is unavailable.'), findsOneWidget);
+    await store.relink(
+      id,
+      IncomingFile(
+        path: source.path,
+        name: 'Replacement.pdf',
+        size: await source.length(),
+        type: 'pdf',
+      ),
+    );
+    for (var i = 0; i < 30; i++) {
+      await tester.pump(const Duration(milliseconds: 100));
+      await Future<void>.delayed(const Duration(milliseconds: 50));
+      if (find.text('1 / 2').evaluate().isNotEmpty) break;
+    }
+    expect(find.text('This file is unavailable.'), findsNothing);
+    expect(find.text('1 / 2'), findsOneWidget);
+    expect(tester.takeException(), isNull);
     await store.toggleFavorite((await store.item(id))!);
-    indexer.close();
+    await indexer.shutdown();
     await tester.pumpWidget(const SizedBox.shrink());
     await tester.pumpAndSettle();
     final service = BackupService(store);

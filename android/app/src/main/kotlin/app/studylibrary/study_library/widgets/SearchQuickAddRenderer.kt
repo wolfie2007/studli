@@ -19,8 +19,8 @@ object SearchQuickAddRenderer : WidgetRenderer {
         now: ZonedDateTime,
     ): RemoteViews {
         val searchPi = DeepLinks.tap(ctx, "studli://app/search")
-        val newNotePi = DeepLinks.tap(ctx, "studli://app/notes/new")
-        val addFilesPi = DeepLinks.tap(ctx, "studli://app/files/add")
+        val newNotePi = DeepLinks.tap(ctx, DeepLinks.NEW_NOTE)
+        val addFilesPi = DeepLinks.tap(ctx, DeepLinks.IMPORT)
         val libraryPi = DeepLinks.tap(ctx, "studli://app/library")
 
         fun build4x1(): RemoteViews {
@@ -87,8 +87,8 @@ object SearchQuickAddRenderer : WidgetRenderer {
     override fun empty(ctx: Context, snap: WidgetSnapshot): RemoteViews {
         return RemoteViews(ctx.packageName, R.layout.widget_search_4x1).apply {
             setOnClickPendingIntent(R.id.widget_search_bar, DeepLinks.tap(ctx, "studli://app/search"))
-            setOnClickPendingIntent(R.id.widget_btn_new_note, DeepLinks.tap(ctx, "studli://app/notes/new"))
-            setOnClickPendingIntent(R.id.widget_btn_add_files, DeepLinks.tap(ctx, "studli://app/files/add"))
+            setOnClickPendingIntent(R.id.widget_btn_new_note, DeepLinks.tap(ctx, DeepLinks.NEW_NOTE))
+            setOnClickPendingIntent(R.id.widget_btn_add_files, DeepLinks.tap(ctx, DeepLinks.IMPORT))
         }
     }
 }

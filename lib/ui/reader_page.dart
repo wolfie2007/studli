@@ -205,6 +205,10 @@ class _ReaderPageState extends State<ReaderPage>
   /// Bumped to rebuild the viewer from scratch (a fresh document reference
   /// asks the engine for the password again).
   int pdfEpoch = 0;
+  int findEpoch = 0;
+  String? boundItemId;
+  String? boundGeneration;
+  bool deleted = false;
   bool horizontalPages = false;
   bool chromeVisible = true;
   final dockKey = GlobalKey();
@@ -369,7 +373,10 @@ class _ReaderPageState extends State<ReaderPage>
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
-    widget.store.itemNotifier(item.id).addListener(refresh);
+    boundItemId = item.id;
+    boundGeneration = widget.store.generation.path;
+    widget.store.addListener(storageChanged);
+    widget.store.itemNotifier(boundItemId!).addListener(refresh);
     viewport.addListener(viewportTick);
     find.text = widget.matchQuery ?? '';
     widget.store.updateItem(item.id, {
@@ -417,11 +424,13 @@ class _ReaderPageState extends State<ReaderPage>
   }
 
   Future<void> check() async {
+    final current = item;
+    final epoch = pdfEpoch;
     final exists =
-        item.type == 'note' ||
-        item.fileId != null &&
-            await widget.store.fileFor(item.fileId!).exists();
-    if (mounted) {
+        current.type == 'note' ||
+        current.fileId != null &&
+            await widget.store.fileFor(current.fileId!).exists();
+    if (mounted && item.id == current.id && epoch == pdfEpoch) {
       setState(() {
         missing = !exists;
         checking = false;
@@ -430,20 +439,97 @@ class _ReaderPageState extends State<ReaderPage>
   }
 
   Future<void> refresh() async {
-    final next = await widget.store.item(item.id);
-    if (mounted && next != null) setState(() => item = next);
+    final id = boundItemId;
+    if (id == null) return;
+    final next = await widget.store.item(id);
+    if (!mounted || boundItemId != id) return;
+    if (next == null || next.data['deletedUntil'] != null) {
+      setState(() {
+        deleted = true;
+        missing = true;
+        checking = false;
+      });
+      findEpoch++;
+      return;
+    }
+    bindMaterial(next);
+  }
+
+  void storageChanged() {
+    if (boundGeneration != widget.store.generation.path) unawaited(refresh());
+  }
+
+  void bindMaterial(MaterialItem next, {bool replacement = false}) {
+    final identityChanged = boundItemId != next.id;
+    final documentChanged =
+        replacement ||
+        identityChanged ||
+        item.fileId != next.fileId ||
+        boundGeneration != widget.store.generation.path;
+    if (identityChanged) {
+      if (boundItemId != null) {
+        widget.store.itemNotifier(boundItemId!).removeListener(refresh);
+        widget.store.releaseItemNotifier(boundItemId!);
+      }
+      boundItemId = next.id;
+      widget.store.itemNotifier(next.id).addListener(refresh);
+    }
+    setState(() {
+      item = next;
+      boundGeneration = widget.store.generation.path;
+      deleted = false;
+      if (documentChanged) {
+        findEpoch++;
+        pdfEpoch++;
+        debounce?.cancel();
+        searcher?.removeListener(repaint);
+        searcher?.dispose();
+        searcher = null;
+        indexedMatches = [];
+        failure = null;
+        passwordCancelled = false;
+        passwordAttempts = 0;
+        pdfReady = false;
+        pdfReference = null;
+        pdf = PdfViewerController();
+        total = 0;
+        page = next.page.clamp(1, 1 << 30);
+        checking = true;
+        imageTransform.value = Matrix4.identity();
+      }
+    });
+    if (identityChanged) {
+      unawaited(
+        widget.store.updateItem(next.id, {
+          'opened': DateTime.now().millisecondsSinceEpoch,
+        }),
+      );
+      unawaited(widget.store.setSetting('resumeItem', next.id));
+      unawaited(widget.store.setSetting('continueItem', next.id));
+    }
+    if (documentChanged) unawaited(check());
   }
 
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
-    if (state != AppLifecycleState.resumed) persistPage();
+    if (state != AppLifecycleState.resumed) {
+      persistPage();
+    } else {
+      unawaited(refresh());
+      unawaited(check());
+    }
   }
 
   @override
   void dispose() {
     _detachRoute();
     WidgetsBinding.instance.removeObserver(this);
-    widget.store.itemNotifier(item.id).removeListener(refresh);
+    findEpoch++;
+    widget.store.removeListener(storageChanged);
+    if (boundItemId != null) {
+      widget.store.itemNotifier(boundItemId!).removeListener(refresh);
+      widget.store.releaseItemNotifier(boundItemId!);
+    }
     debounce?.cancel();
     searcher?.removeListener(repaint);
     searcher?.dispose();
@@ -468,10 +554,12 @@ class _ReaderPageState extends State<ReaderPage>
   }
 
   Future<String?> password() async {
+    final epoch = pdfEpoch;
     final value = await studliDialog<String>(
       context: context,
       builder: (context) => _PasswordDialog(retry: passwordAttempts++ > 0),
     );
+    if (!mounted || epoch != pdfEpoch) return null;
     if (value == null) {
       // The reader dismissed the prompt. That is not a broken file (L4): the
       // document stays locked and the screen offers the prompt again.
@@ -493,6 +581,11 @@ class _ReaderPageState extends State<ReaderPage>
       total = 0;
       pdfReference = null;
       pdfEpoch++;
+      findEpoch++;
+      indexedMatches = [];
+      searcher?.removeListener(repaint);
+      searcher?.dispose();
+      searcher = null;
       pdf = PdfViewerController();
     });
   }
@@ -581,36 +674,47 @@ class _ReaderPageState extends State<ReaderPage>
   }
 
   Future<void> runFind() async {
-    if (pdf.isReady) searcher?.startTextSearch(find.text);
-    final terms = words(find.text);
-    final pages = await widget.store.db.query(
-      'pages',
-      where: 'materialId=?',
-      whereArgs: [item.id],
-      orderBy: 'page',
-    );
-    if (mounted) {
-      setState(
-        () => indexedMatches = terms.isEmpty
-            ? []
-            : pages
-                  .where(
-                    (p) => terms.every(
-                      (t) => normalize(p['text'] as String).contains(t),
-                    ),
-                  )
-                  .toList(),
-      );
+    final epoch = ++findEpoch;
+    final id = item.id;
+    final query = find.text;
+    if (pdf.isReady) searcher?.startTextSearch(query);
+    final terms = words(query);
+    if (terms.isEmpty) {
+      if (mounted) setState(() => indexedMatches = []);
+      return;
+    }
+    final matches = <DataRow>[];
+    try {
+      for (var offset = 0; ; offset += 128) {
+        final pages = await widget.store.pageTexts(
+          id,
+          limit: 128,
+          offset: offset,
+        );
+        if (!mounted ||
+            epoch != findEpoch ||
+            item.id != id ||
+            find.text != query) {
+          return;
+        }
+        for (final row in pages) {
+          final text = normalize(row['text'] as String);
+          if (terms.every(text.contains)) matches.add(row);
+        }
+        if (pages.length < 128) break;
+      }
+      if (mounted && epoch == findEpoch) {
+        setState(() => indexedMatches = matches);
+      }
+    } catch (error) {
+      if (mounted && epoch == findEpoch) {
+        feedback(context, readableError(error));
+      }
     }
   }
 
   Future<void> extracted() async {
-    final rows = await widget.store.db.query(
-      'pages',
-      where: 'materialId=?',
-      whereArgs: [item.id],
-      orderBy: 'page',
-    );
+    final rows = await widget.store.pageTexts(item.id);
     final text = rows.map((r) => r['text'] as String).join('\n\n');
     if (!mounted) return;
     await Navigator.push(
@@ -690,7 +794,9 @@ class _ReaderPageState extends State<ReaderPage>
       if (files.first.type != item.type) {
         throw const FormatException('Choose the same kind of file.');
       }
-      await widget.store.relink(item.id, files.first);
+      final next = await widget.store.relink(item.id, files.first);
+      if (!mounted) return;
+      bindMaterial(next, replacement: true);
       await check();
       widget.indexer.kick();
     } catch (e) {
@@ -732,6 +838,7 @@ class _ReaderPageState extends State<ReaderPage>
         ),
       TextField(
         controller: find,
+        onChanged: (_) => runFind(),
         onSubmitted: (_) => runFind(),
         decoration: InputDecoration(
           hintText: 'Find in this PDF',
@@ -777,163 +884,182 @@ class _ReaderPageState extends State<ReaderPage>
     return pdfReference!;
   }
 
-  Widget document() => PdfViewer(
-    // A new epoch means a new document reference: the engine asks for the
-    // password again instead of replaying the previous failure (L4).
-    key: ValueKey(pdfEpoch),
-    documentReference(),
-    controller: pdf,
-    initialPageNumber: page,
-    params: PdfViewerParams(
-      onInteractionStart: pdfStart,
-      onInteractionUpdate: pdfUpdate,
-      onInteractionEnd: pdfEnd,
-      onGeneralTap: (context, controller, details) {
-        if (details.tapOn == PdfViewerPart.selectedText) return false;
-        if (details.type == PdfViewerGeneralTapType.doubleTap) {
-          final fit = fitZoom(page);
-          final zoomOut =
-              controller.currentZoom > fit * (1 + Motion.fitTolerance);
-          final focal = details.localPosition;
-          final ratio = fit * 2 / controller.currentZoom;
-          animateViewport(
-            zoomOut
-                ? controller.calcMatrixForFit(pageNumber: page)!
-                : (Matrix4.identity()
-                    ..translateByDouble(focal.dx, focal.dy, 0, 1)
-                    ..scaleByDouble(ratio, ratio, 1, 1)
-                    ..translateByDouble(-focal.dx, -focal.dy, 0, 1)
-                    ..multiply(controller.value)),
-            document: true,
-          );
-          return true;
-        }
-        if (details.type == PdfViewerGeneralTapType.tap && !showFind) {
-          toggleChrome();
-        }
-        return false;
-      },
-      viewerOverlayBuilder: (context, size, handleLinkTap) => [
-        PdfViewerScrollThumb(
-          controller: pdf,
-          orientation: horizontalPages
-              ? ScrollbarOrientation.bottom
-              : ScrollbarOrientation.right,
-          thumbSize: const Size(48, 44),
-          thumbBuilder: (context, size, number, controller) => Material(
-            color: Theme.of(context).colorScheme.surfaceContainerHighest,
-            borderRadius: BorderRadius.circular(12),
-            child: Center(
-              child: Text(
-                '$number',
-                style: Theme.of(context).textTheme.labelLarge,
+  Widget document() {
+    final epoch = pdfEpoch;
+    return PdfViewer(
+      // A new epoch means a new document reference: the engine asks for the
+      // password again instead of replaying the previous failure (L4).
+      key: ValueKey(pdfEpoch),
+      documentReference(),
+      controller: pdf,
+      initialPageNumber: page.clamp(1, item.total > 0 ? item.total : 1000000),
+      params: PdfViewerParams(
+        onInteractionStart: pdfStart,
+        onInteractionUpdate: pdfUpdate,
+        onInteractionEnd: pdfEnd,
+        onGeneralTap: (context, controller, details) {
+          if (details.tapOn == PdfViewerPart.selectedText) return false;
+          if (details.type == PdfViewerGeneralTapType.doubleTap) {
+            final fit = fitZoom(page);
+            final zoomOut =
+                controller.currentZoom > fit * (1 + Motion.fitTolerance);
+            final focal = details.localPosition;
+            final ratio = fit * 2 / controller.currentZoom;
+            animateViewport(
+              zoomOut
+                  ? controller.calcMatrixForFit(pageNumber: page)!
+                  : (Matrix4.identity()
+                      ..translateByDouble(focal.dx, focal.dy, 0, 1)
+                      ..scaleByDouble(ratio, ratio, 1, 1)
+                      ..translateByDouble(-focal.dx, -focal.dy, 0, 1)
+                      ..multiply(controller.value)),
+              document: true,
+            );
+            return true;
+          }
+          if (details.type == PdfViewerGeneralTapType.tap && !showFind) {
+            toggleChrome();
+          }
+          return false;
+        },
+        viewerOverlayBuilder: (context, size, handleLinkTap) => [
+          PdfViewerScrollThumb(
+            controller: pdf,
+            orientation: horizontalPages
+                ? ScrollbarOrientation.bottom
+                : ScrollbarOrientation.right,
+            thumbSize: const Size(48, 44),
+            thumbBuilder: (context, size, number, controller) => Material(
+              color: Theme.of(context).colorScheme.surfaceContainerHighest,
+              borderRadius: BorderRadius.circular(12),
+              child: Center(
+                child: Text(
+                  '$number',
+                  style: Theme.of(context).textTheme.labelLarge,
+                ),
               ),
             ),
           ),
-        ),
-      ],
-      layoutPages: horizontalPages
-          ? (pages, params) {
-              final height =
-                  pages.fold(
-                    0.0,
-                    (height, page) =>
-                        height > page.height ? height : page.height,
-                  ) +
-                  params.margin * 2;
-              final rectangles = <Rect>[];
-              var x = params.margin;
-              for (final page in pages) {
-                rectangles.add(
-                  Rect.fromLTWH(
-                    x,
-                    (height - page.height) / 2,
-                    page.width,
-                    page.height,
-                  ),
+        ],
+        layoutPages: horizontalPages
+            ? (pages, params) {
+                final height =
+                    pages.fold(
+                      0.0,
+                      (height, page) =>
+                          height > page.height ? height : page.height,
+                    ) +
+                    params.margin * 2;
+                final rectangles = <Rect>[];
+                var x = params.margin;
+                for (final page in pages) {
+                  rectangles.add(
+                    Rect.fromLTWH(
+                      x,
+                      (height - page.height) / 2,
+                      page.width,
+                      page.height,
+                    ),
+                  );
+                  x += page.width + params.margin;
+                }
+                return PdfPageLayout(
+                  pageLayouts: rectangles,
+                  documentSize: Size(x, height),
                 );
-                x += page.width + params.margin;
               }
-              return PdfPageLayout(
-                pageLayouts: rectangles,
-                documentSize: Size(x, height),
-              );
+            : null,
+        backgroundColor: Theme.of(context).brightness == Brightness.dark
+            ? warmCharcoal
+            : const Color(0xfff1efe9),
+        onDocumentChanged: (d) {
+          if (mounted && epoch == pdfEpoch) {
+            setState(() {
+              total = d?.pages.length ?? 0;
+              if (total > 0) page = page.clamp(1, total);
+            });
+            if (find.text.isNotEmpty) {
+              WidgetsBinding.instance.addPostFrameCallback((_) => runFind());
             }
-          : null,
-      backgroundColor: Theme.of(context).brightness == Brightness.dark
-          ? warmCharcoal
-          : const Color(0xfff1efe9),
-      onDocumentChanged: (d) {
-        if (mounted) {
-          setState(() => total = d?.pages.length ?? 0);
-          if (find.text.isNotEmpty) {
-            WidgetsBinding.instance.addPostFrameCallback((_) => runFind());
           }
-        }
-      },
-      onPageChanged: (n) {
-        if (n == null) return;
-        setState(() => page = n);
-        debounce?.cancel();
-        debounce = Timer(const Duration(milliseconds: 350), persistPage);
-      },
-      pagePaintCallbacks: [
-        if (searcher != null) searcher!.pageTextMatchPaintCallback,
-      ],
-      onViewerReady: (document, controller) {
-        searcher?.dispose();
-        searcher = PdfTextSearcher(controller)..addListener(repaint);
-        if (item.state == 'failed') widget.indexer.indexOpened(item, document);
-        if (find.text.isNotEmpty) runFind();
-        if (mounted) setState(() => pdfReady = true);
-      },
-      errorBannerBuilder: (context, error, stack, d) {
-        WidgetsBinding.instance.addPostFrameCallback((_) {
-          if (mounted && !pdfReady) setState(() => pdfReady = true);
-        });
-        // A locked file, a damaged file and a missing file are not the same
-        // failure (L4/C4).
-        final locked =
-            failure == FailureKind.password ||
-            passwordCancelled ||
-            error is PdfPasswordException;
-        final gone = !locked && missing;
-        failure = locked
-            ? FailureKind.password
-            : gone
-            ? FailureKind.missing
-            : FailureKind.corrupt;
-        return EmptyState.failed(
-          title: locked
-              ? 'This PDF is locked.'
+        },
+        onPageChanged: (n) {
+          if (!mounted || epoch != pdfEpoch || n == null) return;
+          setState(() => page = n);
+          debounce?.cancel();
+          debounce = Timer(const Duration(milliseconds: 350), persistPage);
+        },
+        pagePaintCallbacks: [
+          if (searcher != null) searcher!.pageTextMatchPaintCallback,
+        ],
+        onViewerReady: (document, controller) {
+          if (!mounted || epoch != pdfEpoch) return;
+          final target = page.clamp(1, document.pages.length);
+          page = target;
+          if (controller.pageNumber != target) {
+            unawaited(
+              controller.goToPage(pageNumber: target, duration: Duration.zero),
+            );
+          }
+          searcher?.dispose();
+          searcher = PdfTextSearcher(controller)..addListener(repaint);
+          if (item.state == 'failed') {
+            widget.indexer.indexOpened(item, document);
+          }
+          if (find.text.isNotEmpty) runFind();
+          if (mounted) setState(() => pdfReady = true);
+        },
+        errorBannerBuilder: (context, error, stack, d) {
+          if (!mounted || epoch != pdfEpoch) return const SizedBox.shrink();
+          WidgetsBinding.instance.addPostFrameCallback((_) {
+            if (mounted && epoch == pdfEpoch && !pdfReady) {
+              setState(() => pdfReady = true);
+            }
+          });
+          // A locked file, a damaged file and a missing file are not the same
+          // failure (L4/C4).
+          final locked =
+              failure == FailureKind.password ||
+              passwordCancelled ||
+              error is PdfPasswordException;
+          final gone = !locked && missing;
+          failure = locked
+              ? FailureKind.password
               : gone
-              ? 'This PDF is gone.'
-              : 'This PDF could not open.',
-          body: locked
-              ? passwordCancelled
-                  ? 'You closed the password prompt. Enter it to read this file.'
-                  : 'This file needs a password before it can be read here.'
-              : gone
-              ? 'The copy on this phone is no longer here. Choose the original file again.'
-              : 'The copy on this phone may be damaged. Choose the original file again.',
-          icon: Sketch.pdf,
-          action: locked
-              ? PressScale(
-                  child: FilledButton(
-                    onPressed: retryPassword,
-                    child: const Text('Enter the password'),
+              ? FailureKind.missing
+              : FailureKind.corrupt;
+          return EmptyState.failed(
+            title: locked
+                ? 'This PDF is locked.'
+                : gone
+                ? 'This PDF is gone.'
+                : 'This PDF could not open.',
+            body: locked
+                ? passwordCancelled
+                      ? 'You closed the password prompt. Enter it to read this file.'
+                      : 'This file needs a password before it can be read here.'
+                : gone
+                ? 'The copy on this phone is no longer here. Choose the original file again.'
+                : 'The copy on this phone may be damaged. Choose the original file again.',
+            icon: Sketch.pdf,
+            action: locked
+                ? PressScale(
+                    child: FilledButton(
+                      onPressed: retryPassword,
+                      child: const Text('Enter the password'),
+                    ),
+                  )
+                : PressScale(
+                    child: FilledButton(
+                      onPressed: relink,
+                      child: const Text('Choose this file again'),
+                    ),
                   ),
-                )
-              : PressScale(
-                  child: FilledButton(
-                    onPressed: relink,
-                    child: const Text('Choose this file again'),
-                  ),
-                ),
-        );
-      },
-    ),
-  );
+          );
+        },
+      ),
+    );
+  }
 
   Widget pdfSurface() => Stack(
     fit: StackFit.expand,
@@ -964,7 +1090,11 @@ class _ReaderPageState extends State<ReaderPage>
       children: [
         Padding(
           padding: const EdgeInsets.only(top: 8),
-          child: Text(headline, textAlign: TextAlign.center, style: const TextStyle(fontSize: 13)),
+          child: Text(
+            headline,
+            textAlign: TextAlign.center,
+            style: const TextStyle(fontSize: 13),
+          ),
         ),
         Row(
           mainAxisAlignment: MainAxisAlignment.center,
@@ -979,7 +1109,9 @@ class _ReaderPageState extends State<ReaderPage>
             PressScale(
               child: TextButton(
                 onPressed: relink,
-                child: Text(locked ? 'Choose file again' : 'Choose this file again'),
+                child: Text(
+                  locked ? 'Choose file again' : 'Choose this file again',
+                ),
               ),
             ),
           ],
@@ -1040,8 +1172,12 @@ class _ReaderPageState extends State<ReaderPage>
                               icon: Sketch.pdf,
                               action: PressScale(
                                 child: FilledButton(
-                                  onPressed: relink,
-                                  child: const Text('Choose this file again'),
+                                  onPressed: deleted ? back : relink,
+                                  child: Text(
+                                    deleted
+                                        ? 'Back to library'
+                                        : 'Choose this file again',
+                                  ),
                                 ),
                               ),
                             ),
@@ -1088,17 +1224,14 @@ class _ReaderPageState extends State<ReaderPage>
                           ],
                         )
                       : MotionImageViewer(
+                          key: ValueKey(item.fileId),
                           store: widget.store,
                           item: item,
                           controller: imageTransform,
                           onDismiss: back,
                           onToggleChrome: toggleChrome,
                           onInteraction: readingInteraction,
-                          onChanged: (next) {
-                            setState(() => item = next);
-                            widget.store.setSetting('resumeItem', next.id);
-                            widget.store.setSetting('continueItem', next.id);
-                          },
+                          onChanged: bindMaterial,
                         ),
                   if (!chromeVisible)
                     Positioned(
@@ -1261,7 +1394,8 @@ class _ReaderPageState extends State<ReaderPage>
                         child: item.type == 'pdf'
                             ? failure != null
                                   ? failureDock()
-                                  : MediaQuery.textScalerOf(context).scale(13) > 20
+                                  : MediaQuery.textScalerOf(context).scale(13) >
+                                        20
                                   ? Column(
                                       mainAxisSize: MainAxisSize.min,
                                       children: [

@@ -67,13 +67,14 @@ void main() {
       try {
         await store.setSetting('classroomConnected', true, notify: false);
 
-        await runClassroomBackgroundSync(
+        final result = await runClassroomBackgroundSync(
           store,
           session: _FakeSession(throwOnUse: true),
         );
 
         await expectDatabaseUsable(store);
-        expect(store.settings['classroomNeedsReconnect'], isTrue);
+        expect(result, isFalse);
+        expect(store.settings['classroomNeedsReconnect'], isNot(true));
       } finally {
         await store.db.close();
         await directory.delete(recursive: true);

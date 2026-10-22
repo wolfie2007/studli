@@ -66,10 +66,10 @@ class TimetableRepository {
   Future<void> setPausedUntil(int? day) =>
       store.setSetting(timetablePausedUntilKey, day);
 
-  Future<List<TimetableTerm>> terms() async =>
-      (await store.db.query('timetable_terms', orderBy: 'created DESC'))
-          .map(TimetableTerm.new)
-          .toList();
+  Future<List<TimetableTerm>> terms() async => (await store.db.query(
+    'timetable_terms',
+    orderBy: 'created DESC',
+  )).map(TimetableTerm.new).toList();
 
   /// The active term, or the newest one when none is flagged active.
   Future<TimetableTerm?> activeTerm() async {
@@ -126,10 +126,9 @@ class TimetableRepository {
     return rows.map(TimetableClass.new).toList();
   }
 
-  Future<List<TimetableOverride>> overrides() async =>
-      (await store.db.query('timetable_overrides'))
-          .map(TimetableOverride.new)
-          .toList();
+  Future<List<TimetableOverride>> overrides() async => (await store.db.query(
+    'timetable_overrides',
+  )).map(TimetableOverride.new).toList();
 
   Future<List<TimetableBreak>> breaks({String? termId}) async {
     final rows = termId == null
@@ -169,8 +168,8 @@ class TimetableRepository {
   /// the native side can re-resolve the same local time after a timezone or
   /// clock change, without waiting for the app to run again (TR1).
   Future<List<Map<String, Object?>>> reminderPayload({
-    int days = 14,
-    int limit = 60,
+    int days = 32,
+    int limit = 250,
     DateTime? now,
   }) async {
     if (!remindersEnabled) return const [];
@@ -184,9 +183,7 @@ class TimetableRepository {
     final payload = <Map<String, Object?>>[];
     for (final occurrence in occurrencesToday) {
       if (occurrence.cancelled || pausedOn(occurrence.day)) continue;
-      final start = timetableDate(
-        occurrence.day,
-      ).add(Duration(minutes: occurrence.startMin));
+      final start = timetableLocalTime(occurrence.day, occurrence.startMin);
       final at = start.subtract(Duration(minutes: lead));
       if (!at.isAfter(clock)) continue;
       payload.add({
@@ -242,7 +239,7 @@ class TimetableRepository {
         }
       }
     });
-    store.changed();
+    store.changed(domain: StoreChangeDomain.timetable);
     return termId;
   });
 
@@ -259,7 +256,7 @@ class TimetableRepository {
         throw const FormatException('That term no longer exists.');
       }
     });
-    store.changed();
+    store.changed(domain: StoreChangeDomain.timetable);
   });
 
   Future<void> deleteTerm(String id) => store.lock.synchronized(() async {
@@ -269,12 +266,8 @@ class TimetableRepository {
     )).any((row) => row['id'] == id)) {
       await store.db.update('timetable_terms', {'active': 0});
     }
-    await store.db.delete(
-      'timetable_terms',
-      where: 'id=?',
-      whereArgs: [id],
-    );
-    store.changed();
+    await store.db.delete('timetable_terms', where: 'id=?', whereArgs: [id]);
+    store.changed(domain: StoreChangeDomain.timetable);
   });
 
   Future<String> saveClass({
@@ -344,22 +337,77 @@ class TimetableRepository {
         }
       }
     });
-    store.changed();
+    store.changed(domain: StoreChangeDomain.timetable);
     return classId;
   });
 
+  /// Validates the complete immutable draft before one atomic multi-day commit.
+  Future<List<String>> saveClassBatch({
+    required String termId,
+    required List<TimetableDraftRow> rows,
+  }) => store.lock.synchronized(() async {
+    if (rows.isEmpty ||
+        rows.length > 7 ||
+        rows.map((r) => r.day).toSet().length != rows.length) {
+      throw const FormatException('Choose distinct weekdays for this class.');
+    }
+    for (final row in rows) {
+      _validateClass(
+        day: row.day,
+        startMin: row.startMin,
+        endMin: row.endMin,
+        title: row.title,
+        kind: row.kind,
+        weeks: row.weeks,
+      );
+      requiredText(row.title, 'Class name', 80);
+    }
+    final ids = <String>[];
+    await store.db.transaction((tx) async {
+      if ((await tx.query(
+        'timetable_terms',
+        where: 'id=?',
+        whereArgs: [termId],
+      )).isEmpty) {
+        throw const FormatException('That term no longer exists.');
+      }
+      var sort = Sqflite.firstIntValue(
+        await tx.rawQuery(
+          'SELECT COALESCE(MAX(sort),-1)+1 FROM timetable_classes WHERE termId=?',
+          [termId],
+        ),
+      )!;
+      for (final row in rows) {
+        final id = uuid.v4();
+        await tx.insert('timetable_classes', {
+          'id': id,
+          'termId': termId,
+          'subjectId': null,
+          'title': row.title.trim(),
+          'room': limited(row.room.trim(), 40),
+          'teacher': limited(row.teacher.trim(), 60),
+          'day': row.day,
+          'startMin': row.startMin,
+          'endMin': row.endMin,
+          'kind': row.kind,
+          'weeks': row.weeks,
+          'sort': sort++,
+        });
+        ids.add(id);
+      }
+    });
+    store.changed(domain: StoreChangeDomain.timetable);
+    return ids;
+  });
+
   Future<void> deleteClass(String id) => store.lock.synchronized(() async {
-    await store.db.delete(
-      'timetable_classes',
-      where: 'id=?',
-      whereArgs: [id],
-    );
-    store.changed();
+    await store.db.delete('timetable_classes', where: 'id=?', whereArgs: [id]);
+    store.changed(domain: StoreChangeDomain.timetable);
   });
 
   Future<void> setOverride({
     required String classId,
-    required int day,
+    required int epochDay,
     required String action,
     String? room,
     int? startMin,
@@ -368,8 +416,9 @@ class TimetableRepository {
     if (action != 'cancel' && action != 'move') {
       throw const FormatException('Choose cancel or move.');
     }
-    if (day < 1 || day > 7) {
-      throw const FormatException('Choose a day between Monday and Sunday.');
+    final date = epochDay;
+    if (date < -25567 || date > 2932896) {
+      throw const FormatException('Choose a supported calendar date.');
     }
     if (action == 'move') {
       if (startMin == null || endMin == null) {
@@ -384,29 +433,47 @@ class TimetableRepository {
     )).isEmpty) {
       throw const FormatException('That class no longer exists.');
     }
+    final classRows = await store.db.query(
+      'timetable_classes',
+      where: 'id=?',
+      whereArgs: [classId],
+    );
+    final entry = TimetableClass(classRows.single);
+    final term = await _term(entry.termId);
+    final actual = term == null
+        ? <TimetableOccurrence>[]
+        : timetableOccurrences(
+            term: term,
+            classes: [entry],
+            breaks: await breaks(termId: entry.termId),
+            overrides: const [],
+            fromDay: date,
+            toDay: date,
+          );
+    if (actual.isEmpty) {
+      throw const FormatException('That class does not occur on this date.');
+    }
     await store.db.insert('timetable_overrides', {
       'id': uuid.v4(),
       'classId': classId,
-      'day': day,
+      'day': date,
       'action': action,
       'room': room,
       'startMin': startMin,
       'endMin': endMin,
     }, conflictAlgorithm: ConflictAlgorithm.replace);
-    store.changed();
+    store.changed(domain: StoreChangeDomain.timetable);
   });
 
-  Future<void> clearOverride({
-    required String classId,
-    required int day,
-  }) => store.lock.synchronized(() async {
-    await store.db.delete(
-      'timetable_overrides',
-      where: 'classId=? AND day=?',
-      whereArgs: [classId, day],
-    );
-    store.changed();
-  });
+  Future<void> clearOverride({required String classId, required int day}) =>
+      store.lock.synchronized(() async {
+        await store.db.delete(
+          'timetable_overrides',
+          where: 'classId=? AND day=?',
+          whereArgs: [classId, day],
+        );
+        store.changed(domain: StoreChangeDomain.timetable);
+      });
 
   Future<String> addBreak({
     required String termId,
@@ -432,13 +499,13 @@ class TimetableRepository {
       'toDay': toDay,
       'label': limited(label.trim(), 60),
     });
-    store.changed();
+    store.changed(domain: StoreChangeDomain.timetable);
     return id;
   });
 
   Future<void> removeBreak(String id) => store.lock.synchronized(() async {
     await store.db.delete('timetable_breaks', where: 'id=?', whereArgs: [id]);
-    store.changed();
+    store.changed(domain: StoreChangeDomain.timetable);
   });
 
   /// Imports parsed rows as the classes of [termName], replacing any existing
@@ -493,11 +560,7 @@ class TimetableRepository {
         resolvedId = existing.first['id'] as String;
         await tx.update(
           'timetable_terms',
-          {
-            'startDay': startDay,
-            'endDay': endDay,
-            'active': 1,
-          },
+          {'startDay': startDay, 'endDay': endDay, 'active': 1},
           where: 'id=?',
           whereArgs: [resolvedId],
         );
@@ -531,7 +594,7 @@ class TimetableRepository {
         });
       }
     });
-    store.changed();
+    store.changed(domain: StoreChangeDomain.timetable);
     return TimetableImportSummary(
       termId: resolvedId,
       classes: rows.length,
@@ -546,7 +609,7 @@ class TimetableRepository {
       await tx.delete('timetable_classes');
       await tx.delete('timetable_terms');
     });
-    store.changed();
+    store.changed(domain: StoreChangeDomain.timetable);
   });
 
   /// Finds a subject by normalized title (empty semester) or creates one.

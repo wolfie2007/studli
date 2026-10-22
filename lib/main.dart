@@ -54,7 +54,11 @@ class _StudyLibraryBootstrapState extends State<StudyLibraryBootstrap> {
     try {
       final s = await LibraryStore.open();
       final idx = LibraryIndexer(s, startupDeferred: true);
-      if (!mounted) return;
+      if (!mounted) {
+        await idx.shutdown();
+        await s.close();
+        return;
+      }
       setState(() {
         store = s;
         indexer = idx;
@@ -63,6 +67,17 @@ class _StudyLibraryBootstrapState extends State<StudyLibraryBootstrap> {
     } catch (e) {
       if (mounted) setState(() => error = e);
     }
+  }
+
+  @override
+  void dispose() {
+    final ownedIndexer = indexer;
+    final ownedStore = store;
+    unawaited(() async {
+      await ownedIndexer?.shutdown();
+      await ownedStore?.close();
+    }());
+    super.dispose();
   }
 
   @override
@@ -122,8 +137,9 @@ class _StudyLibraryAppState extends State<StudyLibraryApp> {
     if (launchBrightness == brightness) return;
     launchBrightness = brightness;
     unawaited(
-      PlatformBridge.setLaunchTheme(dark: brightness == Brightness.dark)
-          .catchError((_) {}),
+      PlatformBridge.setLaunchTheme(
+        dark: brightness == Brightness.dark,
+      ).catchError((_) {}),
     );
   }
 
@@ -202,34 +218,29 @@ class _StudyLibraryAppState extends State<StudyLibraryApp> {
     builder: (context, child) {
       // The launch window is painted before Flutter runs, so it follows the
       // appearance the app itself is in (V9).
-      syncLaunchTheme(
-        switch (theme) {
-          'light' => Brightness.light,
-          'dark' => Brightness.dark,
-          _ => MediaQuery.platformBrightnessOf(context),
-        },
-      );
+      syncLaunchTheme(switch (theme) {
+        'light' => Brightness.light,
+        'dark' => Brightness.dark,
+        _ => MediaQuery.platformBrightnessOf(context),
+      });
       return MotionScope(
         lite: lite,
         haptics: haptics,
         child: MediaQuery(
           data: MediaQuery.of(context).copyWith(
             disableAnimations:
-                MediaQuery.disableAnimationsOf(context) ||
-                motion == 'reduced',
+                MediaQuery.disableAnimationsOf(context) || motion == 'reduced',
           ),
           child: AnnotatedRegion<SystemUiOverlayStyle>(
             value: SystemUiOverlayStyle(
               statusBarColor: Colors.transparent,
-              statusBarIconBrightness: Theme.of(
-                context,
-              ).brightness == Brightness.dark
+              statusBarIconBrightness:
+                  Theme.of(context).brightness == Brightness.dark
                   ? Brightness.light
                   : Brightness.dark,
               systemNavigationBarColor: Theme.of(context).colorScheme.surface,
-              systemNavigationBarIconBrightness: Theme.of(
-                context,
-              ).brightness == Brightness.dark
+              systemNavigationBarIconBrightness:
+                  Theme.of(context).brightness == Brightness.dark
                   ? Brightness.light
                   : Brightness.dark,
               systemNavigationBarContrastEnforced: false,

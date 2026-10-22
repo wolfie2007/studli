@@ -30,7 +30,7 @@ const defaultWidgetLabels = <String, String>{
   'fileUnavailable': 'File unavailable',
   'fileUnavailableHint': 'Tap to open your Library',
   'noFavorites': 'No favorites yet',
-  'noFavoritesHint': 'Star a subject to put it here',
+  'noFavoritesHint': 'Star a material to put it here',
   'searchEverything': 'Search everything',
   'search': 'Search',
   'newNote': 'New note',
@@ -55,6 +55,8 @@ String bookCoverToColorId(String? cover) {
 Map<String, dynamic> buildWidgetSnapshotData({
   required List<Exam> exams,
   required List<TimetableClass> classes,
+  List<TimetableOccurrence>? datedOccurrences,
+  List<Map<String, dynamic>>? starredMaterials,
   List<TimetableOverride> overrides = const [],
   required List<Map<String, dynamic>> recentMaterials,
   required Map<String, String> subjectNames,
@@ -77,7 +79,9 @@ Map<String, dynamic> buildWidgetSnapshotData({
 
   // 2. Classes: weekly pattern capped at 60
   final mappedClasses = classes.take(60).map((c) {
-    final sName = c.subjectId != null ? (subjectNames[c.subjectId] ?? c.title) : c.title;
+    final sName = c.subjectId != null
+        ? (subjectNames[c.subjectId] ?? c.title)
+        : c.title;
     return <String, dynamic>{
       'subjectId': ?c.subjectId,
       'subject': sName,
@@ -95,13 +99,17 @@ Map<String, dynamic> buildWidgetSnapshotData({
     final c = classById[o.classId];
     if (c == null) continue;
     final overrideDate = timetableDate(o.day);
-    final diffDays = overrideDate.difference(DateTime(currentTime.year, currentTime.month, currentTime.day)).inDays;
+    final diffDays = overrideDate
+        .difference(
+          DateTime(currentTime.year, currentTime.month, currentTime.day),
+        )
+        .inDays;
     if (diffDays >= 0 && diffDays <= 14) {
       exceptions.add({
         'date': overrideDate.toIso8601String().substring(0, 10),
         'weekday': timetableWeekday(o.day),
         'start': timetableMinutesLabel(o.startMin ?? c.startMin),
-        'cancelled': o.action == 'cancelled',
+        'cancelled': o.action == 'cancel',
       });
     }
   }
@@ -113,7 +121,8 @@ Map<String, dynamic> buildWidgetSnapshotData({
     final subName = subId != null ? (subjectNames[subId] ?? '') : '';
     final subCover = subId != null ? subjectCovers[subId] : null;
     mappedRecent.add({
-      'fileId': m['fileId'] ?? m['id'] ?? '',
+      'fileId': m['id'] ?? m['fileId'] ?? '',
+      'type': m['type'] ?? 'pdf',
       'subjectId': ?subId,
       'title': m['title'] ?? '',
       'subject': subName,
@@ -136,21 +145,64 @@ Map<String, dynamic> buildWidgetSnapshotData({
   }
 
   return {
-    'v': 1,
+    'v': datedOccurrences == null ? 1 : 2,
+    if (datedOccurrences != null) ...{
+      'generatedAt': DateTime(
+        currentTime.year,
+        currentTime.month,
+        currentTime.day,
+      ).millisecondsSinceEpoch,
+      'validThrough': DateTime(
+        currentTime.year,
+        currentTime.month,
+        currentTime.day + 32,
+      ).millisecondsSinceEpoch,
+      'timezone': currentTime.timeZoneName,
+      'occurrences': [
+        for (final occurrence in datedOccurrences.where((o) => !o.cancelled))
+          {
+            'id': '${occurrence.entry.id}#${occurrence.day}',
+            'classId': occurrence.entry.id,
+            'date': timetableDate(
+              occurrence.day,
+            ).toIso8601String().substring(0, 10),
+            'subjectId': ?occurrence.entry.subjectId,
+            'subject': occurrence.entry.title,
+            'room': occurrence.room,
+            'start': occurrence.startLabel,
+            'end': occurrence.endLabel,
+          },
+      ],
+    },
     'locale': locale,
     'labels': labels ?? defaultWidgetLabels,
     'exams': cappedExams,
     'classes': mappedClasses,
-    'classExceptions': exceptions,
+    // Dated rows already apply class-specific changes. Legacy time-only
+    // exceptions would also cancel an unrelated class at the same start time.
+    'classExceptions': datedOccurrences == null ? exceptions : [],
     'recent': mappedRecent,
-    'favorites': mappedFavorites,
+    'favorites': starredMaterials == null
+        ? mappedFavorites
+        : [
+            for (final m in starredMaterials.take(4))
+              {
+                'id': m['id'],
+                'type': 'material',
+                'title': m['title'],
+                'count': 1,
+                'colorId': bookCoverToColorId(subjectCovers[m['subjectId']]),
+              },
+          ],
   };
 }
 
 /// Builds the snapshot from the live LibraryStore.
-Future<Map<String, dynamic>> buildWidgetSnapshot(LibraryStore store) async {
+Future<Map<String, dynamic>> buildWidgetSnapshot(
+  LibraryStore store,
+) => store.lock.synchronized(() async {
   // Query subjects
-  final subjects = await store.subjects();
+  final subjects = (await store.db.query('subjects')).map(Subject.new).toList();
   final subjectNames = {for (final s in subjects) s.id: s.name};
   final subjectCovers = {for (final s in subjects) s.id: s.cover};
 
@@ -165,25 +217,47 @@ Future<Map<String, dynamic>> buildWidgetSnapshot(LibraryStore store) async {
       ? await timetableRepo.classes(termId: term.id)
       : <TimetableClass>[];
   final overrides = await timetableRepo.overrides();
-
-  // Query recent materials
-  final recentMaterials = await store.db.query(
-    'materials',
-    where: "state != 'deleted' AND opened IS NOT NULL",
-    orderBy: 'opened DESC',
-    limit: 3,
+  final today = epochDayOf(DateTime.now());
+  final dated = await timetableRepo.occurrences(
+    fromDay: today,
+    toDay: today + 31,
   );
 
+  // Query recent materials
+  final recentRows = await store.db.query(
+    'materials',
+    where:
+        "deletedUntil IS NULL AND opened IS NOT NULL AND (type='note' OR state != 'missing')",
+    orderBy: 'opened DESC',
+  );
+  final recentMaterials = <Map<String, Object?>>[];
+  for (final row in recentRows) {
+    final fileId = row['fileId'] as String?;
+    if (row['type'] == 'note' ||
+        (fileId != null && await store.fileFor(fileId).exists())) {
+      recentMaterials.add(row);
+      if (recentMaterials.length == 3) break;
+    }
+  }
+
   // Query favorite subjects
-  final favoriteSubjects = subjects.take(4).toList();
+  final starred = await store.db.query(
+    'materials',
+    where: 'deletedUntil IS NULL AND favorite=1',
+    orderBy: 'favorited DESC,id',
+    limit: 4,
+  );
+  final favoriteSubjects = <Subject>[];
 
   return buildWidgetSnapshotData(
     exams: exams,
     classes: classes,
     overrides: overrides,
+    datedOccurrences: dated,
+    starredMaterials: starred,
     recentMaterials: recentMaterials,
     subjectNames: subjectNames,
     subjectCovers: subjectCovers,
     favoriteSubjects: favoriteSubjects,
   );
-}
+});

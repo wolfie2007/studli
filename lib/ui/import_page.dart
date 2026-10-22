@@ -1,6 +1,7 @@
 import 'dart:io';
 import 'package:flutter/services.dart';
 import 'package:crypto/crypto.dart';
+import 'package:uuid/uuid.dart';
 import 'package:path/path.dart' as p;
 import 'package:flutter/material.dart';
 import '../core/platform_bridge.dart';
@@ -39,6 +40,7 @@ class _ImportPageState extends State<ImportPage> {
   int expanded = -1, processed = 0, saveTotal = 0;
   int checked = 0, inspectTotal = 0;
   bool reviewing = true, stopInspect = false;
+  Future<void>? inspecting, submission;
   void refresh() {
     if (mounted) setState(() {});
   }
@@ -50,7 +52,7 @@ class _ImportPageState extends State<ImportPage> {
     // The post-import "making text searchable" progress is driven by the
     // indexer's scoped notifier, not the global store broadcast.
     widget.indexer?.progressNotifier.addListener(refresh);
-    inspect();
+    inspecting = inspect();
   }
 
   Future<void> inspect() async {
@@ -65,13 +67,7 @@ class _ImportPageState extends State<ImportPage> {
             .toString();
         // Reused later so the import pass does not hash the same file twice.
         e.hash = hash;
-        final rows = await widget.store.db.query(
-          "materials",
-          where: "hash=? AND deletedUntil IS NULL",
-          whereArgs: [hash],
-          limit: 1,
-        );
-        if (rows.isNotEmpty) e.duplicate = MaterialItem(rows.first);
+        e.duplicate = await widget.store.materialWithHash(hash);
       } catch (_) {
         e.error = "This selection is unavailable. Choose it again.";
         e.selected = false;
@@ -92,9 +88,16 @@ class _ImportPageState extends State<ImportPage> {
   void dispose() {
     widget.store.removeListener(refresh);
     widget.indexer?.progressNotifier.removeListener(refresh);
-    PlatformBridge.clearIncoming(
-      widget.files.map((f) => f.path).where((p) => p.isNotEmpty).toList(),
-    ).catchError((_) {});
+    cancel = true;
+    stopInspect = true;
+    Future.wait([?inspecting, ?submission])
+        .then<void>((_) {})
+        .whenComplete(
+          () => PlatformBridge.clearIncoming(
+            widget.files.map((f) => f.path).where((p) => p.isNotEmpty).toList(),
+          ),
+        )
+        .catchError((_) {});
     prefix.dispose();
     for (final e in entries) {
       e.title.dispose();
@@ -103,101 +106,107 @@ class _ImportPageState extends State<ImportPage> {
     super.dispose();
   }
 
-  Future<void> save() async {
-    final active = entries
-        .where((e) => e.selected && !e.done && !e.skipped)
-        .toList();
-    if (active.isEmpty) {
-      setState(() => error = 'Choose at least one material.');
-      return;
-    }
-    if (active.length > 100 ||
-        active.fold<int>(0, (sum, e) => sum + e.file.size) >
-            1024 * 1024 * 1024) {
-      setState(
-        () => error =
-            'Import up to 100 files or 1 GB at a time. Remove some entries and try again.',
-      );
-      return;
-    }
-    try {
-      final bytes = active.fold<int>(0, (n, e) => n + e.file.size);
-      if (await PlatformBridge.freeSpace(widget.store.root.path) <
-          bytes + 20 * 1024 * 1024) {
-        throw const FormatException(
-          "This import needs more space. Choose smaller files or free some space first.",
-        );
-      }
-    } on MissingPluginException {
-      /* Native storage checks run on Android. */
-    } catch (e) {
-      setState(() => error = readableError(e));
-      return;
-    }
-    for (final e in active) {
-      try {
-        if ((e.subject ?? subject) == null) {
-          throw const FormatException('Choose a subject.');
-        }
-        if (e.file.type == 'image') {
-          requiredText(e.title.text, 'Image title', 80);
-        }
-        if (e.file.size > 250 * 1024 * 1024) {
-          throw const FormatException('This file is larger than 250 MB.');
-        }
-      } catch (ex) {
-        setState(() {
-          expanded = entries.indexOf(e);
-          e.error = readableError(ex);
-          error = 'Review this material before saving.';
-        });
-        return;
-      }
-    }
+  Future<void> save() {
+    if (busy || !mounted) return Future.value();
+    // Own the submission before preflight can yield to a second tap.
     setState(() {
       busy = true;
       cancel = false;
       error = null;
       processed = 0;
-      saveTotal = active.length;
     });
-    for (final e in active) {
-      if (cancel) break;
-      setState(() => e.error = null);
+    final selected = entries
+        .where((e) => e.selected && !e.done && !e.skipped)
+        .map(
+          (e) => (
+            entry: e,
+            file: e.file,
+            subject: e.subject ?? subject,
+            title: e.title.text,
+            details: e.details.text,
+            keep: e.choice == 'keep' || keepDuplicates,
+            replace: e.choice == 'replace',
+            hash: e.hash,
+            operationId: e.operationId,
+          ),
+        )
+        .toList();
+    final lastSubject = subject;
+    return submission = (() async {
       try {
-        final id = await widget.store.importFile(
-          e.file,
-          subjectId: e.subject ?? subject!,
-          title: e.title.text,
-          details: e.details.text,
-          keepDuplicate: e.choice == 'keep' || keepDuplicates,
-          replaceDuplicate: e.choice == 'replace',
-          digest: e.hash,
-        );
+        if (selected.isEmpty) {
+          throw const FormatException('Choose at least one material.');
+        }
+        final bytes = selected.fold<int>(0, (n, e) => n + e.file.size);
+        if (selected.length > 100 || bytes > 1024 * 1024 * 1024) {
+          throw const FormatException(
+            'Import up to 100 files or 1 GB at a time.',
+          );
+        }
+        for (final e in selected) {
+          if (e.subject == null) {
+            throw const FormatException('Choose a subject.');
+          }
+          if (e.file.type == 'image') requiredText(e.title, 'Image title', 80);
+          if (e.file.size > 250 * 1024 * 1024) {
+            throw const FormatException('This file is larger than 250 MB.');
+          }
+        }
+        saveTotal = selected.length;
+        try {
+          if (await PlatformBridge.freeSpace(widget.store.root.path) <
+              bytes + 20 * 1024 * 1024) {
+            throw const FormatException(
+              'This import needs more space. Choose smaller files or free some space first.',
+            );
+          }
+        } on MissingPluginException {
+          // Native storage checks run on Android.
+        }
+        if (!mounted || cancel) return;
+        for (final e in selected) {
+          if (!mounted || cancel) break;
+          setState(() => e.entry.error = null);
+          try {
+            final id = await widget.store.importFile(
+              e.file,
+              subjectId: e.subject!,
+              title: e.title,
+              details: e.details,
+              keepDuplicate: e.keep,
+              replaceDuplicate: e.replace,
+              digest: e.hash,
+              operationId: e.operationId,
+            );
+            // Record committed work even if navigation removed this route.
+            e.entry.done = id != null;
+            e.entry.id = id;
+            e.entry.skipped = id == null;
+          } catch (ex) {
+            e.entry.error = readableError(ex);
+          }
+          processed++;
+          if (mounted) setState(() {});
+        }
+        if (lastSubject != null) {
+          await widget.store.setSetting('lastSubject', lastSubject);
+        }
+        if (mounted) widget.onSaved();
         if (mounted) {
-          setState(() {
-            e.done = id != null;
-            e.id = id;
-            e.skipped = id == null;
-          });
+          final saved = entries.where((e) => e.done).length;
+          final skipped = entries.where((e) => e.skipped).length;
+          final failed = entries.where((e) => e.error != null).length;
+          feedback(
+            context,
+            '$saved saved offline · $skipped duplicates skipped · $failed failed${cancel ? ' · Canceled remaining' : ''}.',
+          );
         }
       } catch (ex) {
-        if (mounted) setState(() => e.error = readableError(ex));
+        if (mounted) setState(() => error = readableError(ex));
+      } finally {
+        if (mounted) setState(() => busy = false);
       }
-      if (mounted) setState(() => processed++);
-    }
-    if (subject != null) await widget.store.setSetting('lastSubject', subject);
-    widget.onSaved();
-    if (mounted) setState(() => busy = false);
-    final saved = entries.where((e) => e.done).length,
-        skipped = entries.where((e) => e.skipped).length,
-        failed = entries.where((e) => e.error != null).length;
-    if (mounted) {
-      feedback(
-        context,
-        '$saved saved offline · $skipped duplicates skipped · $failed failed${cancel ? ' · Canceled remaining' : ''}.',
-      );
-    }
+    })();
   }
 
   Future<void> back() async {
@@ -357,7 +366,10 @@ class _ImportPageState extends State<ImportPage> {
                 ),
               if (entries.any((e) => e.done))
                 FutureBuilder<List<MaterialItem>>(
-                  future: widget.store.materials(limit: 100000, verifyFiles: false),
+                  future: widget.store.materials(
+                    limit: 100000,
+                    verifyFiles: false,
+                  ),
                   builder: (context, s) {
                     final saved = (s.data ?? [])
                         .where((m) => entries.any((e) => e.id == m.id))
@@ -488,8 +500,8 @@ class _ImportPageState extends State<ImportPage> {
                       height: 24,
                       child: CircularProgressIndicator(
                         value: saveTotal == 0 ? 0 : processed / saveTotal,
-                        semanticsLabel: 'Saving files',
-                        semanticsValue: '$processed of $saveTotal',
+                        semanticsLabel:
+                            '$processed of $saveTotal materials imported',
                       ),
                     ),
                   ),
@@ -780,6 +792,7 @@ class _DiscardImportDialog extends StatelessWidget {
 }
 
 class _Entry {
+  final String operationId = const Uuid().v4();
   final IncomingFile file;
   final title = TextEditingController(), details = TextEditingController();
   String? subject, error;

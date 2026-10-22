@@ -4,7 +4,7 @@ import '../../ui/motion.dart';
 
 /// A minimal, peak-craft tactile time picker for Studli class scheduling.
 ///
-/// Supports 12-hour hours, 5-minute interval minutes, AM/PM toggle,
+/// Supports 12-hour hours, exact single-minute selection, AM/PM toggle,
 /// quick-duration shortcuts (+50m, +80m, +1h30m, +2h), and tactile haptics.
 class StudliTimePicker extends StatefulWidget {
   final int initialMinutes;
@@ -31,7 +31,7 @@ class _StudliTimePickerState extends State<StudliTimePicker> {
   late FixedExtentScrollController _hourController;
   late FixedExtentScrollController _minuteController;
 
-  static const List<int> _minutes = [0, 5, 10, 15, 20, 25, 30, 35, 40, 45, 50, 55];
+  static final List<int> _minutes = List<int>.generate(60, (i) => i);
 
   @override
   void initState() {
@@ -64,7 +64,9 @@ class _StudliTimePickerState extends State<StudliTimePicker> {
   }
 
   int get _computedTotalMinutes {
-    final h24 = _isPm ? (_hour12 == 12 ? 12 : _hour12 + 12) : (_hour12 == 12 ? 0 : _hour12);
+    final h24 = _isPm
+        ? (_hour12 == 12 ? 12 : _hour12 + 12)
+        : (_hour12 == 12 ? 0 : _hour12);
     return (h24 * 60 + _minute).clamp(0, 1439);
   }
 
@@ -79,10 +81,12 @@ class _StudliTimePickerState extends State<StudliTimePicker> {
       _initTime(widget.initialMinutes);
       final targetHourIdx = _hour12 - 1;
       final targetMinIdx = _closestMinuteIndex(_minute);
-      if (_hourController.hasClients && _hourController.selectedItem != targetHourIdx) {
+      if (_hourController.hasClients &&
+          _hourController.selectedItem != targetHourIdx) {
         _hourController.jumpToItem(targetHourIdx);
       }
-      if (_minuteController.hasClients && _minuteController.selectedItem != targetMinIdx) {
+      if (_minuteController.hasClients &&
+          _minuteController.selectedItem != targetMinIdx) {
         _minuteController.jumpToItem(targetMinIdx);
       }
     }
@@ -98,7 +102,9 @@ class _StudliTimePickerState extends State<StudliTimePicker> {
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
-    final surface = theme.colorScheme.surfaceContainerHighest.withValues(alpha: 0.5);
+    final surface = theme.colorScheme.surfaceContainerHighest.withValues(
+      alpha: 0.5,
+    );
 
     return Column(
       mainAxisSize: MainAxisSize.min,
@@ -114,17 +120,25 @@ class _StudliTimePickerState extends State<StudliTimePicker> {
                 InkWell(
                   onTap: () {
                     Haptics.select(context);
-                    final newEnd = (widget.relativeStartMinutes! + dur).clamp(0, 1439);
+                    final newEnd = (widget.relativeStartMinutes! + dur).clamp(
+                      0,
+                      1439,
+                    );
                     widget.onDurationSelected?.call(newEnd);
                   },
                   borderRadius: BorderRadius.circular(12),
                   child: Container(
-                    padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 10,
+                      vertical: 5,
+                    ),
                     decoration: BoxDecoration(
                       color: surface,
                       borderRadius: BorderRadius.circular(12),
                       border: Border.all(
-                        color: theme.colorScheme.outlineVariant.withValues(alpha: 0.3),
+                        color: theme.colorScheme.outlineVariant.withValues(
+                          alpha: 0.3,
+                        ),
                       ),
                     ),
                     child: Text(
@@ -133,7 +147,10 @@ class _StudliTimePickerState extends State<StudliTimePicker> {
                           : dur >= 60
                           ? '+${dur ~/ 60}h ${dur % 60}m'
                           : '+$dur min',
-                      style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w600),
+                      style: const TextStyle(
+                        fontSize: 12,
+                        fontWeight: FontWeight.w600,
+                      ),
                     ),
                   ),
                 ),
@@ -202,10 +219,14 @@ class _StudliTimePickerState extends State<StudliTimePicker> {
                               '$h',
                               style: TextStyle(
                                 fontSize: isSelected ? 20 : 16,
-                                fontWeight: isSelected ? FontWeight.w700 : FontWeight.w400,
+                                fontWeight: isSelected
+                                    ? FontWeight.w700
+                                    : FontWeight.w400,
                                 color: isSelected
                                     ? theme.colorScheme.onSurface
-                                    : theme.colorScheme.onSurface.withValues(alpha: 0.38),
+                                    : theme.colorScheme.onSurface.withValues(
+                                        alpha: 0.38,
+                                      ),
                               ),
                             ),
                           );
@@ -249,10 +270,14 @@ class _StudliTimePickerState extends State<StudliTimePicker> {
                               m.toString().padLeft(2, '0'),
                               style: TextStyle(
                                 fontSize: isSelected ? 20 : 16,
-                                fontWeight: isSelected ? FontWeight.w700 : FontWeight.w400,
+                                fontWeight: isSelected
+                                    ? FontWeight.w700
+                                    : FontWeight.w400,
                                 color: isSelected
                                     ? theme.colorScheme.onSurface
-                                    : theme.colorScheme.onSurface.withValues(alpha: 0.38),
+                                    : theme.colorScheme.onSurface.withValues(
+                                        alpha: 0.38,
+                                      ),
                               ),
                             ),
                           );
@@ -267,7 +292,8 @@ class _StudliTimePickerState extends State<StudliTimePicker> {
                   Container(
                     height: 34,
                     decoration: BoxDecoration(
-                      color: theme.colorScheme.surfaceContainerHighest.withValues(alpha: 0.8),
+                      color: theme.colorScheme.surfaceContainerHighest
+                          .withValues(alpha: 0.8),
                       borderRadius: BorderRadius.circular(10),
                     ),
                     padding: const EdgeInsets.all(2),

@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import '../core/library_store.dart';
 import '../core/models.dart';
 import '../core/platform_bridge.dart';
+import '../core/note_span_edit.dart';
 import 'design.dart';
 import 'motion_image_viewer.dart';
 import 'subject_forms.dart';
@@ -30,22 +31,13 @@ class NoteTextController extends TextEditingController {
       oldEnd--;
       newEnd--;
     }
-    final delta = newEnd - oldEnd;
-    spans = spans
-        .map((s) {
-          final a = s['start'] as int, b = s['end'] as int;
-          return {
-            ...s,
-            'start': a >= oldEnd ? a + delta : a.clamp(0, next.length),
-            'end': b >= oldEnd
-                ? b + delta
-                : b > start
-                ? newEnd
-                : b,
-          };
-        })
-        .where((s) => (s['end'] as int) > (s['start'] as int))
-        .toList();
+    spans = transformNoteSpans(
+      spans,
+      start: start,
+      oldEnd: oldEnd,
+      newEnd: newEnd,
+      textLength: next.length,
+    );
     previous = next;
   }
 
@@ -357,18 +349,20 @@ class _NoteEditorPageState extends State<NoteEditorPage>
   /// shadowing the saved one when the editor is reopened (M6).
   bool get empty => body.text.trim().isEmpty && attachments.isEmpty;
 
-  Future<void> persistDraft() => widget.store.lock.synchronized(() async {
-    if (empty) {
-      await widget.store.removeValue(draftKey);
-      return;
-    }
-    await widget.store.putValue(draftKey, {
+  Future<void> persistDraft() async {
+    final snapshot = {
       'title': title.text,
       'body': body.text,
       'subjectId': subject,
       'document': document,
-    });
-  });
+    };
+    if (empty) {
+      await widget.store.removeValue(draftKey);
+      return;
+    }
+    await widget.store.putValue(draftKey, snapshot);
+  }
+
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
     if (state != AppLifecycleState.resumed && dirty) persistDraft();
@@ -470,7 +464,9 @@ class _NoteEditorPageState extends State<NoteEditorPage>
     }
     if (empty) {
       if (widget.item == null) {
-        setState(() => error = 'Write something or add an image before saving.');
+        setState(
+          () => error = 'Write something or add an image before saving.',
+        );
         return;
       }
       final messenger = ScaffoldMessenger.of(context);
@@ -792,11 +788,9 @@ class _NoteEditorPageState extends State<NoteEditorPage>
     if (hash != null && _attachmentItemCache.containsKey(hash)) {
       return _attachmentItemCache[hash];
     }
-    final rows = await widget.store.db.rawQuery(
-      'SELECT m.*,s.name AS subjectName FROM materials m JOIN subjects s ON s.id=m.subjectId WHERE m.hash=? AND m.type=\'image\' AND m.deletedUntil IS NULL LIMIT 1',
-      [a['hash']],
-    );
-    final item = rows.isEmpty ? null : MaterialItem(rows.first);
+    final item = hash == null
+        ? null
+        : await widget.store.materialWithHash(hash, type: 'image');
     if (hash != null) _attachmentItemCache[hash] = item;
     return item;
   }
@@ -1301,7 +1295,8 @@ class _NoteEditorPageState extends State<NoteEditorPage>
             ),
           ),
         ],
-      ),      body: !loaded
+      ),
+      body: !loaded
           ? const Center(
               child: DelayedLoader(child: CircularProgressIndicator()),
             )

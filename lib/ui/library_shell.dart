@@ -129,6 +129,7 @@ class _LibraryShellState extends State<LibraryShell>
       _indexStatusLoading = false;
     }
   }
+
   final libraryChrome = <Route<dynamic>, _LibraryChrome>{};
   final savedSubjectId = RestorableStringN(null);
   final savedSubjectScroll = RestorableDouble(0);
@@ -345,6 +346,7 @@ class _LibraryShellState extends State<LibraryShell>
 
   @override
   void dispose() {
+    WidgetSync.unbind(widget.store);
     pager.dispose();
     pagerLocked.dispose();
     for (final controller in tabScrollControllers) {
@@ -372,7 +374,11 @@ class _LibraryShellState extends State<LibraryShell>
     if (state == AppLifecycleState.paused) {
       WidgetSync.flush();
     } else if (state == AppLifecycleState.resumed) {
-      syncReminders();
+      unawaited(
+        widget.store.refreshSettings().then((_) {
+          if (mounted) syncReminders();
+        }),
+      );
     }
   }
 
@@ -1564,9 +1570,7 @@ class _LibraryHomeState extends State<LibraryHome>
           );
         },
         key: const PageStorageKey('library'),
-        padding: EdgeInsets.only(
-          bottom: listBottomPadding(context),
-        ),
+        padding: EdgeInsets.only(bottom: listBottomPadding(context)),
         header: Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
@@ -1584,6 +1588,7 @@ class _LibraryHomeState extends State<LibraryHome>
             ),
             SearchEntry('Search everything', onTap: () => onNavigate?.call(1)),
             ContinueCard(store: store, indexer: indexer),
+            ClassroomLibraryShortcut(store: store, indexer: indexer),
             TimetableStrip(store: store),
             if (snapshot.hasError)
               EmptyState.failed(
@@ -1811,8 +1816,7 @@ class _AllSubjectsPageState extends State<AllSubjectsPage> {
           SketchButton(
             Sketch.add,
             label: 'Add to your library',
-            onPressed: () =>
-                addChoice(context, widget.store, widget.indexer),
+            onPressed: () => addChoice(context, widget.store, widget.indexer),
           ),
           const SizedBox(width: 12),
         ],
@@ -1853,50 +1857,50 @@ class _AllSubjectsPageState extends State<AllSubjectsPage> {
               onChanged: (v) => setState(() {}),
             ),
           ),
-            FutureBuilder<List<Subject>>(
-              future: subjects,
-              builder: (context, snapshot) {
-                if (snapshot.hasError) {
-                  return EmptyState.failed(
-                    title: 'Your shelf needs another try.',
-                    body: readableError(snapshot.error!),
-                  );
-                }
-                if (!snapshot.hasData) {
-                  return const Padding(
-                    padding: EdgeInsets.all(24),
-                    child: DelayedLoader(),
-                  );
-                }
-                final all = snapshot.data!;
-                if (all.isEmpty) {
-                  return EmptyState.notYet(
-                    title: 'No subjects yet.',
-                    body:
-                        'Subjects are the shelves your files live on. Make one to start.',
-                    action: PressScale(
-                      child: FilledButton(
-                        onPressed: () async {
-                          await editSubject(context, widget.store);
-                          reload();
-                        },
-                        child: const Text('Create a subject'),
-                      ),
+          FutureBuilder<List<Subject>>(
+            future: subjects,
+            builder: (context, snapshot) {
+              if (snapshot.hasError) {
+                return EmptyState.failed(
+                  title: 'Your shelf needs another try.',
+                  body: readableError(snapshot.error!),
+                );
+              }
+              if (!snapshot.hasData) {
+                return const Padding(
+                  padding: EdgeInsets.all(24),
+                  child: DelayedLoader(),
+                );
+              }
+              final all = snapshot.data!;
+              if (all.isEmpty) {
+                return EmptyState.notYet(
+                  title: 'No subjects yet.',
+                  body:
+                      'Subjects are the shelves your files live on. Make one to start.',
+                  action: PressScale(
+                    child: FilledButton(
+                      onPressed: () async {
+                        await editSubject(context, widget.store);
+                        reload();
+                      },
+                      child: const Text('Create a subject'),
                     ),
-                  );
-                }
-                final matches = all
-                    .where((s) => normalize(s.name).contains(needle))
-                    .toList();
-                if (matches.isEmpty) {
-                  return EmptyState.noMatch(
-                    query: query.text.trim(),
-                    noun: 'subject',
-                    body:
-                        'Try a shorter word, or clear the search to see the whole shelf.',
-                    onReset: clearQuery,
-                  );
-                }
+                  ),
+                );
+              }
+              final matches = all
+                  .where((s) => normalize(s.name).contains(needle))
+                  .toList();
+              if (matches.isEmpty) {
+                return EmptyState.noMatch(
+                  query: query.text.trim(),
+                  noun: 'subject',
+                  body:
+                      'Try a shorter word, or clear the search to see the whole shelf.',
+                  onReset: clearQuery,
+                );
+              }
               return Padding(
                 padding: const EdgeInsets.all(24),
                 child: Column(
@@ -2178,7 +2182,8 @@ class _MaterialsListState extends State<MaterialsList> {
       favorites: widget.favorites,
       type: type,
       sort: sort,
-      limit: limit,
+      limit: limit + 1,
+      titleQuery: widget.favorites ? favoritesSearch.text : '',
       verifyFiles: false,
     );
   }
@@ -2208,6 +2213,7 @@ class _MaterialsListState extends State<MaterialsList> {
           : selected.add(item.id),
     );
   }
+
   final collapse = ValueNotifier(0.0);
   final appeared = <String>{};
   final removingFavorites = <String>{};
@@ -2224,6 +2230,7 @@ class _MaterialsListState extends State<MaterialsList> {
     onStar: () => bulk('star'),
     onDelete: () => bulk('delete'),
   );
+
   /// The Favorites search field. A controller, so the empty state can put
   /// every favorite back without a page reload (U3).
   final favoritesSearch = TextEditingController();
@@ -2350,6 +2357,7 @@ class _MaterialsListState extends State<MaterialsList> {
     await widget.store.setSetting('sort:${widget.subject?.id}', sort);
     if (mounted) {
       setState(() {
+        limit = 60;
         materialsFuture = loadMaterials();
       });
     }
@@ -2458,15 +2466,18 @@ class _MaterialsListState extends State<MaterialsList> {
         key: const ValueKey('materials-empty'),
         query: needle,
         body: 'Try another word, or clear the search to see every favorite.',
-        onReset: () => setState(() => favoritesSearch.clear()),
+        onReset: () => setState(() {
+          favoritesSearch.clear();
+          limit = 60;
+          materialsFuture = loadMaterials();
+        }),
       );
     }
     if (type != null) {
       return EmptyState(
         key: const ValueKey('materials-empty'),
         title: 'No ${_typeName(type!)} in your favorites.',
-        body:
-            'They are still saved - the type filter is what is hiding them.',
+        body: 'They are still saved - the type filter is what is hiding them.',
         reason: EmptyReason.nothingMatched,
         icon: Sketch.heart,
         onReset: () => setState(() {
@@ -2507,13 +2518,8 @@ class _MaterialsListState extends State<MaterialsList> {
             });
           }
         }
-        final items = (snapshot.data ?? [])
-            .where(
-              (m) => normalize(m.title).contains(
-                normalize(favoritesSearch.text.trim()),
-              ),
-            )
-            .toList();
+        final hasMore = (snapshot.data?.length ?? 0) > limit;
+        final items = (snapshot.data ?? []).take(limit).toList();
         if (widget.favorites) {
           final order = {
             for (final (index, item) in items.indexed) item.id: index,
@@ -2569,10 +2575,15 @@ class _MaterialsListState extends State<MaterialsList> {
                             icon: const AppIcon(AppIcons.close, size: 20),
                             onPressed: () => setState(() {
                               favoritesSearch.clear();
+                              limit = 60;
+                              materialsFuture = loadMaterials();
                             }),
                           ),
                   ),
-                  onChanged: (v) => setState(() {}),
+                  onChanged: (v) => setState(() {
+                    limit = 60;
+                    materialsFuture = loadMaterials();
+                  }),
                 ),
               )
             else
@@ -2600,6 +2611,7 @@ class _MaterialsListState extends State<MaterialsList> {
               value: type,
               onChanged: (v) => setState(() {
                 type = v;
+                limit = 60;
                 appeared.clear();
                 materialsFuture = loadMaterials();
               }),
@@ -2683,7 +2695,7 @@ class _MaterialsListState extends State<MaterialsList> {
                             widget.onAdd(subjectId: widget.subject?.id),
                       ),
             ],
-            if (items.length == limit)
+            if (hasMore)
               PressScale(
                 child: TextButton(
                   onPressed: () => setState(() {

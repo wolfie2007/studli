@@ -1,0 +1,55 @@
+name: Android verification
+on:
+  push:
+  pull_request:
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: subosito/flutter-action@v2
+        with:
+          flutter-version: '3.47.7'
+          channel: stable
+          cache: true
+      - name: Use the configured Java 17 for Flutter Android builds
+        shell: pwsh
+        run: flutter config --jdk-dir "$env:JAVA_HOME"
+      - run: flutter pub get --enforce-lockfile
+      - run: flutter analyze
+      - run: flutter test --coverage
+      - name: Native tests and dependency inventory
+        working-directory: android
+        run: ./gradlew.bat :app:testDebugUnitTest :app:dependencies --configuration debugRuntimeClasspath
+      - run: flutter build apk --debug --no-pub
+      - name: Production signing must fail without credentials
+        shell: pwsh
+        run: |
+          Push-Location android
+          try {
+            ./gradlew.bat :app:bundleRelease --dry-run
+            if ($LASTEXITCODE -eq 0) { throw 'Unsigned production release was accepted.' }
+            $global:LASTEXITCODE = 0
+          } finally { Pop-Location }
+      - name: Dependency update report
+        run: flutter pub outdated --json
+      - name: Hosted Pub dependency advisory report
+        shell: pwsh
+        run: ./scripts/check_dependency_advisories.ps1
+      - name: Retain diagnostics and merged manifests
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: android-verification
+          path: |
+            coverage/lcov.info
+            build/app/reports/
+            build/app/test-results/
+            build/app/intermediates/merged_manifests/
+            build/diagnostics/

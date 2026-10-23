@@ -6,6 +6,7 @@ import '../core/platform_bridge.dart';
 import 'design.dart';
 import 'subject_forms.dart';
 import 'import_page.dart';
+import 'widgets_page.dart';
 
 class OnboardingPage extends StatefulWidget {
   final LibraryStore store;
@@ -300,11 +301,24 @@ class _OnboardingPageState extends State<OnboardingPage> {
         ),
       ),
       Center(
-        child: PressScale(
-          child: TextButton(
-            onPressed: widget.onRestore,
-            child: const Text('Restore a saved library'),
-          ),
+        child: Column(
+          children: [
+            PressScale(
+              child: TextButton(
+                onPressed: widget.onRestore,
+                child: const Text('Restore a saved library'),
+              ),
+            ),
+            PressScale(
+              child: TextButton(
+                onPressed: () => Navigator.push(
+                  context,
+                  MaterialPageRoute(builder: (_) => const WidgetsPage()),
+                ),
+                child: const Text('See widgets'),
+              ),
+            ),
+          ],
         ),
       ),
     ],

@@ -1,4 +1,4 @@
-<?xml version="1.0" encoding="utf-8"?>
+﻿<?xml version="1.0" encoding="utf-8"?>
 <LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
     android:id="@android:id/background"
     android:layout_width="match_parent"
@@ -38,7 +38,7 @@
             android:textSize="15sp"
             android:fontFamily="@font/satoshi_bold" />
 
-        <View
+        <FrameLayout
             android:layout_width="match_parent"
             android:layout_height="0dp"
             android:layout_weight="1" />
@@ -83,7 +83,7 @@
     </LinearLayout>
 
     <!-- Center Divider -->
-    <View
+    <FrameLayout
         android:layout_width="1dp"
         android:layout_height="match_parent"
         android:layout_marginStart="16dp"
@@ -166,7 +166,7 @@
                     android:layout_height="12dp"
                     android:layout_marginTop="3dp">
 
-                    <View
+                    <FrameLayout
                         android:layout_width="match_parent"
                         android:layout_height="3dp"
                         android:layout_gravity="center_vertical"
@@ -221,7 +221,7 @@
                     android:layout_height="12dp"
                     android:layout_marginTop="3dp">
 
-                    <View
+                    <FrameLayout
                         android:layout_width="match_parent"
                         android:layout_height="3dp"
                         android:layout_gravity="center_vertical"
@@ -276,7 +276,7 @@
                     android:layout_height="12dp"
                     android:layout_marginTop="3dp">
 
-                    <View
+                    <FrameLayout
                         android:layout_width="match_parent"
                         android:layout_height="3dp"
                         android:layout_gravity="center_vertical"

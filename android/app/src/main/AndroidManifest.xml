@@ -79,6 +79,7 @@
         </receiver>
         <receiver
             android:name=".widgets.SearchQuickAddProvider"
+            android:label="@string/widget_search_label"
             android:exported="true">
             <intent-filter>
                 <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
@@ -89,6 +90,7 @@
         </receiver>
         <receiver
             android:name=".widgets.ExamCountdownProvider"
+            android:label="@string/widget_exam_label"
             android:exported="true">
             <intent-filter>
                 <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
@@ -99,6 +101,7 @@
         </receiver>
         <receiver
             android:name=".widgets.NextClassProvider"
+            android:label="@string/widget_class_label"
             android:exported="true">
             <intent-filter>
                 <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
@@ -109,6 +112,7 @@
         </receiver>
         <receiver
             android:name=".widgets.ContinueReadingProvider"
+            android:label="@string/widget_reading_label"
             android:exported="true">
             <intent-filter>
                 <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
@@ -119,6 +123,7 @@
         </receiver>
         <receiver
             android:name=".widgets.FavoritesShelfProvider"
+            android:label="@string/widget_favorites_label"
             android:exported="true">
             <intent-filter>
                 <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />

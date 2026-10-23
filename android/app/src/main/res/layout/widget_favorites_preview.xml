@@ -1,0 +1,122 @@
+<?xml version="1.0" encoding="utf-8"?>
+<FrameLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent"
+    android:clipToOutline="true"
+    android:background="@drawable/widget_background">
+
+    <ImageView
+        android:layout_width="40dp"
+        android:layout_height="44dp"
+        android:layout_gravity="top|end"
+        android:layout_marginTop="8dp"
+        android:layout_marginEnd="32dp"
+        android:src="@drawable/ic_widget_tea_cup"
+        android:contentDescription="@null" />
+
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_gravity="bottom"
+        android:layout_marginBottom="16dp"
+        android:orientation="vertical">
+
+        <FrameLayout
+            android:layout_width="match_parent"
+            android:layout_height="38dp"
+            android:layout_marginStart="20dp"
+            android:layout_marginEnd="20dp"
+            android:background="@drawable/widget_book_spine_white"
+            android:paddingStart="16dp"
+            android:paddingEnd="16dp">
+
+            <TextView
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_gravity="center_vertical|start"
+                android:layout_marginEnd="40dp"
+                android:text="@string/widget_preview_fav_title1"
+                android:textColor="@color/widget_book_light_text"
+                android:textSize="14sp"
+                android:fontFamily="@font/satoshi_bold"
+                android:singleLine="true"
+                android:ellipsize="end" />
+
+            <TextView
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_gravity="center_vertical|end"
+                android:text="@string/widget_preview_fav_count1"
+                android:textColor="@color/widget_book_light_text"
+                android:textSize="13sp"
+                android:fontFamily="@font/satoshi_bold"
+                android:alpha="0.7" />
+        </FrameLayout>
+
+        <FrameLayout
+            android:layout_width="match_parent"
+            android:layout_height="38dp"
+            android:layout_marginTop="4dp"
+            android:layout_marginStart="14dp"
+            android:layout_marginEnd="14dp"
+            android:background="@drawable/widget_book_spine_orange"
+            android:paddingStart="16dp"
+            android:paddingEnd="16dp">
+
+            <TextView
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_gravity="center_vertical|start"
+                android:layout_marginEnd="40dp"
+                android:text="@string/widget_preview_fav_title2"
+                android:textColor="@color/widget_book_light_text"
+                android:textSize="14sp"
+                android:fontFamily="@font/satoshi_bold"
+                android:singleLine="true"
+                android:ellipsize="end" />
+
+            <TextView
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_gravity="center_vertical|end"
+                android:text="@string/widget_preview_fav_count2"
+                android:textColor="@color/widget_book_light_text"
+                android:textSize="13sp"
+                android:fontFamily="@font/satoshi_bold"
+                android:alpha="0.7" />
+        </FrameLayout>
+
+        <FrameLayout
+            android:layout_width="match_parent"
+            android:layout_height="38dp"
+            android:layout_marginTop="4dp"
+            android:layout_marginStart="18dp"
+            android:layout_marginEnd="18dp"
+            android:background="@drawable/widget_book_spine_charcoal"
+            android:paddingStart="16dp"
+            android:paddingEnd="16dp">
+
+            <TextView
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_gravity="center_vertical|start"
+                android:layout_marginEnd="40dp"
+                android:text="@string/widget_preview_fav_title3"
+                android:textColor="@color/widget_book_dark_text"
+                android:textSize="14sp"
+                android:fontFamily="@font/satoshi_bold"
+                android:singleLine="true"
+                android:ellipsize="end" />
+
+            <TextView
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_gravity="center_vertical|end"
+                android:text="@string/widget_preview_fav_count3"
+                android:textColor="@color/widget_book_dark_text"
+                android:textSize="13sp"
+                android:fontFamily="@font/satoshi_bold"
+                android:alpha="0.7" />
+        </FrameLayout>
+    </LinearLayout>
+</FrameLayout>

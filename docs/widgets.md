@@ -31,13 +31,13 @@
   - `date` (local `yyyy-MM-dd`)
   - `time` (local `HH:mm`, optional)
   - `room` (text, optional)
-- UI: Tap opens `studli://app/exam/{id}`. Empty tap opens `studli://app/timetable`.
+- UI: Tap opens `studli://app/exam/{id}`. Empty tap opens `studli://app/exam/new`.
 
 ### Classes / Timetable (Widget 2)
 - Stored in `timetable_terms`, `timetable_classes`, `timetable_overrides`, `timetable_breaks`.
 - Weekly repeating pattern (`weekday` 1 to 7, Monday = 1).
 - Times in `HH:mm` format derived from `startMin` and `endMin`.
-- UI: Tap opens `studli://app/subject/{subjectId}`. Empty tap opens `studli://app/timetable/import`.
+- UI: Tap opens `studli://app/timetable`, including the empty state.
 
 ### Continue Reading (Widget 3)
 - Stored in `materials` table (`id`, `fileId`, `subjectId`, `title`, `page`, `total`, `opened`).
@@ -54,12 +54,19 @@
 
 ### Favorites Shelf (Widget 5)
 - Subjects with favorited items or starred subjects.
-- Top 4 items in user's order.
+- Top 3 items in user's order.
 - UI: Tap book opens `studli://app/subject/{id}`. Empty tap opens `studli://app/library`.
 
 ---
 
 ## 3. Widget Catalog & Implementation
+
+Every provider carries its own `android:label` and `android:description`, so the
+Android picker names each widget instead of repeating the app name. Android 12+
+previews use filled layouts (`widget_*_preview.xml`); Search reuses its static
+filled layout. Earlier Android versions retain the app-icon fallback. In the app, the widget catalog
+lives at Settings → Home screen widgets and is linked from the final onboarding
+step.
 
 ### 1. Exam Countdown (`ExamCountdownProvider`)
 - **Sizes**: 2x2 square and 4x2 wide (responsive breakpoint at width >= 250dp).
@@ -72,8 +79,8 @@
   - Secondary exam list (up to 3 additional upcoming exams) in 4x2 layout.
 
 ### 2. Next Class (`NextClassProvider`)
-- **Sizes**: 4x2 fixed.
-- **Layouts**: `widget_class_4x2.xml`, `widget_class_empty.xml`, `widget_class_loading.xml`.
+- **Sizes**: 4x1 compact and 4x2 wide (responsive breakpoint at height >= 110dp).
+- **Layouts**: `widget_class_4x1.xml`, `widget_class_4x2.xml`, `widget_class_empty_4x1.xml`, `widget_class_empty.xml`, `widget_class_loading.xml`.
 - **Renderer**: `NextClassRenderer.kt`.
 - **Features**:
   - State machine: `ClassState.Upcoming`, `ClassState.InProgress`, `ClassState.DoneForToday`, `ClassState.NoTimetable`.
@@ -98,8 +105,8 @@
   - Instant one-tap deep links to Search, Note Editor, File Import, and Library.
 
 ### 5. Favorites Shelf (`FavoritesShelfProvider`)
-- **Sizes**: 4x2 fixed desk shelf.
-- **Layouts**: `widget_favorites_4x2.xml`, `widget_favorites_empty.xml`, `widget_favorites_loading.xml`.
+- **Sizes**: 4x1 compact shelf and 4x2 desk shelf (responsive breakpoint at height >= 110dp).
+- **Layouts**: `widget_favorites_4x1.xml`, `widget_favorites_4x2.xml`, `widget_favorites_empty_4x1.xml`, `widget_favorites_empty.xml`, `widget_favorites_loading.xml`.
 - **Renderer**: `FavoritesShelfRenderer.kt`.
 - **Features**:
   - Tactile physical stack of 3 books with alternating spines and item counts.
@@ -115,13 +122,14 @@
 - **Single Boundary Alarm:** `BoundaryScheduler` arms at most one inexact alarm (`AlarmManager.setAndAllowWhileIdle`, RTC type) for the next transition (next midnight + 5s, class window 5-min step, or class end).
 - **Self-Healing Design:** Render-time clock calculations ensure days left and classes are always recalculated when inflated or updated, preventing stale states even if OEM aggressive battery management delays a background alarm.
 - **Safe Deep Linking:** All `PendingIntent`s use `FLAG_IMMUTABLE or FLAG_UPDATE_CURRENT` with unique data URIs, routing cleanly into `MainActivity` with `singleTop` launch mode.
+- **Visible tab destinations:** Valid Library/Search/Favorites/Settings links dismiss ordinary screens covering the shell through `Navigator.maybePop` before selecting the tab. A protected screen keeps its existing save/confirmation/busy handling; if it remains active, the request stops without changing the tab underneath or replaying later. Retry the widget after resolving that screen. Detail links retain their existing behavior.
 
 ---
 
 ## 5. Verification & Test Matrix
 
-- **Kotlin Unit Tests (`WidgetLogicTest.kt`)**: 11/11 passing (`:app:testDebugUnitTest`).
-- **Flutter Widget Snapshot Tests (`widget_snapshot_test.dart`)**: 6/6 passing.
-- **Full Flutter Test Suite**: 82/82 tests passing (`flutter test`).
-- **Static Analysis**: 0 analyzer warnings / issues (`flutter analyze`).
-- **APK Overhead**: < 300 KB added (clean vector drawables and static font weights only; no third-party native libraries).
+- **Kotlin tests**: 15 passing, zero failures/errors (`:app:testDebugUnitTest`; 12 logic and 3 contract tests).
+- **Flutter coverage**: snapshot/route checks, picker resource contracts, compact ring minimum-height budget, Settings and onboarding navigation/back, and a 320dp/2× text catalog journey. Final full-suite results are recorded in `PROJECT_STATE.md`.
+- **Static analysis**: zero issues (`flutter analyze`).
+- **Device evidence**: `screenshots/widget-review-*.png` on `emulator-5554`; screen/state inventory and verification limits are recorded in `PROJECT_STATE.md`.
+- **APK overhead**: not measured in this session.

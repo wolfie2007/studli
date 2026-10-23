@@ -388,6 +388,7 @@ enum Sketch {
   checklist,
   attach,
   theme,
+  widgets,
   private,
 }
 
@@ -433,6 +434,7 @@ class SketchIcon extends StatelessWidget {
     Sketch.checklist => AppIcons.checklist,
     Sketch.attach => AppIcons.attach,
     Sketch.theme => AppIcons.theme,
+    Sketch.widgets => AppIcons.widgets,
     Sketch.private => AppIcons.private,
     Sketch.check || Sketch.move || Sketch.refresh => null,
   };

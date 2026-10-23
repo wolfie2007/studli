@@ -15,6 +15,8 @@ interface WidgetRenderer {
     ): RemoteViews
 
     fun empty(ctx: Context, snap: WidgetSnapshot): RemoteViews
+
+    fun empty(ctx: Context, options: Bundle, snap: WidgetSnapshot): RemoteViews = empty(ctx, snap)
 }
 
 object Renderers {

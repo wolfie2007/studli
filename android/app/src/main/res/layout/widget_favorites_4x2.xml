@@ -39,23 +39,23 @@
             android:visibility="gone">
 
             <TextView
-                android:id="@+id/widget_fav_book1_title"
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                android:layout_gravity="center_vertical|start"
-                android:layout_marginEnd="40dp"
-                android:textColor="@color/widget_ink"
+            android:id="@+id/widget_fav_book1_title"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_gravity="center_vertical|start"
+            android:layout_marginEnd="40dp"
+            android:textColor="@color/widget_book_light_text"
                 android:textSize="14sp"
                 android:fontFamily="@font/satoshi_bold"
                 android:singleLine="true"
                 android:ellipsize="end" />
 
             <TextView
-                android:id="@+id/widget_fav_book1_count"
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                android:layout_gravity="center_vertical|end"
-                android:textColor="@color/widget_ink"
+            android:id="@+id/widget_fav_book1_count"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_gravity="center_vertical|end"
+            android:textColor="@color/widget_book_light_text"
                 android:textSize="13sp"
                 android:fontFamily="@font/satoshi_bold"
                 android:alpha="0.7" />
@@ -80,7 +80,7 @@
                 android:layout_height="wrap_content"
                 android:layout_gravity="center_vertical|start"
                 android:layout_marginEnd="40dp"
-                android:textColor="@color/widget_ink"
+                android:textColor="@color/widget_book_light_text"
                 android:textSize="14sp"
                 android:fontFamily="@font/satoshi_bold"
                 android:singleLine="true"
@@ -91,7 +91,7 @@
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
                 android:layout_gravity="center_vertical|end"
-                android:textColor="@color/widget_ink"
+                android:textColor="@color/widget_book_light_text"
                 android:textSize="13sp"
                 android:fontFamily="@font/satoshi_bold"
                 android:alpha="0.7" />
@@ -116,7 +116,7 @@
                 android:layout_height="wrap_content"
                 android:layout_gravity="center_vertical|start"
                 android:layout_marginEnd="40dp"
-                android:textColor="#FDFCFB"
+                android:textColor="@color/widget_book_dark_text"
                 android:textSize="14sp"
                 android:fontFamily="@font/satoshi_bold"
                 android:singleLine="true"
@@ -127,7 +127,7 @@
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
                 android:layout_gravity="center_vertical|end"
-                android:textColor="#FDFCFB"
+                android:textColor="@color/widget_book_dark_text"
                 android:textSize="13sp"
                 android:fontFamily="@font/satoshi_bold"
                 android:alpha="0.7" />
@@ -152,15 +152,6 @@
             android:textColor="@color/widget_ink"
             android:textSize="17sp"
             android:fontFamily="@font/satoshi_bold" />
-
-        <TextView
-            android:layout_width="wrap_content"
-            android:layout_height="wrap_content"
-            android:layout_marginTop="4dp"
-            android:text="@string/widget_no_favorites_hint"
-            android:textColor="@color/widget_muted"
-            android:textSize="13sp"
-            android:fontFamily="@font/satoshi_medium" />
     </LinearLayout>
 
 </FrameLayout>

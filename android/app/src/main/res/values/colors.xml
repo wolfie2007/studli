@@ -21,6 +21,8 @@
     <color name="widget_book_white">#FFFEFA</color>
     <color name="widget_book_charcoal">#191817</color>
     <color name="widget_book_orange">#EB603C</color>
+    <color name="widget_book_light_text">#191817</color>
+    <color name="widget_book_dark_text">#FDFCFB</color>
 
     <!-- Aliases for widgets -->
     <color name="widget_background">#FFFEFC</color>

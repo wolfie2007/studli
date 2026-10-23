@@ -27,7 +27,7 @@ object WidgetUpdater {
                 Renderers.forProvider(cls).render(ctx, id, mgr.getAppWidgetOptions(id), snap, now)
             } catch (t: Throwable) {
                 Log.w("StudliWidget", "render failed for $cls", t)
-                Renderers.forProvider(cls).empty(ctx, snap)
+                Renderers.forProvider(cls).empty(ctx, mgr.getAppWidgetOptions(id), snap)
             }
             mgr.updateAppWidget(id, views)
         }

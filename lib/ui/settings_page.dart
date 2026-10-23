@@ -8,6 +8,7 @@ import 'backup_pages.dart';
 import 'import_page.dart';
 import 'reader_page.dart';
 import 'search_page.dart';
+import 'widgets_page.dart';
 import 'note_editor.dart';
 import 'subject_forms.dart';
 import '../features/classroom_sync/classroom_sync_page.dart';
@@ -217,6 +218,16 @@ class _SettingsPageState extends State<SettingsPage> {
           () => rebuild(context),
         ),
         const SectionLabel('App'),
+        row(
+          context,
+          'Home screen widgets',
+          '5',
+          Sketch.widgets,
+          () => Navigator.push(
+            context,
+            MaterialPageRoute(builder: (_) => const WidgetsPage()),
+          ),
+        ),
         row(
           context,
           'Appearance',

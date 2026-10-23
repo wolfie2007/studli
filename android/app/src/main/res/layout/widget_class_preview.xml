@@ -1,0 +1,117 @@
+﻿<?xml version="1.0" encoding="utf-8"?>
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent"
+    android:orientation="vertical"
+    android:padding="16dp"
+    android:clipToOutline="true"
+    android:background="@drawable/widget_background">
+
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="0dp"
+        android:layout_weight="1"
+        android:orientation="horizontal"
+        android:gravity="top">
+
+        <FrameLayout
+            android:layout_width="84dp"
+            android:layout_height="84dp"
+            android:layout_gravity="top">
+
+            <ProgressBar
+                android:id="@+id/widget_class_progress"
+                style="?android:attr/progressBarStyleHorizontal"
+                android:layout_width="84dp"
+                android:layout_height="84dp"
+                android:indeterminate="false"
+                android:max="100"
+                android:progress="65"
+                android:progressDrawable="@drawable/widget_ring" />
+
+            <LinearLayout
+                android:layout_width="match_parent"
+                android:layout_height="match_parent"
+                android:gravity="center"
+                android:orientation="vertical">
+
+                <TextView
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:text="@string/widget_preview_class_numeral"
+                    android:textColor="@color/widget_ink"
+                    android:textSize="28sp"
+                    android:fontFamily="@font/satoshi_bold"
+                    android:includeFontPadding="false" />
+
+                <TextView
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="2dp"
+                    android:text="@string/widget_min"
+                    android:textColor="@color/widget_muted"
+                    android:textSize="12sp"
+                    android:fontFamily="@font/satoshi_bold"
+                    android:includeFontPadding="false" />
+            </LinearLayout>
+        </FrameLayout>
+
+        <LinearLayout
+            android:layout_width="0dp"
+            android:layout_height="wrap_content"
+            android:layout_weight="1"
+            android:layout_marginStart="16dp"
+            android:orientation="vertical">
+
+            <TextView
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:text="@string/widget_next_class"
+                android:textAllCaps="true"
+                android:letterSpacing="0.09"
+                android:textColor="@color/widget_muted"
+                android:textSize="10.5sp"
+                android:fontFamily="@font/satoshi_bold" />
+
+            <TextView
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="4dp"
+                android:maxLines="2"
+                android:ellipsize="end"
+                android:lineSpacingMultiplier="1.15"
+                android:text="@string/widget_preview_class_title"
+                android:textColor="@color/widget_ink"
+                android:textSize="20sp"
+                android:fontFamily="@font/satoshi_bold" />
+
+            <TextView
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="4dp"
+                android:text="@string/widget_preview_class_meta"
+                android:textColor="@color/widget_ink"
+                android:textSize="13sp"
+                android:fontFamily="@font/satoshi_medium"
+                android:singleLine="true"
+                android:ellipsize="end" />
+        </LinearLayout>
+    </LinearLayout>
+
+    <FrameLayout
+        android:layout_width="match_parent"
+        android:layout_height="1dp"
+        android:layout_marginTop="10dp"
+        android:background="@color/widget_border" />
+
+    <TextView
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="8dp"
+        android:text="@string/widget_preview_class_banner"
+        android:textColor="@color/widget_muted"
+        android:textSize="13sp"
+        android:fontFamily="@font/satoshi_medium"
+        android:singleLine="true"
+        android:ellipsize="end" />
+</LinearLayout>

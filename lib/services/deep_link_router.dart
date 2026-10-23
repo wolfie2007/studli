@@ -24,6 +24,17 @@ class DeepLinkRouter {
     if (uri == null) return;
 
     final segments = uri.pathSegments;
+    final targetsTab =
+        segments.isEmpty ||
+        (segments.length == 1 &&
+            const [
+              'library',
+              'search',
+              'favorites',
+              'settings',
+            ].contains(segments.first));
+    if (targetsTab && !await _revealShell(context)) return;
+    if (!context.mounted) return;
     if (segments.isEmpty) {
       onSelectTab(0);
       return;
@@ -173,5 +184,29 @@ class DeepLinkRouter {
         onSelectTab(0);
         break;
     }
+  }
+
+  static Future<bool> _revealShell(BuildContext context) async {
+    final shell = ModalRoute.of(context);
+    if (shell == null) return true;
+    final navigator = Navigator.of(context);
+    while (shell.isActive && !shell.isCurrent) {
+      Route<dynamic>? coveringRoute;
+      // An always-true predicate only reads the top route; it never pops it.
+      // Actual dismissal must go through maybePop so form guards still run.
+      navigator.popUntil((route) {
+        coveringRoute = route;
+        return true;
+      });
+      final covering = coveringRoute;
+      if (covering == null) return false;
+      await navigator.maybePop();
+      if (!context.mounted || covering.isActive) {
+        // A veto, confirmation or local back action consumed this request.
+        // Stop here instead of closing a protected screen or changing behind it.
+        return false;
+      }
+    }
+    return shell.isActive && shell.isCurrent;
   }
 }

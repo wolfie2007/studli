@@ -36,15 +36,6 @@
             android:textColor="@color/widget_ink"
             android:textSize="17sp"
             android:fontFamily="@font/satoshi_bold" />
-
-        <TextView
-            android:layout_width="wrap_content"
-            android:layout_height="wrap_content"
-            android:layout_marginTop="2dp"
-            android:text="@string/widget_no_timetable_hint"
-            android:textColor="@color/widget_muted"
-            android:textSize="13sp"
-            android:fontFamily="@font/satoshi_medium" />
     </LinearLayout>
 
 </LinearLayout>

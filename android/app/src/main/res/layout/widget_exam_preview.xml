@@ -1,0 +1,90 @@
+﻿<?xml version="1.0" encoding="utf-8"?>
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent"
+    android:orientation="vertical"
+    android:padding="16dp"
+    android:clipToOutline="true"
+    android:background="@drawable/widget_background">
+
+    <TextView
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:text="@string/widget_exam"
+        android:textAllCaps="true"
+        android:letterSpacing="0.09"
+        android:textColor="@color/widget_muted"
+        android:textSize="10.5sp"
+        android:fontFamily="@font/satoshi_bold" />
+
+    <TextView
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="6dp"
+        android:maxLines="2"
+        android:ellipsize="end"
+        android:lineSpacingMultiplier="1.25"
+        android:text="@string/widget_preview_exam_title"
+        android:textColor="@color/widget_ink"
+        android:textSize="15sp"
+        android:fontFamily="@font/satoshi_bold" />
+
+    <FrameLayout
+        android:layout_width="match_parent"
+        android:layout_height="0dp"
+        android:layout_weight="1" />
+
+    <LinearLayout
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:orientation="horizontal"
+        android:baselineAligned="true">
+
+        <TextView
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:text="@string/widget_preview_exam_numeral"
+            android:textColor="@color/widget_ink"
+            android:textSize="48sp"
+            android:fontFamily="@font/satoshi_bold"
+            android:includeFontPadding="false" />
+
+        <TextView
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_marginStart="6dp"
+            android:text="@string/widget_days"
+            android:textColor="@color/widget_muted"
+            android:textSize="14sp"
+            android:fontFamily="@font/satoshi_bold"
+            android:includeFontPadding="false" />
+    </LinearLayout>
+
+    <TextView
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="8dp"
+        android:text="@string/widget_preview_exam_time"
+        android:textColor="@color/widget_muted"
+        android:textSize="12sp"
+        android:fontFamily="@font/satoshi_medium"
+        android:singleLine="true"
+        android:ellipsize="end" />
+
+    <FrameLayout
+        android:layout_width="match_parent"
+        android:layout_height="1dp"
+        android:layout_marginTop="8dp"
+        android:background="@color/widget_border" />
+
+    <TextView
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="6dp"
+        android:text="@string/widget_preview_exam_next"
+        android:textColor="@color/widget_ink"
+        android:textSize="11.5sp"
+        android:fontFamily="@font/satoshi_medium"
+        android:singleLine="true"
+        android:ellipsize="end" />
+</LinearLayout>

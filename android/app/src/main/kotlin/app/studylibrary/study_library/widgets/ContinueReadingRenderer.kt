@@ -38,8 +38,8 @@ object ContinueReadingRenderer : WidgetRenderer {
 
         fun spineTextColor(colorId: String): Int {
             return when (colorId.lowercase()) {
-                "charcoal", "ink" -> 0xFFFDFCFB.toInt()
-                else -> ContextCompat.getColor(ctx, R.color.widget_ink)
+                "charcoal", "ink" -> ContextCompat.getColor(ctx, R.color.widget_book_dark_text)
+                else -> ContextCompat.getColor(ctx, R.color.widget_book_light_text)
             }
         }
 

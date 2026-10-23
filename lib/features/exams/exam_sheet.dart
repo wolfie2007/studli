@@ -185,7 +185,7 @@ class _ExamSheetContentState extends State<_ExamSheetContent> {
               initialValue: _selectedSubjectId,
               isExpanded: true,
               decoration: InputDecoration(
-                labelText: 'Link to subject (optional)',
+                labelText: 'Subject',
                 filled: true,
                 fillColor: scheme.surfaceContainerHighest,
                 border: OutlineInputBorder(
@@ -303,7 +303,7 @@ class _ExamSheetContentState extends State<_ExamSheetContent> {
           TextField(
             controller: _roomController,
             decoration: InputDecoration(
-              labelText: 'Room / Hall (optional)',
+              labelText: 'Room / Hall',
               filled: true,
               fillColor: scheme.surfaceContainerHighest,
               border: OutlineInputBorder(

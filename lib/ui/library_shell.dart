@@ -924,7 +924,6 @@ Future<void> addChoice(
             ),
             leading: const SketchIcon(Sketch.pdf),
             title: const Text('Add material'),
-            subtitle: const Text('PDFs, photos, notes or a whole folder'),
             trailing: const SketchIcon(Sketch.arrow, size: 20),
             onTap: () => Navigator.pop(context, 'material'),
           ),
@@ -937,7 +936,6 @@ Future<void> addChoice(
             ),
             leading: const SketchIcon(Sketch.book),
             title: const Text('Create a subject'),
-            subtitle: const Text('A home for the files you keep'),
             trailing: const SketchIcon(Sketch.arrow, size: 20),
             onTap: () => Navigator.pop(context, 'subject'),
           ),
@@ -968,38 +966,15 @@ Future<void> addMaterial(
     Column(
       mainAxisSize: MainAxisSize.min,
       children: [
-        sheetHeader(context, 'Add material'),
-        Padding(
-          padding: const EdgeInsets.fromLTRB(24, 0, 24, 12),
-          child: Align(
-            alignment: Alignment.centerLeft,
-            child: Text(
-              destination == null
-                  ? 'Choose a home before saving'
-                  : 'To ${destination.name}',
-            ),
-          ),
+        sheetHeader(
+          context,
+          destination == null ? 'Add material' : 'Add to ${destination.name}',
         ),
         for (final entry in [
-          ('pdf', Sketch.pdf, 'Import PDFs', 'Choose one or many files'),
-          (
-            'image',
-            Sketch.image,
-            'Photos & screenshots',
-            'Select images from your phone',
-          ),
-          (
-            'note',
-            Sketch.note,
-            'Write a note',
-            'Text, checklists and attachments',
-          ),
-          (
-            'folder',
-            Sketch.folder,
-            'Import a folder',
-            'Bring a whole collection',
-          ),
+          ('pdf', Sketch.pdf, 'Import PDFs'),
+          ('image', Sketch.image, 'Photos & screenshots'),
+          ('note', Sketch.note, 'Write a note'),
+          ('folder', Sketch.folder, 'Import a folder'),
         ])
           StaggerIn(
             index: const {
@@ -1017,7 +992,6 @@ Future<void> addMaterial(
                   ),
                   leading: SketchIcon(entry.$2),
                   title: Text(entry.$3),
-                  subtitle: Text(entry.$4),
                   trailing: const SketchIcon(Sketch.arrow, size: 20),
                   onTap: () {
                     if (entry.$1 == 'note') {
@@ -1559,7 +1533,7 @@ class _LibraryHomeState extends State<LibraryHome>
               'Library',
               leading: HeaderMonogram(key: HeaderMonogram.headerKey),
               subtitle: subjects.isEmpty
-                  ? 'A little room for your material'
+                  ? null
                   : '${countLabel(subjects.length, 'subject')} · ${countLabel(subjects.fold<int>(0, (n, s) => n + s.count), 'material')}',
               trailing: SketchButton(
                 Sketch.add,
@@ -1567,7 +1541,7 @@ class _LibraryHomeState extends State<LibraryHome>
                 onPressed: () => addChoice(context, store, indexer),
               ),
             ),
-            SearchEntry('Search everything', onTap: () => onNavigate?.call(1)),
+            SearchEntry('Search your library', onTap: () => onNavigate?.call(1)),
             ContinueCard(store: store, indexer: indexer),
             ClassroomLibraryShortcut(store: store, indexer: indexer),
             TimetableStrip(store: store),
@@ -1580,13 +1554,12 @@ class _LibraryHomeState extends State<LibraryHome>
               const Padding(padding: EdgeInsets.all(24), child: DelayedLoader())
             else if (subjects.isEmpty) ...[
               EmptyState.notYet(
-                title: 'Your first subject starts here.',
-                body:
-                    'Make a home for the PDFs, screenshots and notes you keep.',
+                title: 'No subjects yet.',
+                body: 'PDFs, screenshots and notes you keep live here.',
                 action: PressScale(
                   child: FilledButton(
                     onPressed: () => editSubject(context, store),
-                    child: const Text('Create my first subject'),
+                    child: const Text('Create a subject'),
                   ),
                 ),
               ),
@@ -1790,7 +1763,6 @@ class _AllSubjectsPageState extends State<AllSubjectsPage> {
     final needle = normalize(query.text);
     return Scaffold(
       appBar: AppBar(
-        title: const Text('All subjects'),
         // The page lists subjects, so it also needs the entry point for
         // putting something on a subject (X1).
         actions: [
@@ -1807,7 +1779,7 @@ class _AllSubjectsPageState extends State<AllSubjectsPage> {
         // needs room to clear it (V6).
         padding: EdgeInsets.only(bottom: listBottomPadding(context)),
         children: [
-          const PageHeading('Your whole shelf.'),
+          const PageHeading('All subjects.'),
           Padding(
             padding: const EdgeInsets.symmetric(horizontal: 24),
             child: TextField(
@@ -1858,8 +1830,7 @@ class _AllSubjectsPageState extends State<AllSubjectsPage> {
               if (all.isEmpty) {
                 return EmptyState.notYet(
                   title: 'No subjects yet.',
-                  body:
-                      'Subjects are the shelves your files live on. Make one to start.',
+                  body: 'PDFs, screenshots and notes you keep live here.',
                   action: PressScale(
                     child: FilledButton(
                       onPressed: () async {
@@ -1878,8 +1849,7 @@ class _AllSubjectsPageState extends State<AllSubjectsPage> {
                 return EmptyState.noMatch(
                   query: query.text.trim(),
                   noun: 'subject',
-                  body:
-                      'Try a shorter word, or clear the search to see the whole shelf.',
+                  body: 'Try another word, or clear the search.',
                   onReset: clearQuery,
                 );
               }
@@ -2459,7 +2429,7 @@ class _MaterialsListState extends State<MaterialsList> {
       return EmptyState(
         key: const ValueKey('materials-empty'),
         title: 'No ${_typeName(type!)} in your favorites.',
-        body: 'They are still saved - the type filter is what is hiding them.',
+        body: 'The type filter is hiding them.',
         reason: EmptyReason.nothingMatched,
         icon: Sketch.heart,
         onReset: () => setState(() {
@@ -2472,8 +2442,8 @@ class _MaterialsListState extends State<MaterialsList> {
     }
     return EmptyState.notYet(
       key: const ValueKey('materials-empty'),
-      title: 'Keep the useful ones close.',
-      body: 'Star a file whenever you want to find it quickly again.',
+      title: 'No favorites yet.',
+      body: 'Star a file to find it here.',
       icon: Sketch.heart,
       action: PressScale(
         child: FilledButton(
@@ -2537,7 +2507,7 @@ class _MaterialsListState extends State<MaterialsList> {
                   ? 'Favorites'
                   : currentSubject?.name ?? 'Materials',
               subtitle: widget.favorites
-                  ? '${items.length} saved for quick access'
+                  ? countLabel(items.length, 'favorite')
                   : '${countLabel(currentSubject?.count ?? 0, 'material')}${(currentSubject?.noteCount ?? 0) > 0 ? ' · ${countLabel(currentSubject!.noteCount, 'note')}' : ''}',
               // The app bar keeps the single add affordance (V4): a second
               // "+" in the heading was the same action twice on one screen.
@@ -2709,35 +2679,19 @@ class _MaterialsListState extends State<MaterialsList> {
           title: ValueListenableBuilder<double>(
             valueListenable: collapse,
             builder: (context, t, _) {
-              // Clean handoff: "Subject" fades in the first half of the
-              // collapse, the real name slides in during the second half.
-              // No overlap means no double-ghost at t ≈ .5.
-              final out = (1 - t / .5).clamp(0.0, 1.0);
+              // The heading below already names the subject. The app bar
+              // takes over the name only once that heading scrolls away.
               final into = ((t - .5) / .5).clamp(0.0, 1.0);
-              return Stack(
-                alignment: Alignment.center,
-                children: [
-                  if (out > 0)
-                    Opacity(
-                      opacity: out,
-                      child: Transform.translate(
-                        offset: Offset(0, -6 * (1 - out)),
-                        child: const Text('Subject'),
-                      ),
-                    ),
-                  if (into > 0)
-                    Opacity(
-                      opacity: into,
-                      child: Transform.translate(
-                        offset: Offset(0, 6 * (1 - into)),
-                        child: Text(
-                          currentSubject!.name,
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                        ),
-                      ),
-                    ),
-                ],
+              return Opacity(
+                opacity: into,
+                child: Transform.translate(
+                  offset: Offset(0, 6 * (1 - into)),
+                  child: Text(
+                    currentSubject!.name,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                  ),
+                ),
               );
             },
           ),

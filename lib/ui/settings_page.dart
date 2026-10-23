@@ -114,38 +114,31 @@ class _SettingsPageState extends State<SettingsPage> {
                     return Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
-                        _storageRow(
-                          context,
-                          'Library files',
-                          formatBytes(total),
-                          'The copies of your PDFs, images and notes.',
-                        ),
+                        _storageRow('Library files', formatBytes(total)),
                         const SizedBox(height: 10),
                         FutureBuilder<int>(
                           future: storageFuture,
                           builder: (context, s) => _storageRow(
-                            context,
                             'With search index and working copies',
                             s.hasData ? formatBytes(s.data!) : '…',
-                            'Everything Studli keeps on this phone.',
                           ),
                         ),
-                        const SizedBox(height: 10),
-                        Text(
-                          rows.isEmpty
-                              ? 'Your shelf has room to grow.'
-                              : rows
-                                    .map(
-                                      (r) =>
-                                          '${r['type'] == 'pdf'
-                                              ? 'PDFs'
-                                              : r['type'] == 'image'
-                                              ? 'Images'
-                                              : 'Notes'} ${formatBytes(r['bytes'] as int)}',
-                                    )
-                                    .join(' · '),
-                          style: Theme.of(context).textTheme.bodyMedium,
-                        ),
+                        if (rows.isNotEmpty) ...[
+                          const SizedBox(height: 10),
+                          Text(
+                            rows
+                                .map(
+                                  (r) =>
+                                      '${r['type'] == 'pdf'
+                                          ? 'PDFs'
+                                          : r['type'] == 'image'
+                                          ? 'Images'
+                                          : 'Notes'} ${formatBytes(r['bytes'] as int)}',
+                                )
+                                .join(' · '),
+                            style: Theme.of(context).textTheme.bodyMedium,
+                          ),
+                        ],
                       ],
                     );
                   },
@@ -159,7 +152,7 @@ class _SettingsPageState extends State<SettingsPage> {
           context,
           'Back up now',
           store.settings['lastBackupAt'] == null
-              ? 'No backup saved yet'
+              ? 'Never'
               : 'Last saved ${store.settings['lastBackupAt']}',
           Sketch.backup,
           () => Navigator.push(
@@ -170,7 +163,7 @@ class _SettingsPageState extends State<SettingsPage> {
         row(
           context,
           'Restore backup',
-          'Merge or replace from a local file',
+          '',
           Sketch.restore,
           () => chooseRestore(context, store),
         ),
@@ -185,7 +178,7 @@ class _SettingsPageState extends State<SettingsPage> {
         row(
           context,
           'Class schedule',
-          'Timetable, rooms and class reminders',
+          '',
           Sketch.calendar,
           () => Navigator.push(
             context,
@@ -200,9 +193,9 @@ class _SettingsPageState extends State<SettingsPage> {
               : 'Connect Google Classroom',
           store.settings['classroomConnected'] == true
               ? store.settings['classroomNeedsReconnect'] == true
-                    ? 'Reconnect needed · Downloaded files are safe'
-                    : 'Optional · One-way download'
-              : 'Optional · Files stay on this phone',
+                    ? 'Reconnect'
+                    : 'Connected'
+              : 'Not connected',
           Sketch.folder,
           () => openClassroom(context),
         ),
@@ -219,7 +212,7 @@ class _SettingsPageState extends State<SettingsPage> {
         row(
           context,
           'Rebuild search index',
-          'Read your saved files again',
+          '',
           Sketch.refresh,
           () => rebuild(context),
         ),
@@ -255,7 +248,6 @@ class _SettingsPageState extends State<SettingsPage> {
             contentPadding: const EdgeInsets.symmetric(horizontal: 24),
             secondary: const SketchIcon(Sketch.check),
             title: const Text('Haptics'),
-            subtitle: const Text('Small nudges for checkmarks and drags'),
             value: store.settings['haptics'] != false,
             onChanged: (v) => store.setSetting('haptics', v),
           ),
@@ -265,7 +257,6 @@ class _SettingsPageState extends State<SettingsPage> {
             contentPadding: const EdgeInsets.symmetric(horizontal: 24),
             secondary: const SketchIcon(Sketch.marker),
             title: const Text('Lighter effects'),
-            subtitle: const Text('Less blur and shadow on slower phones'),
             value: store.settings['motionTier'] == 'lite',
             onChanged: (v) =>
                 store.setSetting('motionTier', v ? 'lite' : 'full'),
@@ -274,9 +265,7 @@ class _SettingsPageState extends State<SettingsPage> {
         row(
           context,
           'Your name',
-          (store.profile['name'] as String? ?? '').isEmpty
-              ? 'Optional · On this phone'
-              : store.profile['name'] as String,
+          store.profile['name'] as String? ?? '',
           Sketch.text,
           () => profile(context),
         ),
@@ -293,7 +282,7 @@ class _SettingsPageState extends State<SettingsPage> {
         row(
           context,
           'Offline library',
-          'Still right here',
+          '',
           Sketch.private,
           () => Navigator.push(
             context,
@@ -317,16 +306,63 @@ class _SettingsPageState extends State<SettingsPage> {
     child: Column(
       children: [
         PressScale(
-          child: ListTile(
-            contentPadding: EdgeInsets.zero,
-            leading: SketchIcon(icon, size: 24),
-            title: Text(
-              title,
-              style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w500),
-            ),
-            subtitle: Text(value),
-            trailing: const SketchIcon(Sketch.arrow, size: 20),
+          child: InkWell(
             onTap: tap,
+            child: ConstrainedBox(
+              constraints: const BoxConstraints(minHeight: 56),
+              child: Builder(
+                builder: (context) {
+                  final stacked =
+                      MediaQuery.textScalerOf(context).scale(15) > 21;
+                  final theme = Theme.of(context);
+                  final titleText = Text(
+                    title,
+                    style: theme.textTheme.bodyLarge?.copyWith(
+                      fontSize: 15,
+                      fontWeight: FontWeight.w500,
+                      color: theme.colorScheme.onSurface,
+                    ),
+                  );
+                  final valueText = Text(
+                    value,
+                    textAlign: TextAlign.right,
+                    style: theme.textTheme.bodyMedium?.copyWith(
+                      color: theme.colorScheme.onSurfaceVariant,
+                    ),
+                  );
+                  return Padding(
+                    padding: const EdgeInsets.symmetric(vertical: 8),
+                    child: Row(
+                      children: [
+                        SketchIcon(icon, size: 24),
+                        const SizedBox(width: 16),
+                        Expanded(
+                          child: stacked && value.isNotEmpty
+                              ? Column(
+                                  crossAxisAlignment: CrossAxisAlignment.start,
+                                  children: [
+                                    titleText,
+                                    const SizedBox(height: 2),
+                                    valueText,
+                                  ],
+                                )
+                              : titleText,
+                        ),
+                        if (!stacked && value.isNotEmpty) ...[
+                          const SizedBox(width: 12),
+                          ConstrainedBox(
+                            constraints: const BoxConstraints(maxWidth: 160),
+                            child: valueText,
+                          ),
+                        ],
+                        const SizedBox(width: 8),
+                        const SketchIcon(Sketch.arrow, size: 20),
+                      ],
+                    ),
+                  );
+                },
+              ),
+            ),
           ),
         ),
         const Divider(),
@@ -513,7 +549,7 @@ class _SettingsPageState extends State<SettingsPage> {
             TextField(
               controller: input,
               maxLength: 60,
-              decoration: const InputDecoration(labelText: 'Name (optional)'),
+              decoration: const InputDecoration(labelText: 'Name'),
             ),
             const Text('This stays on your phone. No account.'),
             const SizedBox(height: 20),
@@ -625,21 +661,13 @@ class IndexProgressPage extends StatelessWidget {
                           : null,
                     ),
                   ),
-                const Padding(
-                  padding: EdgeInsets.all(24),
-                  child: Text('You can keep reading while the index rebuilds.'),
-                ),
                 PressScale(
                   child: TextButton(
                     onPressed: () {
                       if (!finished) indexer?.paused = true;
                       Navigator.pop(context);
                     },
-                    child: Text(
-                      finished
-                          ? 'Done'
-                          : 'Cancel rebuild · Resume when reopening',
-                    ),
+                    child: Text(finished ? 'Done' : 'Stop indexing'),
                   ),
                 ),
               ],
@@ -688,16 +716,14 @@ class OfflinePage extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) => Scaffold(
-    appBar: AppBar(title: const Text('Offline library')),
+    appBar: AppBar(),
     body: ListView(
       children: [
-        const PageHeading('Still right here.', subtitle: 'Offline and private'),
+        const PageHeading('Offline library.'),
         const StoryArt('screen-68-0', height: 140),
         const Padding(
           padding: EdgeInsets.all(24),
-          child: Text(
-            'Your saved files, notes and content search work without internet.',
-          ),
+          child: Text('Saved files, notes and search work without internet.'),
         ),
         for (final action in <(String, Sketch, VoidCallback)>[
           ('Open a saved PDF', Sketch.pdf, () => openPdf(context)),
@@ -733,7 +759,6 @@ class OfflinePage extends StatelessWidget {
               ),
               leading: SketchIcon(action.$2),
               title: Text(action.$1),
-              subtitle: const Text('Available offline'),
               trailing: const SketchIcon(Sketch.arrow, size: 20),
               onTap: action.$3,
             ),
@@ -747,24 +772,12 @@ class OfflinePage extends StatelessWidget {
 ///
 /// The two numbers on the Storage card cover different things, so each one
 /// says what it measures instead of leaving the reader to guess (L8).
-Widget _storageRow(
-  BuildContext context,
-  String label,
-  String value,
-  String hint,
-) => Column(
-  crossAxisAlignment: CrossAxisAlignment.start,
+Widget _storageRow(String label, String value) => Row(
+  crossAxisAlignment: CrossAxisAlignment.baseline,
+  textBaseline: TextBaseline.alphabetic,
   children: [
-    Row(
-      crossAxisAlignment: CrossAxisAlignment.baseline,
-      textBaseline: TextBaseline.alphabetic,
-      children: [
-        Expanded(child: Text(label)),
-        Text(value, style: const TextStyle(fontWeight: FontWeight.w700)),
-      ],
-    ),
-    const SizedBox(height: 2),
-    Text(hint, style: Theme.of(context).textTheme.bodyMedium),
+    Expanded(child: Text(label)),
+    Text(value, style: const TextStyle(fontWeight: FontWeight.w700)),
   ],
 );
 
@@ -773,10 +786,10 @@ class StoragePage extends StatelessWidget {
   const StoragePage({super.key, required this.store});
   @override
   Widget build(BuildContext context) => Scaffold(
-    appBar: AppBar(title: const Text('Storage')),
+    appBar: AppBar(),
     body: ListView(
       children: [
-        const PageHeading('Space on this phone.'),
+        const PageHeading('Storage.'),
         FutureBuilder<List<DataRow>>(
           future: store.storageTotals(),
           builder: (context, snapshot) {
@@ -792,17 +805,13 @@ class StoragePage extends StatelessWidget {
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
                     _storageRow(
-                      context,
                       'Library files',
                       snapshot.hasData ? formatBytes(files) : '…',
-                      'The copies of your PDFs, images and notes.',
                     ),
                     const SizedBox(height: 12),
                     _storageRow(
-                      context,
                       'With search index and working copies',
                       s.hasData ? formatBytes(s.data!) : 'Measuring…',
-                      'Everything Studli keeps on this phone.',
                     ),
                   ],
                 ),
@@ -863,23 +872,15 @@ class AboutPage extends StatelessWidget {
   const AboutPage({super.key, required this.store});
   @override
   Widget build(BuildContext context) => Scaffold(
-    appBar: AppBar(title: const Text('About')),
+    appBar: AppBar(),
     body: ListView(
       children: [
-        const PageHeading('A little about Studli.'),
+        const PageHeading('Studli', subtitle: 'Version 1.0.0'),
         const Center(child: StoryArt('screen-01-0', height: 100)),
-        const Center(
-          child: Text(
-            'Studli',
-            style: TextStyle(fontSize: 22, fontWeight: FontWeight.w700),
-          ),
-        ),
-        const Center(child: Text('Version 1.0.0')),
         const SizedBox(height: 20),
         PressScale(
           child: ListTile(
             title: const Text('Privacy'),
-            subtitle: const Text('Your files stay on this phone'),
             trailing: const SketchIcon(Sketch.arrow),
             onTap: () => Navigator.push(
               context,
@@ -890,7 +891,6 @@ class AboutPage extends StatelessWidget {
         PressScale(
           child: ListTile(
             title: const Text('Open-source licences'),
-            subtitle: const Text('View acknowledgements'),
             trailing: const SketchIcon(Sketch.arrow),
             onTap: () => showLicensePage(
               context: context,
@@ -902,46 +902,19 @@ class AboutPage extends StatelessWidget {
         PressScale(
           child: ListTile(
             title: const Text('What’s new'),
-            subtitle: const Text('See version notes'),
             trailing: const SketchIcon(Sketch.arrow),
             onTap: () => Navigator.push(
               context,
               MaterialPageRoute(
                 builder: (context) => Scaffold(
-                  appBar: AppBar(title: const Text('What’s new')),
+                  appBar: AppBar(),
                   body: ListView(
                     children: [
-                      const PageHeading(
-                        'A few useful changes.',
-                        subtitle: 'Studli 1.0',
-                      ),
-                      const StudyArt(),
-                      for (final e in [
-                        (
-                          'Search by words',
-                          'Find passages inside your saved PDFs.',
-                        ),
-                        (
-                          'Save screenshots',
-                          'Send images straight to a subject.',
-                        ),
-                        (
-                          'Local backup reminders',
-                          'A gentle nudge, only if you want one.',
-                        ),
-                      ])
-                        PressScale(
-                          child: ListTile(
-                            title: Text(e.$1),
-                            subtitle: Text(e.$2),
-                          ),
-                        ),
-                      PressScale(
-                        child: TextButton(
-                          onPressed: () => Navigator.pop(context),
-                          child: const Text('Back to my library'),
-                        ),
-                      ),
+                      const PageHeading('What’s new.'),
+                      StudyArt(),
+                      const ListTile(title: Text('Full-text search')),
+                      const ListTile(title: Text('Screenshot import')),
+                      const ListTile(title: Text('Backup reminders')),
                     ],
                   ),
                 ),
@@ -958,37 +931,34 @@ class PrivacyPage extends StatelessWidget {
   const PrivacyPage({super.key});
   @override
   Widget build(BuildContext context) => Scaffold(
-    appBar: AppBar(title: const Text('Offline and private')),
+    appBar: AppBar(),
     body: ListView(
       children: [
-        const PageHeading('Still right here.', subtitle: 'Offline mode'),
+        const PageHeading('Offline and private.'),
         const Padding(
           padding: EdgeInsets.all(24),
-          child: Text(
-            'Your saved files, notes and content search work without internet.',
-          ),
+          child: Text('Saved files, notes and search work without internet.'),
         ),
-        for (final text in [
-          'Open a saved PDF',
-          'Search indexed text',
-          'Edit a note',
-          'Make a local backup',
-        ])
-          constPrivacyRow(text),
         const Padding(
-          padding: EdgeInsets.all(24),
-          child: Text(
-            'No account, cloud sync, ads or content uploads. Imported files are private copies. English OCR runs on this phone; handwriting and formulas may contain recognition mistakes. Indexing pauses in the background and resumes when reopening. Backups are local, unencrypted files — keep a copy somewhere only you can reach. Android backup and device transfer are turned off, so this app file is the only copy that leaves the phone. Sharing is always a destination you choose.',
+          padding: EdgeInsets.fromLTRB(24, 16, 24, 24),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text('No account, cloud sync, ads or uploads.'),
+              SizedBox(height: 8),
+              Text(
+                'Imported files are private copies. OCR runs on this phone; handwriting and formulas may be misread.',
+              ),
+              SizedBox(height: 8),
+              Text(
+                'Backups are local and unencrypted. Keep them somewhere only you can reach.',
+              ),
+              SizedBox(height: 8),
+              Text('Android backup and device transfer are off.'),
+            ],
           ),
         ),
       ],
-    ),
-  );
-  Widget constPrivacyRow(String text) => PressScale(
-    child: ListTile(
-      title: Text(text),
-      subtitle: const Text('Available offline'),
-      trailing: const SketchIcon(Sketch.check),
     ),
   );
 }

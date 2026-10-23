@@ -287,13 +287,11 @@ class _ClassroomSyncPageState extends State<ClassroomSyncPage>
     children: [
       const StoryArt('studli-classroom-onboarding', height: 220),
       Text(
-        'Your class files,\nready for study.',
+        'Connect your account.',
         style: Theme.of(context).textTheme.headlineMedium,
       ),
       const SizedBox(height: 16),
-      const Text(
-        'Choose your courses and save PDFs, images and Google Docs or Slides for offline study. Other links stay available at their source.',
-      ),
+      const Text('Save PDFs, images and Google Docs for offline study.'),
       const SizedBox(height: 12),
       const Text('Studli never uploads, changes or submits your work.'),
       _ErrorNotice(controller),
@@ -313,7 +311,7 @@ class _ClassroomSyncPageState extends State<ClassroomSyncPage>
           Padding(
             padding: EdgeInsets.only(bottom: 16),
             child: Text(
-              'Use the Android profile where your account is available. If your university blocks third-party apps, its administrator may need to allow Studli. A work profile is only needed if your university requires one.',
+              'Use the Android profile with your account. If your university blocks third-party apps, its administrator must allow Studli; a work profile may be needed.',
             ),
           ),
         ],
@@ -353,20 +351,18 @@ class _ClassroomSyncPageState extends State<ClassroomSyncPage>
             ),
           Text(
             chosen.isEmpty
-                ? 'Choose what comes home.'
+                ? 'No courses yet.'
                 : attention > 0
                 ? '$attention ${attention == 1 ? 'item needs' : 'items need'} you.'
                 : pending > 0
                 ? '$pending files ready to review.'
-                : 'A little closer to class.',
+                : 'Up to date.',
             style: Theme.of(context).textTheme.headlineSmall,
           ),
-          const SizedBox(height: 8),
-          Text(
-            chosen.isEmpty
-                ? 'Add courses, review their files and choose where they belong.'
-                : 'Check your chosen courses. Automatic saving only runs for courses where you turn it on.',
-          ),
+          if (chosen.isEmpty) ...[
+            const SizedBox(height: 8),
+            const Text('Add a course to review its files.'),
+          ],
           const SizedBox(height: 16),
           _Actions(
             children: [
@@ -431,9 +427,7 @@ class _ClassroomSyncPageState extends State<ClassroomSyncPage>
               children: [
                 const Padding(
                   padding: EdgeInsets.symmetric(vertical: 8),
-                  child: Text(
-                    'Saved files stay. You can browse or save older courses by hand.',
-                  ),
+                  child: Text('Saved files stay.'),
                 ),
                 if (archived)
                   for (final linked in controller.archivedCourses)
@@ -598,9 +592,7 @@ class _CourseSelectionState extends State<_CourseSelection> {
                   'Your Google account',
             ),
             const SizedBox(height: 12),
-            const Text(
-              'Select courses to review. Nothing downloads until you approve the files.',
-            ),
+            const Text('Nothing downloads until you approve files.'),
             const SizedBox(height: 16),
             TextField(
               onChanged: (value) => setState(() => query = value),
@@ -800,9 +792,7 @@ class _ReviewPageState extends State<_ReviewPage> {
             ),
             const SizedBox(height: 8),
             if (finished) ...[
-              const Text(
-                'Saved files are in your subjects. Review any problems in Classroom activity. You can keep saving by hand or turn on automatic saving below.',
-              ),
+              const Text('Problems appear in Classroom activity.'),
               if (failedCount > 0)
                 PressScale(
                   child: OutlinedButton(
@@ -845,9 +835,7 @@ class _ReviewPageState extends State<_ReviewPage> {
                 '${bytes == 0 && unknown > 0 ? 'Saved size is not known yet for $unknown ${unknown == 1 ? 'file' : 'files'}' : 'About ${_bytes(bytes)}${unknown > 0 ? ', plus $unknown ${unknown == 1 ? 'file' : 'files'} with unknown saved size' : ''}'}. Google Docs and Slides arrive as PDFs.',
               ),
               const SizedBox(height: 8),
-              const Text(
-                'This manual save uses your current connection. Files already saved are kept.',
-              ),
+              const Text('Uses your current connection. Saved files are kept.'),
             ],
             if (loading)
               const Padding(
@@ -891,14 +879,14 @@ class _ReviewPageState extends State<_ReviewPage> {
                           contentPadding: EdgeInsets.zero,
                           title: Text(item.title),
                           subtitle: const Text(
-                            'New version available · Current copy kept. Save the new version from the course.',
+                            'New version available. Current copy kept.',
                           ),
                         ),
                       for (final item in plans[id]!.alreadyKnown)
                         ListTile(
                           contentPadding: EdgeInsets.zero,
                           title: Text(item.title),
-                          subtitle: const Text('Already saved · Kept offline'),
+                          subtitle: const Text('Already saved'),
                         ),
                       for (final item in [
                         ...plans[id]!.downloads,
@@ -971,7 +959,6 @@ class _Destination extends StatelessWidget {
                 ? 'Choose a destination'
                 : 'Saves to ${subject.label}',
           ),
-          subtitle: const Text('Files stay in your Studli library'),
           trailing: const Icon(Icons.chevron_right_rounded),
           onTap: !canChange || controller.busy
               ? null
@@ -1118,7 +1105,7 @@ class _CoursePageState extends State<_CoursePage> {
                     await _confirm(
                       context,
                       'Remove this course?',
-                      'Saved files stay. Automatic saving stops, and files you removed stay excluded if you add this course again.',
+                      'Saved files stay. Automatic saving stops; removed files stay excluded if you add this course again.',
                       'Remove course',
                     )) {
                   await c.setAutoSave(course, false);
@@ -1225,7 +1212,7 @@ class _CoursePageState extends State<_CoursePage> {
               if (rows.isEmpty)
                 _Notice(
                   removed
-                      ? 'Files removed from this course will appear here. Restore one to save it again.'
+                      ? 'Removed files appear here. Restore one to save it again.'
                       : query.isNotEmpty
                       ? 'No matching material.'
                       : 'Check or review this course to see its material.',
@@ -1577,10 +1564,7 @@ class _ClassroomSyncDetailsPageState extends State<ClassroomSyncDetailsPage> {
         body: ListView(
           padding: const EdgeInsets.all(24),
           children: [
-            const Text(
-              'What arrived, what changed, and what needs another try.',
-            ),
-            const SizedBox(height: 16),
+            const SizedBox(height: 4),
             Wrap(
               spacing: 8,
               children: [
@@ -1628,9 +1612,7 @@ class _AccountPage extends StatelessWidget {
             style: Theme.of(context).textTheme.titleLarge,
           ),
           const SizedBox(height: 12),
-          const Text(
-            'Classroom is read-only. Your saved study files stay on this device when you disconnect or switch accounts.',
-          ),
+          const Text('Read-only. Saved files stay on this device.'),
           _ErrorNotice(controller),
           const SizedBox(height: 20),
           if (controller.connected) ...[
@@ -1648,7 +1630,7 @@ class _AccountPage extends StatelessWidget {
                         if (!await _confirm(
                           context,
                           'Switch Google account?',
-                          'Downloaded files stay. Current course links and files-you-removed memory are reset. You’ll choose courses for the other account.',
+                          'Downloaded files stay. Course links and removed-file memory reset. You’ll choose courses again.',
                           'Switch account',
                         )) {
                           return;
@@ -1671,7 +1653,7 @@ class _AccountPage extends StatelessWidget {
                         if (!await _confirm(
                           context,
                           'Disconnect Google Classroom?',
-                          'Downloaded files stay. Course links and files-you-removed memory are reset. If Google is unreachable, remove Studli’s access from your Google account too.',
+                          'Downloaded files stay. Course links and removed-file memory reset. If Google is unreachable, remove Studli’s access from your Google account too.',
                           'Disconnect',
                         )) {
                           return;

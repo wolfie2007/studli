@@ -1383,7 +1383,6 @@ class _NoteEditorPageState extends State<NoteEditorPage>
                         maxLength: 20000,
                         style: Theme.of(context).textTheme.bodyLarge,
                         decoration: const InputDecoration(
-                          hintText: 'Write something you want to remember…',
                           filled: false,
                           border: InputBorder.none,
                           enabledBorder: InputBorder.none,

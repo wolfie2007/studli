@@ -97,7 +97,7 @@ void main() {
               'phase=${controller.phase}, busy=${controller.busy}, error=${controller.error}',
         );
         expect(
-          find.textContaining('New version available · Current copy kept'),
+          find.textContaining('New version available. Current copy kept.'),
           findsOneWidget,
         );
         await tester.runAsync(() => tester.tap(find.text('Save 2 files')));

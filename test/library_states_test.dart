@@ -69,19 +69,19 @@ void main() {
       await tester.pumpAndSettle();
 
       // Nothing saved yet: an invitation, not a search that failed.
-      expect(find.text('Keep the useful ones close.'), findsOneWidget);
+      expect(find.text('No favorites yet.'), findsOneWidget);
       expect(find.text('Clear search'), findsNothing);
 
       await tester.enterText(find.byType(TextField), 'zzz');
       await tester.pumpAndSettle();
       expect(find.textContaining('zzz'), findsWidgets);
       expect(find.text('Clear search'), findsOneWidget);
-      expect(find.text('Keep the useful ones close.'), findsNothing);
+      expect(find.text('No favorites yet.'), findsNothing);
 
       // The reset puts the pane back.
       await tester.tap(find.text('Clear search'));
       await tester.pumpAndSettle();
-      expect(find.text('Keep the useful ones close.'), findsOneWidget);
+      expect(find.text('No favorites yet.'), findsOneWidget);
       expect(find.text('Clear search'), findsNothing);
     });
 
@@ -160,7 +160,7 @@ void main() {
 
       expect(find.textContaining('Continue'), findsOneWidget);
       expect(find.textContaining('Cell revision'), findsOneWidget);
-      expect(find.textContaining('your note'), findsOneWidget);
+      expect(find.textContaining('your note'), findsNothing);
 
       // The card can be put away, and then it stays away.
       await tester.tap(find.byTooltip('Hide continue reading'));

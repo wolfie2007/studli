@@ -95,17 +95,14 @@ class _ContinueCardState extends State<ContinueCard> {
       final page = current.page.clamp(1, current.total);
       return 'page $page of ${current.total}';
     }
-    return switch (current.type) {
-      'note' => 'your note',
-      'image' => 'your screenshot',
-      _ => 'your material',
-    };
+    return '';
   }
 
   @override
   Widget build(BuildContext context) {
     final current = item;
     if (loading || current == null) return const SizedBox.shrink();
+    final where = _where;
     final scheme = Theme.of(context).colorScheme;
     return Padding(
       padding: const EdgeInsets.fromLTRB(24, 16, 24, 0),
@@ -134,8 +131,10 @@ class _ContinueCardState extends State<ContinueCard> {
                       style: Theme.of(context).textTheme.bodyLarge,
                     ),
                   ),
-                  const SizedBox(width: 8),
-                  Text(_where, style: Theme.of(context).textTheme.bodyMedium),
+                  if (where.isNotEmpty) ...[
+                    const SizedBox(width: 8),
+                    Text(where, style: Theme.of(context).textTheme.bodyMedium),
+                  ],
                   PressScale(
                     child: IconButton(
                       onPressed: dismiss,

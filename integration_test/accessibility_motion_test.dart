@@ -86,7 +86,7 @@ void main() {
         isTrue,
       );
       await activate(find.bySemanticsLabel('Favorites'));
-      expect(find.text('Keep the useful ones close.'), findsOneWidget);
+      expect(find.text('No favorites yet.'), findsOneWidget);
       await SystemChrome.setPreferredOrientations([
         DeviceOrientation.landscapeLeft,
       ]);

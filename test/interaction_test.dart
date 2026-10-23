@@ -231,7 +231,7 @@ void main() {
       find.byWidgetPredicate(
         (w) =>
             w is TextField &&
-            w.decoration?.hintText == 'Search inside your materials',
+              w.decoration?.hintText == 'Search your library',
       ),
       'Mitochondria',
     );

@@ -68,6 +68,6 @@ void main() {
 
     expect(tester.takeException(), isNull);
     expect(find.text('Add exam date'), findsOneWidget);
-    expect(find.text('Link to subject (optional)'), findsOneWidget);
+    expect(find.text('Subject'), findsOneWidget);
   });
 }

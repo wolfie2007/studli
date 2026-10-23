@@ -13,10 +13,9 @@ Future<String?> editSubject(
   context,
   MaterialPageRoute(
     builder: (_) => Scaffold(
-      appBar: AppBar(
-        title: Text(subject == null ? 'New subject' : 'Edit subject'),
-      ),
-      body: Center(
+      appBar: AppBar(),
+      body: Align(
+        alignment: Alignment.topCenter,
         child: ConstrainedBox(
           constraints: const BoxConstraints(maxWidth: 600),
           child: _SubjectEditor(store: store, subject: subject),
@@ -82,10 +81,7 @@ class _SubjectEditorState extends State<_SubjectEditor> {
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           PageHeading(
-            widget.subject == null
-                ? 'Give it a home.'
-                : 'Make it easy to find.',
-            subtitle: 'A course, a topic, or whatever makes sense to you.',
+            widget.subject == null ? 'New subject.' : 'Edit subject.',
           ),
           Padding(
             padding: const EdgeInsets.fromLTRB(24, 35, 24, 35),
@@ -113,7 +109,6 @@ class _SubjectEditorState extends State<_SubjectEditor> {
                   textCapitalization: TextCapitalization.words,
                   decoration: InputDecoration(
                     labelText: 'Subject name',
-                    hintText: 'e.g. Database Systems',
                     errorText: error,
                   ),
                   onSubmitted: (_) => save(),
@@ -140,17 +135,10 @@ class _SubjectEditorState extends State<_SubjectEditor> {
                   ],
                 ),
                 const SizedBox(height: 20),
-                const Text(
-                  'You can rename this subject or change its cover later.',
-                ),
                 PressScale(
                   child: TextButton(
                     onPressed: () => setState(() => details = !details),
-                    child: Text(
-                      details
-                          ? 'Hide optional details'
-                          : 'More details (optional)',
-                    ),
+                    child: Text(details ? 'Hide details' : 'More details'),
                   ),
                 ),
                 AnimatedSize(
@@ -160,8 +148,7 @@ class _SubjectEditorState extends State<_SubjectEditor> {
                           controller: semester,
                           maxLength: 40,
                           decoration: const InputDecoration(
-                            labelText: 'Semester (optional)',
-                            hintText: 'e.g. Spring 2026',
+                            labelText: 'Semester',
                           ),
                         )
                       : const SizedBox.shrink(),

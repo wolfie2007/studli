@@ -113,7 +113,7 @@ void main() {
       await settle();
       await tester.flingFrom(origin, Offset(-size.width * .45, 0), 1600);
       await settle();
-      expect(find.text('Search inside your materials'), findsWidgets);
+      expect(find.text('Search your library'), findsWidgets);
       expect(tester.takeException(), isNull);
       await tester.pumpWidget(
         MaterialApp(

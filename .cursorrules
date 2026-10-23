@@ -7,3 +7,4 @@
 3. Binary Capture Standard: In Windows PowerShell, never pipe stdout (> screenshot.png) as it corrupts PNG with UTF-16LE. Use: `adb shell screencap -p /sdcard/sc.png` and `adb pull /sdcard/sc.png <dest>`.
 4. Workspace Hygiene: Never leave scratch SVGs, HTMLs, test MP4s, or build APK dumps in the repository. Always keep PROJECT_STATE.md updated as the single source of truth.
 5. Quality Gates: Before completing, `flutter analyze` must have 0 issues and the full `flutter test` suite must pass.
+6. Copy Discipline: Cut taglines, helper text and secondary labels. If a screen needs them to make sense, fix the layout (grouping, trailing values, progressive disclosure, one clear action). Keep only copy that prevents a mistake, data loss, security harm, failed recovery, or an accessibility failure, and tighten it to one sentence. Verify copy cuts at 320 dp and 1.3–2.0 text scale. See AGENTS.md section 2.

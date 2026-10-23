@@ -131,7 +131,6 @@ class _CreateBackupPageState extends State<CreateBackupPage> {
     canPop: !busy,
     child: Scaffold(
       appBar: AppBar(
-        title: const Text('Local backup'),
         leading: SketchButton(
           Sketch.back,
           label: 'Back',
@@ -142,14 +141,14 @@ class _CreateBackupPageState extends State<CreateBackupPage> {
         child: ConstrainedBox(
           constraints: const BoxConstraints(maxWidth: 620),
           child: ListView(
-            padding: const EdgeInsets.fromLTRB(24, 24, 24, 16),
+            padding: const EdgeInsets.fromLTRB(24, 24, 24, 128),
             children: [
               Text(
                 saved
-                    ? 'A spare copy.\nSafely saved.'
+                    ? 'Backup saved.'
                     : error == null
-                    ? 'Keep a spare copy.'
-                    : 'Backup could not finish.',
+                    ? 'Local backup.'
+                    : 'Backup failed.',
                 style: Theme.of(context).textTheme.headlineMedium,
               ),
               const SizedBox(height: 24),
@@ -197,7 +196,7 @@ class _CreateBackupPageState extends State<CreateBackupPage> {
                 ),
               ] else ...[
                 const Text(
-                  'One file with your subjects, PDFs, screenshots, notes and favorites.',
+                  'Subjects, PDFs, screenshots, notes and favorites in one file.',
                 ),
                 const SizedBox(height: 20),
                 FutureBuilder<int>(
@@ -295,29 +294,42 @@ class _CreateBackupPageState extends State<CreateBackupPage> {
       // floating in the middle of a long page (V5).
       bottomNavigationBar: saved
           ? null
-          : SafeArea(
-              child: Padding(
-                padding: const EdgeInsets.fromLTRB(24, 0, 24, 16),
-                child: Column(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    if (busy) ...[
-                      const LinearProgressIndicator(),
-                      const SizedBox(height: 14),
-                    ],
-                    PressScale(
-                      child: FilledButton(
-                        onPressed: busy ? null : create,
-                        child: Text(
-                          busy
-                              ? progressPhase
-                              : error != null
-                              ? 'Choose another location'
-                              : 'Choose location & back up',
+          : Container(
+              decoration: BoxDecoration(
+                color: Theme.of(context).scaffoldBackgroundColor,
+                border: Border(
+                  top: BorderSide(
+                    color: Theme.of(
+                      context,
+                    ).colorScheme.outlineVariant.withValues(alpha: 0.4),
+                  ),
+                ),
+              ),
+              child: SafeArea(
+                top: false,
+                child: Padding(
+                  padding: const EdgeInsets.fromLTRB(24, 8, 24, 16),
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      if (busy) ...[
+                        const LinearProgressIndicator(),
+                        const SizedBox(height: 14),
+                      ],
+                      PressScale(
+                        child: FilledButton(
+                          onPressed: busy ? null : create,
+                          child: Text(
+                            busy
+                                ? progressPhase
+                                : error != null
+                                ? 'Choose another location'
+                                : 'Choose location & back up',
+                          ),
                         ),
                       ),
-                    ),
-                  ],
+                    ],
+                  ),
                 ),
               ),
             ),
@@ -644,21 +656,20 @@ class _RestoreBackupPageState extends State<RestoreBackupPage> {
           label: 'Back',
           onPressed: busy ? null : () => Navigator.pop(context),
         ),
-        title: const Text('Restore backup'),
       ),
       body: ListView(
-        padding: const EdgeInsets.all(22),
+        padding: const EdgeInsets.fromLTRB(22, 22, 22, 32),
         children: [
           Text(
             result != null
-                ? 'Your shelf is back.'
+                ? 'Restore complete.'
                 : encrypted && preview == null
-                ? 'This backup is locked.'
+                ? 'Passphrase needed.'
                 : error != null && preview == null
-                ? 'This backup can’t be opened.'
+                ? 'Restore failed.'
                 : preview == null
-                ? 'Checking your backup.'
-                : 'Your saved library.',
+                ? 'Checking backup.'
+                : 'Restore backup.',
             style: Theme.of(context).textTheme.headlineMedium,
           ),
           const SizedBox(height: 20),
@@ -699,7 +710,7 @@ class _RestoreBackupPageState extends State<RestoreBackupPage> {
             ),
             const SizedBox(height: 14),
             const Text(
-              'Files are available offline. Content search is rebuilding. Your existing profile was kept unless you chose the backup details.',
+              'Files are offline. Search is rebuilding. Your profile was kept unless you chose backup details.',
             ),
             const SizedBox(height: 26),
             PressScale(
@@ -783,7 +794,7 @@ class _RestoreBackupPageState extends State<RestoreBackupPage> {
                   contentPadding: EdgeInsets.zero,
                   title: const Text('Use backup details and app settings'),
                   subtitle: const Text(
-                    'Only choose this if you want this phone to use the name and preferences in the backup.',
+                    'Replaces this phone’s name and preferences.',
                   ),
                   value: useProfile,
                   onChanged: busy

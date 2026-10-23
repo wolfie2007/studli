@@ -71,7 +71,6 @@ class _TimetablePageState extends State<TimetablePage> {
   @override
   Widget build(BuildContext context) => Scaffold(
     appBar: AppBar(
-      title: const Text('Schedule'),
       actions: [
         AppIconButton(
           icon: AppIcons.calendar,
@@ -106,18 +105,11 @@ class _TimetablePageState extends State<TimetablePage> {
 
   Widget _empty(BuildContext context) => ListView(
     children: [
-      const PageHeading(
-        'Your week, at a glance.',
-        subtitle: 'Bring your class timetable in once',
-      ),
+      const PageHeading('Your week.'),
       const Center(child: ThemedStudliArt('screen-18-1', height: 160)),
       const Padding(
         padding: EdgeInsets.fromLTRB(24, 8, 24, 24),
-        child: Text(
-          'Copy a ready-made question, paste it into any AI along with your '
-          'timetable, then bring the table back here. Nothing leaves your '
-          'phone unless you paste it yourself.',
-        ),
+        child: Text('Nothing leaves your phone unless you paste it yourself.'),
       ),
       Padding(
         padding: const EdgeInsets.symmetric(horizontal: 24),
@@ -225,7 +217,7 @@ class _TimetablePageState extends State<TimetablePage> {
     final details = [
       if (room.isNotEmpty) timetableRoomLabel(room),
       if (item.teacher.isNotEmpty) item.teacher,
-      _kindLabel(item.kind),
+      if (item.kind != 'lecture') _kindLabel(item.kind),
     ].join(' · ');
     // Today sits on a raised sheet, so the day you are in is the day you can
     // find (V7).
@@ -710,7 +702,6 @@ Future<void> editTimetableClass(
                 ),
                 decoration: const InputDecoration(
                   labelText: 'Class name',
-                  hintText: 'e.g. Computer Organization',
                   counterText: '',
                 ),
                 onChanged: (_) {
@@ -936,8 +927,7 @@ Future<void> editTimetableClass(
                       controller: room,
                       maxLength: 40,
                       decoration: const InputDecoration(
-                        labelText: 'Room (optional)',
-                        hintText: 'e.g. Lab 3',
+                        labelText: 'Room',
                         counterText: '',
                       ),
                     ),
@@ -948,8 +938,7 @@ Future<void> editTimetableClass(
                       controller: teacher,
                       maxLength: 60,
                       decoration: const InputDecoration(
-                        labelText: 'Teacher (optional)',
-                        hintText: 'e.g. Dr. Smith',
+                        labelText: 'Teacher',
                         counterText: '',
                       ),
                     ),
@@ -983,7 +972,7 @@ Future<void> editTimetableClass(
                       Text(
                         showAdvancedWeeks
                             ? 'Hide alternating weeks'
-                            : 'Alternating A/B weeks (optional)...',
+                            : 'Alternating weeks',
                         style: TextStyle(
                           fontSize: 13,
                           fontWeight: FontWeight.w500,
@@ -1693,7 +1682,7 @@ class _TimetableImportPageState extends State<TimetableImportPage> {
 
   @override
   Widget build(BuildContext context) => Scaffold(
-    appBar: AppBar(title: const Text('Import timetable')),
+    appBar: AppBar(),
     body: ListView(
       padding: EdgeInsets.only(
         bottom: 40 + MediaQuery.paddingOf(context).bottom,
@@ -1727,9 +1716,8 @@ class _TimetableImportPageState extends State<TimetableImportPage> {
     crossAxisAlignment: CrossAxisAlignment.start,
     children: [
       const Text(
-        'Copy the question below, paste it into any AI (with a photo of your '
-        'timetable if you like), then paste the table the AI gives you back '
-        'into Studli.',
+        'Copy the question, add a photo of your timetable, then paste the '
+        "AI's reply back here.",
       ),
       const SizedBox(height: 20),
       SizedBox(
@@ -1748,9 +1736,9 @@ class _TimetableImportPageState extends State<TimetableImportPage> {
         maxLines: 2,
         minLines: 1,
         decoration: const InputDecoration(
-          labelText: 'Bell schedule (optional)',
+          labelText: 'Bell schedule',
           hintText: '08:00, 08:50, 09:40',
-          helperText: 'Only if your timetable uses period numbers like P1, P2.',
+          helperText: 'For period numbers like P1.',
         ),
       ),
       const SizedBox(height: 24),

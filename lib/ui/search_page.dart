@@ -405,7 +405,7 @@ class SearchPageState extends State<SearchPage> {
           },
           textInputAction: TextInputAction.search,
           decoration: InputDecoration(
-            hintText: 'Search inside your materials',
+            hintText: 'Search your library',
             // shrink-wrapped: the 48 slot must not stretch the 20px glyph, and
             // an unwrapped Center would grow to the field's full width and
             // squeeze the input down to zero.
@@ -573,9 +573,8 @@ class SearchPageState extends State<SearchPage> {
           )
         else
           const EmptyState.notYet(
-            title: 'Remember the idea,\nnot the filename.',
-            body:
-                'Search titles, notes, PDF text and text in images. Partial words and small typos work too.',
+            title: 'Search your library.',
+            body: 'Find a title, a note, or words inside a PDF.',
             icon: Sketch.search,
           ),
       ] else ...[

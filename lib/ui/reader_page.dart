@@ -1887,9 +1887,7 @@ class _MaterialEditorState extends State<_MaterialEditor> {
                   controller: details,
                   maxLength: 2000,
                   maxLines: 3,
-                  decoration: const InputDecoration(
-                    labelText: 'Details (optional)',
-                  ),
+                  decoration: const InputDecoration(labelText: 'Details'),
                 ),
               ],
               if (error != null) Text(error!),

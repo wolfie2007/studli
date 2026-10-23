@@ -453,11 +453,7 @@ class _ImportPageState extends State<ImportPage> {
                       maxLength: 65,
                       decoration: const InputDecoration(
                         labelText: 'Image title prefix',
-                        hintText: 'e.g. Integration exercises',
                       ),
-                    ),
-                    const Text(
-                      'Titles will use this prefix followed by 01, 02… You can edit each one.',
                     ),
                     Align(
                       alignment: Alignment.centerLeft,
@@ -689,11 +685,9 @@ class _ImportPageState extends State<ImportPage> {
                         maxLength: 80,
                         decoration: InputDecoration(
                           labelText: e.file.type == 'image'
-                              ? 'Image title (required)'
-                              : 'PDF title (optional)',
-                          hintText: e.file.type == 'image'
-                              ? 'e.g. Normalisation worked example'
-                              : e.file.name,
+                              ? 'Image title'
+                              : 'PDF title',
+                          hintText: e.file.type == 'image' ? null : e.file.name,
                           errorText: e.error,
                         ),
                       ),
@@ -703,9 +697,7 @@ class _ImportPageState extends State<ImportPage> {
                         enabled: !busy,
                         maxLength: 2000,
                         maxLines: 2,
-                        decoration: const InputDecoration(
-                          labelText: 'Details (optional)',
-                        ),
+                        decoration: const InputDecoration(labelText: 'Details'),
                       ),
                       if (entries.length > 1)
                         ExpansionTile(

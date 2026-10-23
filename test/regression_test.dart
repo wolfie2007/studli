@@ -372,14 +372,21 @@ void main() {
       await _settle(tester);
       expect(find.text('0 words'), findsOneWidget);
 
-      await tester.enterText(find.byType(TextField).at(1), 'alpha beta gamma');
-      await tester.pump();
+      await tester.enterText(
+        find.byWidgetPredicate(
+          (widget) =>
+              widget is TextField &&
+              widget.controller is NoteTextController,
+        ),
+        'alpha beta gamma',
+      );
+      await tester.pump(const Duration(milliseconds: 300));
       expect(find.text('3 words'), findsOneWidget);
       await tester.pumpWidget(const SizedBox.shrink());
     });
 
     testWidgets(
-      'note editor renders screenshot attachment and removes it immediately on tap',
+      'note editor renders a screenshot attachment and removes it from actions',
       (tester) async {
         late Directory directory;
         late LibraryStore store;
@@ -449,11 +456,12 @@ void main() {
         await _settle(tester);
 
         expect(find.text('Diagram'), findsOneWidget);
-        expect(find.byTooltip('Remove from note'), findsOneWidget);
+        expect(find.byTooltip('Image actions'), findsOneWidget);
 
-        await tester.tap(find.byTooltip('Remove from note'));
-        await tester.pump();
-        await tester.pump(const Duration(milliseconds: 200));
+        await tester.tap(find.byTooltip('Image actions'));
+        await tester.pumpAndSettle();
+        await tester.tap(find.text('Remove from note'));
+        await tester.pumpAndSettle();
 
         expect(find.text('Diagram'), findsNothing);
         await tester.pumpWidget(const SizedBox.shrink());

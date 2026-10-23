@@ -1,105 +1,25 @@
 import 'dart:async';
 import 'dart:convert';
+
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
+
 import '../core/library_store.dart';
 import '../core/models.dart';
 import '../core/platform_bridge.dart';
-import '../core/note_span_edit.dart';
 import 'design.dart';
 import 'motion_image_viewer.dart';
+import 'note_text_controller.dart';
+import 'note_toolbar.dart';
 import 'subject_forms.dart';
 
-class NoteTextController extends TextEditingController {
-  List<Map<String, dynamic>> spans = [];
-  String previous = '';
-  NoteTextController() {
-    addListener(adjust);
-  }
-  void adjust() {
-    final next = text;
-    if (next == previous) return;
-    var start = 0;
-    while (start < next.length &&
-        start < previous.length &&
-        next[start] == previous[start]) {
-      start++;
-    }
-    var oldEnd = previous.length, newEnd = next.length;
-    while (oldEnd > start &&
-        newEnd > start &&
-        previous[oldEnd - 1] == next[newEnd - 1]) {
-      oldEnd--;
-      newEnd--;
-    }
-    spans = transformNoteSpans(
-      spans,
-      start: start,
-      oldEnd: oldEnd,
-      newEnd: newEnd,
-      textLength: next.length,
-    );
-    previous = next;
-  }
+export 'note_text_controller.dart';
 
-  void refreshStyles() => notifyListeners();
-  void styleSelection(String kind) {
-    final a = selection.start, b = selection.end;
-    if (a < 0 || b <= a) return;
-    if (spans.length >= 128) spans.removeAt(0);
-    final existing = spans.indexWhere(
-      (s) => s['start'] == a && s['end'] == b && s['kind'] == kind,
-    );
-    if (existing >= 0) {
-      spans.removeAt(existing);
-    } else {
-      spans.add({'start': a, 'end': b, 'kind': kind});
-    }
-    notifyListeners();
-  }
-
-  @override
-  TextSpan buildTextSpan({
-    required BuildContext context,
-    TextStyle? style,
-    required bool withComposing,
-  }) => rangeSpan(0, text.length, style: style);
-
-  TextSpan rangeSpan(int start, int end, {TextStyle? style}) {
-    final boundaries = <int>{start, end};
-    for (final s in spans) {
-      boundaries.add((s['start'] as int).clamp(start, end));
-      boundaries.add((s['end'] as int).clamp(start, end));
-    }
-    final sorted = boundaries.toList()..sort();
-    return TextSpan(
-      style: style,
-      children: [
-        for (var i = 0; i < sorted.length - 1; i++)
-          TextSpan(
-            text: text.substring(sorted[i], sorted[i + 1]),
-            style: spanStyle(sorted[i], sorted[i + 1]),
-          ),
-      ],
-    );
-  }
-
-  TextStyle spanStyle(int a, int b) {
-    final kinds = spans
-        .where((s) => (s['start'] as int) <= a && (s['end'] as int) >= b)
-        .map((s) => s['kind'])
-        .toSet();
-    return TextStyle(
-      fontWeight: kinds.contains('bold') || kinds.contains('heading')
-          ? FontWeight.w700
-          : null,
-      fontSize: kinds.contains('heading') ? 22 : null,
-      decoration: kinds.contains('underline') ? TextDecoration.underline : null,
-      backgroundColor: kinds.contains('highlight')
-          ? const Color(0xfffbe3b2)
-          : null,
-      color: kinds.contains('highlight') ? ink : null,
-    );
-  }
+class _NoteSnapshot {
+  final String text;
+  final List<Map<String, dynamic>> spans;
+  final TextSelection selection;
+  _NoteSnapshot(this.text, this.spans, this.selection);
 }
 
 class NoteEditorPage extends StatefulWidget {
@@ -122,26 +42,34 @@ class _NoteEditorPageState extends State<NoteEditorPage>
   final body = NoteTextController();
   final bodyFocus = FocusNode();
   final titleFocus = FocusNode();
-  bool editingChecklist = false;
-
-  /// Whether a text field holds the focus, and with it the keyboard.
-  bool typing = false;
   final attachments = <Map<String, dynamic>>[];
-  final attachmentPager = PageController();
-  int attachmentPage = 0;
-  bool _showTypographyBar = false;
-  String? subject, error;
-  Timer? debounce;
-  bool busy = false, dirty = false, allowPop = false, loaded = false;
+  final _attachmentsKey = GlobalKey();
+  final Map<String, MaterialItem?> _attachmentItemCache = {};
+  final ValueNotifier<int> _wordCountNotifier = ValueNotifier<int>(0);
+  final List<_NoteSnapshot> _undo = [];
+  final List<_NoteSnapshot> _redo = [];
 
-  /// A draft was open when the editor loaded, so the body says so.
+  bool editingChecklist = false;
+  bool typing = false;
+  bool showFormatBar = false;
+  bool busy = false;
+  bool dirty = false;
+  bool loaded = false;
   bool draftRestored = false;
+  bool _leaving = false;
+  bool _applyingFormat = false;
+  String? subject, error;
+  String _lastCountedText = '';
+  Timer? _draftTimer, _wordTimer;
+  late Future<List<Subject>> subjectsFuture = widget.store.subjects();
+
   String get draftKey => 'draft:${widget.item?.id ?? 'new'}';
   String get document =>
       jsonEncode({'spans': body.spans, 'attachments': attachments});
-  late Future<List<Subject>> subjectsFuture = widget.store.subjects();
-  final Map<String, MaterialItem?> _attachmentItemCache = {};
-  final ValueNotifier<int> _wordCountNotifier = ValueNotifier<int>(0);
+  bool get hasContent =>
+      title.text.trim().isNotEmpty ||
+      body.text.trim().isNotEmpty ||
+      attachments.isNotEmpty;
 
   @override
   void initState() {
@@ -164,168 +92,63 @@ class _NoteEditorPageState extends State<NoteEditorPage>
     }
   }
 
-  void itemChanged() async {
-    final current = await widget.store.item(widget.item!.id);
-    if (mounted && current != null) {
-      setState(() {});
-    }
+  void itemChanged() {
+    if (mounted) setState(() {});
   }
 
   void focusChanged() {
     if (!mounted) return;
     setState(() {
-      // The window is resized for the keyboard on this platform, so the inset
-      // is never reported. The focus is what says the keyboard is up (V6).
       typing = bodyFocus.hasFocus || titleFocus.hasFocus;
-      if (!bodyFocus.hasFocus) editingChecklist = false;
-    });
-  }
-
-  void editChecklist() {
-    setState(() => editingChecklist = true);
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (mounted) bodyFocus.requestFocus();
-    });
-  }
-
-  void editChecklistAt(int offset) {
-    setState(() => editingChecklist = true);
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (mounted) {
-        bodyFocus.requestFocus();
-        body.selection = TextSelection.collapsed(
-          offset: offset.clamp(0, body.text.length),
-        );
+      if (!bodyFocus.hasFocus) {
+        editingChecklist = false;
+        showFormatBar = false;
       }
     });
   }
 
-  Widget checklistBody() {
-    var offset = 0;
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        for (final line in body.text.split('\n'))
-          (() {
-            final start = offset;
-            offset += line.length + 1;
-            final check = line.startsWith('☐ ') || line.startsWith('☑ ');
-            final isChecked = line.startsWith('☑ ');
-            final text = Text.rich(
-              body.rangeSpan(
-                start + (check ? 2 : 0),
-                start + line.length,
-                style: Theme.of(context).textTheme.bodyLarge?.copyWith(
-                  height: 1.35,
-                  letterSpacing: -0.1,
-                ),
-              ),
-            );
-            void toggle() {
-              if (busy) return;
-              Haptics.checkbox(context);
-              body.value = body.value.copyWith(
-                text: body.text.replaceRange(
-                  start,
-                  start + 1,
-                  isChecked ? '☐' : '☑',
-                ),
-              );
-            }
-
-            return check
-                ? PressScale(
-                    child: Stack(
-                      alignment: Alignment.centerLeft,
-                      children: [
-                        CheckboxTheme(
-                          data: CheckboxTheme.of(context).copyWith(
-                            fillColor: const WidgetStatePropertyAll(
-                              Colors.transparent,
-                            ),
-                            checkColor: const WidgetStatePropertyAll(
-                              Colors.transparent,
-                            ),
-                            side: const BorderSide(color: Colors.transparent),
-                            overlayColor: const WidgetStatePropertyAll(
-                              Colors.transparent,
-                            ),
-                            splashRadius: 0,
-                          ),
-                          child: CheckboxListTile(
-                            value: isChecked,
-                            onChanged: busy
-                                ? null
-                                : (checked) {
-                                    toggle();
-                                  },
-                            controlAffinity: ListTileControlAffinity.leading,
-                            contentPadding: const EdgeInsets.symmetric(
-                              horizontal: 2,
-                            ),
-                            dense: true,
-                            visualDensity: VisualDensity.compact,
-                            title: CheckStrike(checked: isChecked, child: text),
-                          ),
-                        ),
-                        Positioned(
-                          left: 2,
-                          top: 0,
-                          bottom: 0,
-                          child: Center(
-                            child: ExcludeSemantics(
-                              child: IgnorePointer(
-                                child: LivingInkCheckbox(
-                                  checked: isChecked,
-                                  onChanged: null,
-                                ),
-                              ),
-                            ),
-                          ),
-                        ),
-                      ],
-                    ),
-                  )
-                : Padding(
-                    padding: const EdgeInsets.symmetric(vertical: 8),
-                    child: text,
-                  );
-          })(),
-        // The body has one way in: the tool dock's "Edit note text" button.
-        // A second entry point in the body made the same action look like
-        // two different ones (U4).
-      ],
-    );
+  Map<String, dynamic> _document(String? encoded) {
+    try {
+      final data = jsonDecode(
+        encoded == null || encoded.isEmpty ? '{}' : encoded,
+      );
+      return data is Map ? Map<String, dynamic>.from(data) : {};
+    } catch (_) {
+      return {};
+    }
   }
+
+  List<Map<String, dynamic>> _spansFrom(Map<String, dynamic> doc) =>
+      (doc['spans'] as List? ?? [])
+          .whereType<Map>()
+          .map((span) => Map<String, dynamic>.from(span))
+          .toList();
+
+  List<Map<String, dynamic>> _attachmentsFrom(Map<String, dynamic> doc) =>
+      (doc['attachments'] as List? ?? [])
+          .whereType<Map>()
+          .map((attachment) => Map<String, dynamic>.from(attachment))
+          .toList();
 
   Future<void> load() async {
     final draft = await widget.store.value(draftKey) as Map?;
     if (!mounted) return;
+    final doc = _document(
+      draft?['document'] as String? ?? widget.item?.document ?? '{}',
+    );
     title.text = draft?['title'] as String? ?? widget.item?.title ?? '';
-    body.text = draft?['body'] as String? ?? widget.item?.body ?? '';
+    body.load(
+      draft?['body'] as String? ?? widget.item?.body ?? '',
+      _spansFrom(doc),
+    );
+    attachments.addAll(_attachmentsFrom(doc));
     subject =
         draft?['subjectId'] as String? ??
         widget.item?.subjectId ??
         widget.subjectId;
-    try {
-      final doc =
-          jsonDecode(
-                draft?['document'] as String? ?? widget.item?.document ?? '{}',
-              )
-              as Map;
-      body.spans = (doc['spans'] as List? ?? [])
-          .map((s) => Map<String, dynamic>.from(s as Map))
-          .toList();
-      attachments.addAll(
-        (doc['attachments'] as List? ?? []).map(
-          (s) => Map<String, dynamic>.from(s as Map),
-        ),
-      );
-    } catch (_) {
-      /* Plain notes from earlier versions remain editable. */
-    }
     title.addListener(edited);
     body.addListener(edited);
+    _lastCountedText = body.text;
     _wordCountNotifier.value = words(body.text).length;
     setState(() {
       loaded = true;
@@ -334,207 +157,297 @@ class _NoteEditorPageState extends State<NoteEditorPage>
     });
   }
 
-  void edited() {
-    if (!mounted) return;
-    _wordCountNotifier.value = words(body.text).length;
-    if (!dirty) {
-      setState(() => dirty = true);
+  void _scheduleWordCount({bool immediate = false}) {
+    _wordTimer?.cancel();
+    if (immediate) {
+      _lastCountedText = body.text;
+      _wordCountNotifier.value = words(body.text).length;
+      return;
     }
-    debounce?.cancel();
-    debounce = Timer(const Duration(milliseconds: 450), persistDraft);
+    if (body.text == _lastCountedText) return;
+    _wordTimer = Timer(const Duration(milliseconds: 220), () {
+      if (!mounted) return;
+      _lastCountedText = body.text;
+      _wordCountNotifier.value = words(body.text).length;
+    });
   }
 
-  /// A note with no words and no images has nothing worth keeping, so it is
-  /// never stored as a draft. That also stops an emptied note from
-  /// shadowing the saved one when the editor is reopened (M6).
-  bool get empty => body.text.trim().isEmpty && attachments.isEmpty;
+  void edited({bool clearHistory = true}) {
+    if (!mounted || _applyingFormat) return;
+    final hadHistory = _undo.isNotEmpty || _redo.isNotEmpty;
+    if (clearHistory) {
+      _undo.clear();
+      _redo.clear();
+    }
+    var changed = hadHistory && clearHistory;
+    if (!dirty) {
+      dirty = true;
+      changed = true;
+    }
+    if (error != null) {
+      error = null;
+      changed = true;
+    }
+    if (changed) setState(() {});
+    _scheduleWordCount();
+    _draftTimer?.cancel();
+    _draftTimer = Timer(const Duration(milliseconds: 350), persistDraft);
+  }
 
   Future<void> persistDraft() async {
-    final snapshot = {
+    if (!hasContent) {
+      await widget.store.removeValue(draftKey);
+      return;
+    }
+    await widget.store.putValue(draftKey, {
       'title': title.text,
       'body': body.text,
       'subjectId': subject,
       'document': document,
-    };
-    if (empty) {
-      await widget.store.removeValue(draftKey);
-      return;
-    }
-    await widget.store.putValue(draftKey, snapshot);
+    });
+  }
+
+  void _persistQuietly() {
+    unawaited(persistDraft().catchError((_) {}));
   }
 
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
-    if (state != AppLifecycleState.resumed && dirty) persistDraft();
+    if (state != AppLifecycleState.resumed && dirty) {
+      _draftTimer?.cancel();
+      _persistQuietly();
+    }
   }
 
   @override
   void dispose() {
+    if (dirty) {
+      _draftTimer?.cancel();
+      _persistQuietly();
+    }
     WidgetsBinding.instance.removeObserver(this);
     widget.store.subjectsNotifier.removeListener(subjectsChanged);
     if (widget.item != null) {
       widget.store.itemNotifier(widget.item!.id).removeListener(itemChanged);
     }
+    _draftTimer?.cancel();
+    _wordTimer?.cancel();
     _wordCountNotifier.dispose();
-    debounce?.cancel();
     title.dispose();
     body.dispose();
     bodyFocus.removeListener(focusChanged);
     bodyFocus.dispose();
     titleFocus.removeListener(focusChanged);
     titleFocus.dispose();
-    attachmentPager.dispose();
     super.dispose();
   }
 
-  /// Leaving the editor never commits silently.
-  ///
-  /// The note is autosaved as a draft, so the choice is explicit: keep the
-  /// draft, or throw it away. "Done" is the only commit (M6).
-  Future<void> back() async {
+  _NoteSnapshot _snapshot() => _NoteSnapshot(
+    body.text,
+    body.spans.map((span) => Map<String, dynamic>.from(span)).toList(),
+    body.selection,
+  );
+
+  void _record(_NoteSnapshot snapshot) {
+    _undo.add(snapshot);
+    if (_undo.length > 40) _undo.removeAt(0);
+    _redo.clear();
+  }
+
+  void _restore(_NoteSnapshot snapshot) {
+    _applyingFormat = true;
+    body.restore(snapshot.text, snapshot.spans, snapshot.selection);
+    _applyingFormat = false;
+    edited(clearHistory: false);
+    setState(() {});
+  }
+
+  bool _change(bool Function() change) {
+    final before = _snapshot();
+    _applyingFormat = true;
+    final changed = change();
+    _applyingFormat = false;
+    if (!changed) return false;
+    _record(before);
+    edited(clearHistory: false);
+    setState(() {});
+    return true;
+  }
+
+  void _undoFormat() {
+    if (_undo.isEmpty) return;
+    final current = _snapshot();
+    final snapshot = _undo.removeLast();
+    _redo.add(current);
+    if (_redo.length > 40) _redo.removeAt(0);
+    _restore(snapshot);
+  }
+
+  void _redoFormat() {
+    if (_redo.isEmpty) return;
+    final current = _snapshot();
+    final snapshot = _redo.removeLast();
+    _undo.add(current);
+    if (_undo.length > 40) _undo.removeAt(0);
+    _restore(snapshot);
+  }
+
+  void _showEditor({int? caret}) {
+    final at = caret ?? (body.selection.start < 0 ? body.text.length : null);
+    if (at != null) {
+      body.selection = TextSelection.collapsed(
+        offset: at.clamp(0, body.text.length),
+      );
+    }
+    if (!editingChecklist || !showFormatBar) {
+      setState(() {
+        editingChecklist = true;
+        showFormatBar = true;
+      });
+    }
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      bodyFocus.requestFocus();
+      if (at != null) {
+        body.selection = TextSelection.collapsed(
+          offset: at.clamp(0, body.text.length),
+        );
+      }
+    });
+  }
+
+  void editChecklistAt(int offset) {
     if (busy) return;
-    if (!dirty) {
-      await leave();
+    _showEditor(caret: offset);
+  }
+
+  void openStyle() {
+    _showEditor();
+    if (!showFormatBar) setState(() => showFormatBar = true);
+  }
+
+  void _applyKind(String kind) {
+    if (busy) return;
+    if (body.selection.isCollapsed && kind != 'heading') {
+      feedback(context, 'Select words first.');
       return;
     }
-    if (!mounted) return;
-    final choice = await studliDialog<String>(
-      context: context,
-      builder: (context) => AlertDialog(
-        title: const Text('Leave this note?'),
-        content: Text(
-          widget.item == null
-              ? 'This note is not in your library yet. Your words are kept as a draft on this phone.'
-              : 'Your changes are kept as a draft on this phone. The saved note stays as it was.',
-        ),
-        actions: [
-          PressScale(
-            child: TextButton(
-              onPressed: () => Navigator.pop(context, 'keep'),
-              child: const Text('Keep editing'),
-            ),
-          ),
-          PressScale(
-            child: TextButton(
-              onPressed: () => Navigator.pop(context, 'discard'),
-              child: const Text('Discard changes'),
-            ),
-          ),
-          PressScale(
-            child: FilledButton(
-              onPressed: () => Navigator.pop(context, 'save'),
-              child: const Text('Save and close'),
-            ),
-          ),
-        ],
-      ),
-    );
-    if (choice == null || !mounted) return;
-    if (choice == 'discard') {
-      await discard();
-      return;
-    }
-    if (choice == 'save') {
-      await save();
+    if (!_change(() => body.toggleStyle(kind))) {
+      feedback(
+        context,
+        kind == 'heading' ? 'Write a line first.' : 'Select words first.',
+      );
     }
   }
 
-  /// Throws the draft away. A saved note keeps its content; a new note is
-  /// simply never created.
-  Future<void> discard() async {
-    debounce?.cancel();
-    await widget.store.removeValue(draftKey);
-    dirty = false;
-    await leave();
+  void _applyHeading() => _applyKind('heading');
+
+  void _applyBody() {
+    if (busy) return;
+    _change(body.removeHeading);
   }
+
+  void _applyPrefix(String prefix) {
+    if (busy) return;
+    _showEditor();
+    _change(() => body.toggleLinePrefix(prefix));
+  }
+
+  void _clearFormatting() {
+    if (busy) return;
+    _change(body.clearSelection);
+  }
+
+  void toggleHighlight() {
+    if (busy) return;
+    if (!bodyFocus.hasFocus && !editingChecklist) {
+      _showEditor(caret: body.text.length);
+      feedback(context, 'Select words to highlight.');
+      return;
+    }
+    if (body.selection.isCollapsed) {
+      final word = body.wordAt(body.selection.start);
+      if (word == null) {
+        feedback(context, 'Select words to highlight.');
+        return;
+      }
+      body.selection = word;
+    }
+    if (!_change(() => body.toggleStyle('highlight'))) {
+      feedback(context, 'Select words to highlight.');
+    }
+  }
+
+  void addChecklist() {
+    if (busy) return;
+    _showEditor();
+    _change(() => body.toggleLinePrefix('☐ '));
+  }
+
+  Future<bool> _chooseSubject({bool forSave = false}) async {
+    final chosen = await pickSubject(
+      context,
+      widget.store,
+      value: subject,
+      title: forSave ? 'Save to subject' : 'Choose subject',
+    );
+    if (chosen == null || !mounted) return false;
+    setState(() => subject = chosen);
+    edited(clearHistory: false);
+    return true;
+  }
+
+  Future<void> back() => leave();
 
   Future<void> leave() async {
-    await widget.store.setSetting('resumeItem', null);
-    if (mounted) {
-      setState(() => allowPop = true);
-      Navigator.pop(context);
+    if (busy) return;
+    _draftTimer?.cancel();
+    _wordTimer?.cancel();
+    if (dirty) {
+      try {
+        await persistDraft();
+        dirty = false;
+      } catch (e) {
+        if (mounted) setState(() => error = readableError(e));
+        return;
+      }
     }
+    await _finish();
+  }
+
+  Future<void> _finish() async {
+    try {
+      await widget.store.setSetting('resumeItem', null);
+    } catch (_) {}
+    if (!mounted) return;
+    setState(() => _leaving = true);
+    Navigator.pop(context);
   }
 
   Future<void> save() async {
     if (busy) return;
-    if (subject == null) {
-      await chooseSubject();
-      if (subject == null || !mounted) return;
-    }
-    if (empty) {
-      if (widget.item == null) {
-        setState(
-          () => error = 'Write something or add an image before saving.',
-        );
-        return;
-      }
-      final messenger = ScaffoldMessenger.of(context);
-      // The note has been emptied. The honest outcome is to remove it
-      // rather than to keep a note that says nothing (M6).
-      final remove = await studliDialog<bool>(
-        context: context,
-        builder: (context) => AlertDialog(
-          title: const Text('Delete this note?'),
-          content: const Text(
-            'It is empty now. You can undo this for a few seconds.',
-          ),
-          actions: [
-            PressScale(
-              child: TextButton(
-                onPressed: () => Navigator.pop(context, false),
-                child: const Text('Keep editing'),
-              ),
-            ),
-            PressScale(
-              child: FilledButton(
-                onPressed: () => Navigator.pop(context, true),
-                child: const Text('Delete note'),
-              ),
-            ),
-          ],
-        ),
-      );
-      if (remove != true || !mounted) return;
-      final id = widget.item!.id;
-      await widget.store.deleteItem(id);
-      await widget.store.removeValue(draftKey);
-      dirty = false;
-      messenger.removeCurrentSnackBar();
-      messenger.showSnackBar(
-        SnackBar(
-          content: const Text('Note deleted.'),
-          duration: Motion.undo,
-          dismissDirection: DismissDirection.horizontal,
-          action: SnackBarAction(
-            label: 'Undo',
-            onPressed: () async {
-              final undone = await widget.store.undoDelete(id);
-              if (!undone) {
-                messenger.showSnackBar(
-                  const SnackBar(content: Text('The Undo period has ended.')),
-                );
-              }
-            },
-          ),
-        ),
-      );
-      await leave();
+    if (!hasContent) {
+      setState(() => error = 'Add a title, some words, or an image.');
       return;
     }
-    debounce?.cancel();
+    if (subject == null && !await _chooseSubject(forSave: true)) return;
+    if (!mounted) return;
+    _draftTimer?.cancel();
     setState(() => busy = true);
     try {
       await widget.store.saveNote(
         id: widget.item?.id,
         subjectId: subject!,
-        title: title.text.trim().isEmpty ? 'Untitled note' : title.text,
-        body: body.text.trim().isEmpty ? 'Attached study images.' : body.text,
+        title: title.text.trim().isEmpty ? 'Untitled note' : title.text.trim(),
+        body: body.text,
         document: document,
         details: widget.item?.details ?? '',
       );
       dirty = false;
-      await leave();
+      try {
+        await widget.store.removeValue(draftKey);
+      } catch (_) {}
+      await _finish();
     } catch (e) {
       if (mounted) setState(() => error = readableError(e));
     } finally {
@@ -542,151 +455,103 @@ class _NoteEditorPageState extends State<NoteEditorPage>
     }
   }
 
-  Future<void> chooseSubject() async {
-    String? chosen = subject;
-    await sheet(
-      context,
-      StatefulBuilder(
-        builder: (context, set) => Padding(
-          padding: const EdgeInsets.all(24),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              sheetHeader(context, 'Save to a subject'),
-              SubjectSelector(
-                store: widget.store,
-                value: chosen,
-                title: 'Save this note to…',
-                onChanged: (v) => set(() => chosen = v),
-              ),
-              PressScale(
-                child: FilledButton(
-                  onPressed: chosen == null
-                      ? null
-                      : () => Navigator.pop(context),
-                  child: const Text('Use this subject'),
-                ),
-              ),
-            ],
-          ),
+  void _resetClean({required bool wasNew}) {
+    _applyingFormat = true;
+    _undo.clear();
+    _redo.clear();
+    if (wasNew) {
+      title.text = '';
+      body.load('', const []);
+      attachments.clear();
+      subject = widget.subjectId;
+    }
+    _applyingFormat = false;
+    _attachmentItemCache.clear();
+    _lastCountedText = body.text;
+    _wordCountNotifier.value = words(body.text).length;
+    dirty = false;
+    draftRestored = false;
+    error = null;
+    editingChecklist = false;
+    showFormatBar = false;
+  }
+
+  Future<void> discardDraft() async {
+    if (busy) return;
+    final scheme = Theme.of(context).colorScheme;
+    final confirmed = await studliDialog<bool>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: const Text('Discard draft?'),
+        content: Text(
+          widget.item == null
+              ? 'This new note will not be kept.'
+              : 'The saved note stays as it was.',
         ),
-      ),
-    );
-    if (mounted && chosen != null) {
-      setState(() => subject = chosen);
-      edited();
-    }
-  }
-
-  void prefix(String value) {
-    final selection = body.selection;
-    final offset = selection.start < 0 ? body.text.length : selection.start;
-    final start = offset == 0 ? 0 : body.text.lastIndexOf('\n', offset - 1) + 1;
-    final extent = selection.end < 0 ? offset : selection.end;
-    final endAt = body.text.indexOf(
-      '\n',
-      extent > offset ? extent - 1 : extent,
-    );
-    final end = endAt < 0 ? body.text.length : endAt;
-    final lines = body.text.substring(start, end).split('\n');
-    final strip = RegExp(r'^(?:• |☐ |☑ |\d+\. )');
-    final remove = lines.every(
-      (line) => value == '1. '
-          ? RegExp(r'^\d+\. ').hasMatch(line)
-          : line.startsWith(value),
-    );
-    var number = 1;
-    if (value == '1. ' && start > 0) {
-      final previousLine = body.text.substring(0, start - 1).split('\n').last;
-      final previousNumber = RegExp(r'^(\d+)\. ').firstMatch(previousLine);
-      if (previousNumber != null) {
-        number = int.parse(previousNumber.group(1)!) + 1;
-      }
-    }
-    var lineStart = start, delta = 0;
-    final replacements = <(int, String, String)>[];
-    for (final line in lines) {
-      final clean = line.replaceFirst(strip, '');
-      final prefix = value == '1. ' ? '${number++}. ' : value;
-      final replacement = remove ? clean : '$prefix$clean';
-      replacements.add((lineStart, line, replacement));
-      delta += replacement.length - line.length;
-      lineStart += line.length + 1;
-    }
-    // Apply from the bottom so each edit shifts existing emphasis ranges correctly.
-    for (final (at, line, replacement) in replacements.reversed) {
-      body.value = TextEditingValue(
-        text: body.text.replaceRange(at, at + line.length, replacement),
-        selection: TextSelection.collapsed(offset: at + replacement.length),
-      );
-    }
-    body.selection = TextSelection.collapsed(
-      offset: (extent + delta).clamp(0, body.text.length),
-    );
-    editChecklist();
-  }
-
-  Future<void> format() async {
-    final choice = await sheet<String>(
-      context,
-      Column(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          sheetHeader(context, 'Text style'),
-          Wrap(
-            spacing: 12,
-            runSpacing: 8,
-            children: [
-              for (final e in [
-                ('bold', 'B'),
-                ('underline', 'U'),
-                ('heading', 'Heading'),
-                ('body', 'Body'),
-                ('bullets', 'Bullets'),
-                ('numbers', 'Numbers'),
-                ('checklist', 'Checklist'),
-              ])
-                PressScale(
-                  child: TextButton(
-                    onPressed: () => Navigator.pop(context, e.$1),
-                    child: Text(e.$2),
-                  ),
-                ),
-            ],
+        actions: [
+          PressScale(
+            child: TextButton(
+              onPressed: () => Navigator.pop(context, false),
+              child: const Text('Cancel'),
+            ),
           ),
-          const SizedBox(height: 24),
+          PressScale(
+            child: FilledButton(
+              onPressed: () => Navigator.pop(context, true),
+              style: FilledButton.styleFrom(
+                backgroundColor: scheme.error,
+                foregroundColor: scheme.onError,
+              ),
+              child: const Text('Discard'),
+            ),
+          ),
         ],
       ),
     );
-    if (choice == null) return;
-    applyStyle(choice);
+    if (confirmed != true || !mounted) return;
+    _draftTimer?.cancel();
+    await widget.store.removeValue(draftKey);
+    if (!mounted) return;
+    if (widget.item != null) {
+      final item = await widget.store.item(widget.item!.id);
+      if (!mounted) return;
+      if (item != null) {
+        setState(() {
+          _applyingFormat = true;
+          title.text = item.title;
+          final doc = _document(item.document);
+          body.load(item.body, _spansFrom(doc));
+          attachments
+            ..clear()
+            ..addAll(_attachmentsFrom(doc));
+          subject = item.subjectId;
+          _applyingFormat = false;
+          _attachmentItemCache.clear();
+          _lastCountedText = body.text;
+          _wordCountNotifier.value = words(body.text).length;
+          dirty = false;
+          draftRestored = false;
+          error = null;
+          editingChecklist = false;
+          showFormatBar = false;
+        });
+      }
+    } else {
+      setState(() => _resetClean(wasNew: true));
+    }
   }
 
-  void applyStyle(String choice) {
-    switch (choice) {
-      case 'bullets':
-        prefix('• ');
-      case 'numbers':
-        prefix('1. ');
-      case 'checklist':
-        prefix('☐ ');
-      case 'body':
-        final a = body.selection.start < 0 ? 0 : body.selection.start;
-        final lineEnd = body.text.indexOf('\n', a);
-        final b = body.selection.isCollapsed
-            ? (lineEnd < 0 ? body.text.length : lineEnd)
-            : body.selection.end;
-        body.spans.removeWhere(
-          (s) =>
-              s['kind'] == 'heading' &&
-              (s['start'] as int) <= b &&
-              (s['end'] as int) > a,
-        );
-        body.refreshStyles();
-      default:
-        body.styleSelection(choice);
-    }
-    edited();
+  void _scrollToAttachments() {
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      final target = _attachmentsKey.currentContext;
+      if (!mounted || target == null) return;
+      Scrollable.ensureVisible(
+        target,
+        alignment: .15,
+        duration: Motion.time(context, Motion.base),
+        curve: Motion.easeOut,
+      );
+    });
   }
 
   Future<void> attach() async {
@@ -694,34 +559,29 @@ class _NoteEditorPageState extends State<NoteEditorPage>
     if (attachments.length >= 100) {
       feedback(
         context,
-        'A note can hold up to 100 images. Remove an attachment before adding another.',
+        'A note can hold up to 100 images. Remove one before adding another.',
       );
       return;
     }
-    if (subject == null) {
-      await chooseSubject();
-      if (subject == null) return;
-    }
+    if (subject == null && !await _chooseSubject()) return;
     if (!mounted) return;
     final choice = await sheet<bool>(
       context,
       Column(
         mainAxisSize: MainAxisSize.min,
         children: [
-          sheetHeader(context, 'Add to this note'),
+          sheetHeader(context, 'Add images'),
           PressScale(
             child: ListTile(
               leading: const SketchIcon(Sketch.image),
-              title: const Text('Choose screenshots'),
-              subtitle: const Text('Android photo picker'),
+              title: const Text('Choose photos'),
               onTap: () => Navigator.pop(context, true),
             ),
           ),
           PressScale(
             child: ListTile(
               leading: const SketchIcon(Sketch.folder),
-              title: const Text('Choose an image file'),
-              subtitle: const Text('From Files'),
+              title: const Text('Choose files'),
               onTap: () => Navigator.pop(context, false),
             ),
           ),
@@ -729,10 +589,10 @@ class _NoteEditorPageState extends State<NoteEditorPage>
         ],
       ),
     );
-    if (choice == null) return;
-    if (!mounted) return;
+    if (choice == null || !mounted) return;
     setState(() => busy = true);
     List<IncomingFile> files = [];
+    var added = 0;
     try {
       await persistDraft();
       files = await PlatformBridge.pick(images: choice);
@@ -757,6 +617,7 @@ class _NoteEditorPageState extends State<NoteEditorPage>
               attachments.add({'hash': item.hash, 'name': item.title});
               dirty = true;
             });
+            added++;
             edited();
             await persistDraft();
           }
@@ -769,10 +630,17 @@ class _NoteEditorPageState extends State<NoteEditorPage>
           'A note can hold up to 100 images. Remaining selections were not copied.',
         );
       }
-      if (failures.isNotEmpty && mounted) {
+      if (!mounted) return;
+      if (failures.isNotEmpty) {
         feedback(context, failures.join('\n'));
+      } else if (added > 0) {
+        feedback(context, added == 1 ? 'Image added.' : '$added images added.');
       }
-      if (mounted) edited();
+      if (added > 0) {
+        edited();
+        await persistDraft();
+        _scrollToAttachments();
+      }
     } catch (e) {
       if (mounted) feedback(context, readableError(e));
     } finally {
@@ -796,17 +664,33 @@ class _NoteEditorPageState extends State<NoteEditorPage>
   }
 
   void removeAttachment(Map<String, dynamic> a) {
-    final targetHash = a['hash'] as String?;
+    final index = attachments.indexOf(a);
+    if (index < 0) return;
     setState(() {
-      attachments.removeWhere((item) => item['hash'] == targetHash);
-      if (targetHash != null) _attachmentItemCache.remove(targetHash);
-      if (attachmentPage >= attachments.length && attachmentPage > 0) {
-        attachmentPage = attachments.length - 1;
-      }
+      attachments.removeAt(index);
       dirty = true;
     });
     edited();
-    persistDraft();
+    _persistQuietly();
+    feedback(
+      context,
+      'Image removed.',
+      action: SnackBarAction(
+        label: 'Undo',
+        onPressed: () {
+          if (!mounted) return;
+          setState(() {
+            attachments.insert(
+              index.clamp(0, attachments.length),
+              Map<String, dynamic>.from(a),
+            );
+            dirty = true;
+          });
+          edited();
+          _persistQuietly();
+        },
+      ),
+    );
   }
 
   Future<void> openAttachment(MaterialItem item) async {
@@ -828,37 +712,58 @@ class _NoteEditorPageState extends State<NoteEditorPage>
   Future<void> attachmentActions(Map<String, dynamic> a) async {
     final item = await attachmentItem(a);
     if (!mounted) return;
+    final name = (a['name'] as String?)?.trim();
+    final scheme = Theme.of(context).colorScheme;
     final choice = await sheet<String>(
       context,
       Column(
         mainAxisSize: MainAxisSize.min,
         children: [
-          sheetHeader(context, a['name'] as String),
-          for (final e in [
-            ('open', 'Open image', 'View at full size'),
-            ('remove', 'Remove from note', 'Remove from this note'),
-            ('save', 'Save to Gallery', 'Choose the image location'),
-          ])
-            PressScale(
-              child: ListTile(
-                title: Text(e.$2),
-                subtitle: Text(e.$3),
-                onTap: () => Navigator.pop(context, e.$1),
-              ),
+          sheetHeader(context, name == null || name.isEmpty ? 'Image' : name),
+          PressScale(
+            child: ListTile(
+              leading: const SketchIcon(Sketch.share),
+              title: const Text('Open image'),
+              onTap: () => Navigator.pop(context, 'open'),
             ),
+          ),
+          PressScale(
+            child: ListTile(
+              leading: const SketchIcon(Sketch.image),
+              title: const Text('Save to Gallery'),
+              onTap: () => Navigator.pop(context, 'save'),
+            ),
+          ),
+          PressScale(
+            child: ListTile(
+              leading: SketchIcon(Sketch.trash, color: scheme.error),
+              title: Text(
+                'Remove from note',
+                style: TextStyle(
+                  color: scheme.error,
+                  fontWeight: FontWeight.w600,
+                ),
+              ),
+              onTap: () => Navigator.pop(context, 'remove'),
+            ),
+          ),
           const SizedBox(height: 24),
         ],
       ),
     );
-    if (!mounted) return;
+    if (!mounted || choice == null) return;
     if (choice == 'remove') {
       removeAttachment(a);
-    } else if (item == null) {
+      return;
+    }
+    if (item == null || item.fileId == null) {
       feedback(
         context,
-        'This attachment is unavailable. Its original may need importing again.',
+        'This image is unavailable. Import it again to use it.',
       );
-    } else if (choice == 'open') {
+      return;
+    }
+    if (choice == 'open') {
       await openAttachment(item);
     } else if (choice == 'save') {
       try {
@@ -872,136 +777,120 @@ class _NoteEditorPageState extends State<NoteEditorPage>
     }
   }
 
-  Widget attachmentCard(
-    Map<String, dynamic> a, {
-    required bool isSingle,
-  }) => FutureBuilder<MaterialItem?>(
-    future: attachmentItem(a),
-    builder: (context, snapshot) {
-      final item = snapshot.data;
-      final borderSide = BorderSide(
-        color: Theme.of(context).colorScheme.outline.withValues(alpha: .5),
-        width: 0.8,
-      );
-      if (snapshot.connectionState == ConnectionState.waiting && item == null) {
-        return Container(
-          height: isSingle ? 240 : 200,
-          decoration: BoxDecoration(
-            color: Theme.of(
-              context,
-            ).colorScheme.surfaceContainerHighest.withValues(alpha: .3),
-            borderRadius: BorderRadius.circular(16),
-            border: Border.all(
-              color: borderSide.color,
-              width: borderSide.width,
-            ),
-          ),
-          child: const Center(
-            child: SizedBox(
-              width: 24,
-              height: 24,
-              child: CircularProgressIndicator(strokeWidth: 2),
-            ),
-          ),
-        );
-      }
-      if (item == null) {
-        return Container(
-          height: isSingle ? 120 : 200,
-          padding: const EdgeInsets.all(16),
-          decoration: BoxDecoration(
-            color: Theme.of(
-              context,
-            ).colorScheme.surfaceContainerHighest.withValues(alpha: .3),
-            borderRadius: BorderRadius.circular(16),
-            border: Border.all(
-              color: borderSide.color,
-              width: borderSide.width,
-            ),
-          ),
-          child: Column(
-            mainAxisAlignment: MainAxisAlignment.center,
-            children: [
-              const SketchIcon(Sketch.image, size: 28),
-              const SizedBox(height: 8),
-              Text(
-                a['name'] as String? ?? 'Screenshot unavailable',
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-                style: Theme.of(context).textTheme.bodySmall,
-              ),
-              const SizedBox(height: 8),
-              PressScale(
-                child: TextButton(
-                  onPressed: busy ? null : () => removeAttachment(a),
-                  child: const Text('Remove from note'),
+  Widget attachmentCard(Map<String, dynamic> a, {required bool isSingle}) =>
+      FutureBuilder<MaterialItem?>(
+        future: attachmentItem(a),
+        builder: (context, snapshot) {
+          final item = snapshot.data;
+          final scheme = Theme.of(context).colorScheme;
+          final borderSide = BorderSide(
+            color: scheme.outline.withValues(alpha: .5),
+            width: .8,
+          );
+          if (snapshot.connectionState == ConnectionState.waiting &&
+              item == null) {
+            return Container(
+              height: isSingle ? 240 : 200,
+              decoration: BoxDecoration(
+                color: scheme.surfaceContainerHighest.withValues(alpha: .3),
+                borderRadius: BorderRadius.circular(16),
+                border: Border.all(
+                  color: borderSide.color,
+                  width: borderSide.width,
                 ),
               ),
-            ],
-          ),
-        );
-      }
-
-      final imageFile = widget.store.fileFor(item.fileId!);
-      return PressScale(
-        child: Container(
-          decoration: BoxDecoration(
-            borderRadius: BorderRadius.circular(16),
-            border: Border.all(
-              color: borderSide.color,
-              width: borderSide.width,
-            ),
-            boxShadow: [
-              BoxShadow(
-                color: Colors.black.withValues(alpha: .04),
-                blurRadius: 8,
-                offset: const Offset(0, 2),
+              child: const Center(
+                child: SizedBox(
+                  width: 24,
+                  height: 24,
+                  child: CircularProgressIndicator(strokeWidth: 2),
+                ),
               ),
-            ],
-          ),
-          child: ClipRRect(
-            borderRadius: BorderRadius.circular(16),
-            child: Stack(
-              fit: StackFit.passthrough,
-              children: [
-                InkWell(
-                  onTap: () => openAttachment(item),
-                  child: SizedBox(
-                    height: isSingle ? 240 : 200,
-                    width: isSingle ? double.infinity : 260,
-                    child: Hero(
-                      tag: 'image:${item.id}',
-                      child: Image(
-                        image: boundedImage(imageFile, maxEdge: 1200),
-                        fit: BoxFit.cover,
-                        errorBuilder: (context, e, stack) => Container(
-                          color: Theme.of(
-                            context,
-                          ).colorScheme.surfaceContainerHighest,
-                          child: const Center(
-                            child: SketchIcon(Sketch.image, size: 28),
+            );
+          }
+          if (item == null) {
+            return Container(
+              height: isSingle ? 120 : 200,
+              padding: const EdgeInsets.all(16),
+              decoration: BoxDecoration(
+                color: scheme.surfaceContainerHighest.withValues(alpha: .3),
+                borderRadius: BorderRadius.circular(16),
+                border: Border.all(
+                  color: borderSide.color,
+                  width: borderSide.width,
+                ),
+              ),
+              child: Column(
+                mainAxisAlignment: MainAxisAlignment.center,
+                children: [
+                  const SketchIcon(Sketch.image, size: 28),
+                  const SizedBox(height: 8),
+                  Text(
+                    (a['name'] as String?)?.trim().isNotEmpty == true
+                        ? a['name'] as String
+                        : 'Image unavailable',
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: Theme.of(context).textTheme.bodySmall,
+                  ),
+                  const SizedBox(height: 8),
+                  PressScale(
+                    child: TextButton(
+                      onPressed: busy ? null : () => removeAttachment(a),
+                      child: const Text('Remove from note'),
+                    ),
+                  ),
+                ],
+              ),
+            );
+          }
+
+          final imageFile = widget.store.fileFor(item.fileId!);
+          return PressScale(
+            child: Container(
+              decoration: BoxDecoration(
+                borderRadius: BorderRadius.circular(16),
+                border: Border.all(
+                  color: borderSide.color,
+                  width: borderSide.width,
+                ),
+              ),
+              child: ClipRRect(
+                borderRadius: BorderRadius.circular(16),
+                child: Stack(
+                  fit: StackFit.passthrough,
+                  children: [
+                    InkWell(
+                      onTap: () => openAttachment(item),
+                      child: SizedBox(
+                        height: isSingle ? 240 : 200,
+                        width: isSingle ? double.infinity : 260,
+                        child: Hero(
+                          tag: 'image:${item.id}',
+                          child: Image(
+                            image: boundedImage(imageFile, maxEdge: 1200),
+                            fit: BoxFit.cover,
+                            errorBuilder: (context, e, stack) => Container(
+                              color: scheme.surfaceContainerHighest,
+                              child: const Center(
+                                child: SketchIcon(Sketch.image, size: 28),
+                              ),
+                            ),
                           ),
                         ),
                       ),
                     ),
-                  ),
-                ),
-                Positioned(
-                  top: 8,
-                  right: 8,
-                  child: Row(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      Container(
+                    Positioned(
+                      top: 8,
+                      right: 8,
+                      child: Container(
                         decoration: BoxDecoration(
-                          color: Theme.of(
-                            context,
-                          ).colorScheme.surface.withValues(alpha: .85),
+                          color: scheme.surface.withValues(alpha: .88),
                           shape: BoxShape.circle,
                         ),
                         child: PressScale(
                           child: IconButton(
-                            tooltip: 'Attachment actions',
+                            tooltip: 'Image actions',
                             constraints: const BoxConstraints(
                               minWidth: 44,
                               minHeight: 44,
@@ -1012,54 +901,31 @@ class _NoteEditorPageState extends State<NoteEditorPage>
                           ),
                         ),
                       ),
-                      const SizedBox(width: 6),
-                      Container(
-                        decoration: BoxDecoration(
-                          color: Theme.of(
-                            context,
-                          ).colorScheme.surface.withValues(alpha: .85),
-                          shape: BoxShape.circle,
-                        ),
-                        child: PressScale(
-                          child: IconButton(
-                            tooltip: 'Remove from note',
-                            constraints: const BoxConstraints(
-                              minWidth: 44,
-                              minHeight: 44,
-                            ),
-                            padding: EdgeInsets.zero,
-                            icon: const SketchIcon(Sketch.close, size: 20),
-                            onPressed: busy ? null : () => removeAttachment(a),
+                    ),
+                    Positioned(
+                      left: 0,
+                      right: 0,
+                      bottom: 0,
+                      child: IgnorePointer(
+                        child: Container(
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 12,
+                            vertical: 8,
                           ),
-                        ),
-                      ),
-                    ],
-                  ),
-                ),
-                Positioned(
-                  left: 0,
-                  right: 0,
-                  bottom: 0,
-                  child: Container(
-                    padding: const EdgeInsets.symmetric(
-                      horizontal: 12,
-                      vertical: 8,
-                    ),
-                    decoration: BoxDecoration(
-                      gradient: LinearGradient(
-                        begin: Alignment.bottomCenter,
-                        end: Alignment.topCenter,
-                        colors: [
-                          Colors.black.withValues(alpha: .6),
-                          Colors.transparent,
-                        ],
-                      ),
-                    ),
-                    child: Row(
-                      children: [
-                        Expanded(
+                          decoration: BoxDecoration(
+                            gradient: LinearGradient(
+                              begin: Alignment.bottomCenter,
+                              end: Alignment.topCenter,
+                              colors: [
+                                Colors.black.withValues(alpha: .6),
+                                Colors.transparent,
+                              ],
+                            ),
+                          ),
                           child: Text(
-                            a['name'] as String? ?? item.title,
+                            (a['name'] as String?)?.trim().isNotEmpty == true
+                                ? a['name'] as String
+                                : item.title,
                             maxLines: 1,
                             overflow: TextOverflow.ellipsis,
                             style: const TextStyle(
@@ -1069,60 +935,36 @@ class _NoteEditorPageState extends State<NoteEditorPage>
                             ),
                           ),
                         ),
-                        const SizedBox(width: 4),
-                        Text(
-                          item.state == 'complete'
-                              ? 'Text ready'
-                              : 'Tap to zoom',
-                          style: TextStyle(
-                            color: Colors.white.withValues(alpha: .8),
-                            fontSize: 11,
-                          ),
-                        ),
-                      ],
+                      ),
                     ),
-                  ),
+                  ],
                 ),
-              ],
+              ),
             ),
-          ),
-        ),
+          );
+        },
       );
-    },
-  );
-
-  Widget attachment(Map<String, dynamic> a) =>
-      attachmentCard(a, isSingle: true);
 
   Widget attachmentsSection() {
     if (attachments.isEmpty) return const SizedBox.shrink();
     if (attachments.length == 1) {
       return Padding(
+        key: _attachmentsKey,
         padding: const EdgeInsets.only(top: 20),
         child: FadeIn(child: attachmentCard(attachments.first, isSingle: true)),
       );
     }
     return Padding(
+      key: _attachmentsKey,
       padding: const EdgeInsets.only(top: 20),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Row(
-            children: [
-              Text(
-                'Screenshots (${attachments.length})',
-                style: Theme.of(
-                  context,
-                ).textTheme.titleSmall?.copyWith(fontWeight: FontWeight.w700),
-              ),
-              const Spacer(),
-              Text(
-                'Tap to zoom',
-                style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                  color: Theme.of(context).colorScheme.onSurfaceVariant,
-                ),
-              ),
-            ],
+          Text(
+            'Images (${attachments.length})',
+            style: Theme.of(
+              context,
+            ).textTheme.titleSmall?.copyWith(fontWeight: FontWeight.w700),
           ),
           const SizedBox(height: 10),
           SizedBox(
@@ -1143,157 +985,291 @@ class _NoteEditorPageState extends State<NoteEditorPage>
     );
   }
 
-  void toggleHighlight() {
+  void _toggleChecklistAt(int start, bool checked) {
     if (busy) return;
-    if (body.selection.isCollapsed) {
-      final pos = body.selection.baseOffset;
-      if (pos >= 0 && pos <= body.text.length && body.text.isNotEmpty) {
-        var start = (pos == body.text.length) ? pos - 1 : pos;
-        if (start < 0) start = 0;
-        if (RegExp(r'\s').hasMatch(body.text[start]) && start > 0) {
-          start--;
-        }
-        if (!RegExp(r'\s').hasMatch(body.text[start])) {
-          var wordStart = start;
-          while (wordStart > 0 &&
-              !RegExp(r'\s').hasMatch(body.text[wordStart - 1])) {
-            wordStart--;
-          }
-          var wordEnd = start;
-          while (wordEnd < body.text.length &&
-              !RegExp(r'\s').hasMatch(body.text[wordEnd])) {
-            wordEnd++;
-          }
-          if (wordEnd > wordStart) {
-            body.selection = TextSelection(
-              baseOffset: wordStart,
-              extentOffset: wordEnd,
-            );
-            body.styleSelection('highlight');
-            edited();
-            return;
-          }
-        }
-      }
-      feedback(context, 'Place cursor on a word or select text to highlight.');
-    } else {
-      body.styleSelection('highlight');
-      edited();
-    }
+    body.value = body.value.copyWith(
+      text: body.text.replaceRange(start, start + 1, checked ? '☐' : '☑'),
+    );
   }
 
-  Widget _buildMainBar() => Row(
-    mainAxisAlignment: MainAxisAlignment.spaceEvenly,
-    children: [
-      // Four tools, one meaning each. Writing is a tool like the others, so
-      // the body no longer carries a second "Edit note text" pill, and the
-      // checklist lives in the style sheet where the other blocks live (U4).
-      SketchButton(
-        Sketch.text,
-        label: 'Edit note text',
-        onPressed: busy ? null : editChecklist,
+  Widget checklistBody() {
+    var offset = 0;
+    final scheme = Theme.of(context).colorScheme;
+    final base = Theme.of(
+      context,
+    ).textTheme.bodyLarge?.copyWith(height: 1.35, letterSpacing: -0.1);
+    return GestureDetector(
+      behavior: HitTestBehavior.translucent,
+      onTap: busy ? null : () => editChecklistAt(body.text.length),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          for (final line in body.text.split('\n'))
+            (() {
+              final start = offset;
+              offset += line.length + 1;
+              final check = line.startsWith('☐ ') || line.startsWith('☑ ');
+              final isChecked = line.startsWith('☑ ');
+              final textStart = start + (check ? 2 : 0);
+              final text = Text.rich(
+                body.rangeSpan(
+                  textStart,
+                  start + line.length,
+                  style: base,
+                  highlightFill: NoteTextController.highlightFill(scheme),
+                  highlightInk: NoteTextController.highlightInk(scheme),
+                ),
+              );
+              if (!check) {
+                return GestureDetector(
+                  behavior: HitTestBehavior.opaque,
+                  onTap: busy ? null : () => editChecklistAt(textStart),
+                  child: ConstrainedBox(
+                    constraints: const BoxConstraints(minHeight: 28),
+                    child: Padding(
+                      padding: const EdgeInsets.symmetric(vertical: 8),
+                      child: text,
+                    ),
+                  ),
+                );
+              }
+              return Row(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  SizedBox(
+                    width: 48,
+                    height: 48,
+                    child: Center(
+                      child: Semantics(
+                        label: isChecked ? 'Uncheck item' : 'Check item',
+                        child: LivingInkCheckbox(
+                          checked: isChecked,
+                          onChanged: busy
+                              ? null
+                              : (_) => _toggleChecklistAt(start, isChecked),
+                        ),
+                      ),
+                    ),
+                  ),
+                  Expanded(
+                    child: GestureDetector(
+                      behavior: HitTestBehavior.opaque,
+                      onTap: busy ? null : () => editChecklistAt(textStart),
+                      child: Padding(
+                        padding: const EdgeInsets.symmetric(vertical: 10),
+                        child: CheckStrike(checked: isChecked, child: text),
+                      ),
+                    ),
+                  ),
+                ],
+              );
+            })(),
+          const SizedBox(height: 80, width: double.infinity),
+        ],
       ),
-      SketchButton(
-        Sketch.edit,
-        label: 'Text style',
-        onPressed: busy ? null : format,
-      ),
-      SketchButton(
-        Sketch.marker,
-        label: 'Highlight selection',
-        onPressed: busy ? null : toggleHighlight,
-      ),
-      SketchButton(
-        Sketch.image,
-        label: 'Add images',
-        onPressed: busy ? null : attach,
-      ),
-    ],
-  );
+    );
+  }
 
-  Widget _buildTypographyBar() => SingleChildScrollView(
-    scrollDirection: Axis.horizontal,
-    physics: const BouncingScrollPhysics(),
-    child: Row(
-      mainAxisSize: MainAxisSize.min,
-      children: [
-        PressScale(
-          child: IconButton(
-            tooltip: 'Back to tools',
-            icon: const SketchIcon(Sketch.back, size: 20),
-            onPressed: () => setState(() => _showTypographyBar = false),
-          ),
-        ),
-        const SizedBox(width: 4),
-        Container(
-          height: 24,
-          width: 1,
-          color: Theme.of(context).colorScheme.outline.withValues(alpha: .3),
-        ),
-        const SizedBox(width: 4),
-        for (final e in [
-          ('bold', 'B'),
-          ('underline', 'U'),
-          ('heading', 'Heading'),
-          ('body', 'Body'),
-          ('bullets', 'Bullets'),
-          ('numbers', 'Numbers'),
-          ('checklist', 'Checklist'),
-        ])
-          PressScale(
-            child: TextButton(
-              onPressed: busy ? null : () => applyStyle(e.$1),
-              style: TextButton.styleFrom(
-                minimumSize: const Size(44, 44),
-                padding: const EdgeInsets.symmetric(
-                  horizontal: 10,
-                  vertical: 6,
-                ),
-                shape: RoundedRectangleBorder(
-                  borderRadius: BorderRadius.circular(12),
-                ),
-              ),
-              child: Text(
-                e.$2,
-                style: TextStyle(
-                  fontWeight: e.$1 == 'bold' || e.$1 == 'heading'
-                      ? FontWeight.w700
-                      : FontWeight.w500,
-                  fontSize: 14,
-                ),
-              ),
+  Widget subjectButton() => FutureBuilder<List<Subject>>(
+    future: subjectsFuture,
+    builder: (context, snapshot) {
+      final label =
+          (snapshot.data ?? [])
+              .where((item) => item.id == subject)
+              .firstOrNull
+              ?.name ??
+          'Choose subject';
+      final scheme = Theme.of(context).colorScheme;
+      return PressScale(
+        child: OutlinedButton(
+          onPressed: busy ? null : _chooseSubject,
+          style: OutlinedButton.styleFrom(
+            minimumSize: const Size(0, 48),
+            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+            side: BorderSide(
+              color: scheme.onSurface.withValues(alpha: .30),
+              width: 1.1,
+            ),
+            shape: RoundedRectangleBorder(
+              borderRadius: BorderRadius.circular(16),
             ),
           ),
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              const SketchIcon(Sketch.book, size: 20),
+              const SizedBox(width: 8),
+              ConstrainedBox(
+                constraints: BoxConstraints(
+                  maxWidth: MediaQuery.sizeOf(context).width * .46,
+                ),
+                child: Text(
+                  label,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                ),
+              ),
+              const SizedBox(width: 4),
+              const RotatedBox(
+                quarterTurns: 1,
+                child: SketchIcon(Sketch.arrow, size: 20),
+              ),
+            ],
+          ),
+        ),
+      );
+    },
+  );
+
+  Widget draftBanner() => Container(
+    margin: const EdgeInsets.only(bottom: 14),
+    padding: const EdgeInsets.fromLTRB(12, 4, 6, 4),
+    decoration: BoxDecoration(
+      color: Theme.of(context).colorScheme.surfaceContainerHighest,
+      borderRadius: BorderRadius.circular(14),
+    ),
+    child: Row(
+      children: [
+        const SketchIcon(Sketch.note, size: 20),
+        const SizedBox(width: 10),
+        const Expanded(child: Text('Draft restored.')),
+        PressScale(
+          child: TextButton(
+            onPressed: busy ? null : discardDraft,
+            child: const Text('Discard'),
+          ),
+        ),
       ],
     ),
   );
+
+  Widget errorNotice() => Container(
+    margin: const EdgeInsets.only(bottom: 14),
+    padding: const EdgeInsets.all(12),
+    decoration: BoxDecoration(
+      color: Theme.of(context).colorScheme.error.withValues(alpha: .08),
+      borderRadius: BorderRadius.circular(14),
+      border: Border.all(
+        color: Theme.of(context).colorScheme.error.withValues(alpha: .35),
+      ),
+    ),
+    child: Row(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        SketchIcon(
+          Sketch.info,
+          size: 20,
+          color: Theme.of(context).colorScheme.error,
+        ),
+        const SizedBox(width: 10),
+        Expanded(
+          child: Text(
+            error!,
+            style: TextStyle(color: Theme.of(context).colorScheme.error),
+          ),
+        ),
+      ],
+    ),
+  );
+
+  Widget _bodyEditor() => TextField(
+    controller: body,
+    enabled: !busy,
+    focusNode: bodyFocus,
+    minLines: 8,
+    maxLines: null,
+    maxLength: 20000,
+    keyboardType: TextInputType.multiline,
+    textInputAction: TextInputAction.newline,
+    autocorrect: true,
+    enableSuggestions: true,
+    scrollPadding: const EdgeInsets.only(bottom: 24),
+    style: Theme.of(context).textTheme.bodyLarge,
+    decoration: const InputDecoration(
+      filled: false,
+      border: InputBorder.none,
+      enabledBorder: InputBorder.none,
+      focusedBorder: InputBorder.none,
+      counterText: '',
+    ),
+  );
+
+  Widget buildBody(BuildContext context) {
+    final hasChecks = body.text
+        .split('\n')
+        .any((line) => line.startsWith('☐ ') || line.startsWith('☑ '));
+    if (hasChecks && !typing && !editingChecklist) return checklistBody();
+    return _bodyEditor();
+  }
+
+  Widget buildTitle(BuildContext context) =>
+      ValueListenableBuilder<TextEditingValue>(
+        valueListenable: title,
+        builder: (context, value, _) {
+          final text = value.text.trim();
+          final scheme = Theme.of(context).colorScheme;
+          return Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Flexible(
+                child: Text(
+                  text.isEmpty
+                      ? (widget.item == null ? 'New note' : 'Untitled note')
+                      : text,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                ),
+              ),
+              const SizedBox(width: 6),
+              Semantics(
+                label: dirty ? 'Draft' : 'Saved',
+                child: AnimatedContainer(
+                  duration: Motion.time(context, Motion.fast),
+                  width: 6,
+                  height: 6,
+                  decoration: BoxDecoration(
+                    shape: BoxShape.circle,
+                    color: dirty
+                        ? accent
+                        : scheme.onSurface.withValues(alpha: .30),
+                  ),
+                ),
+              ),
+            ],
+          );
+        },
+      );
+
   @override
   Widget build(BuildContext context) => PopScope(
-    canPop: allowPop || (!dirty && !busy),
+    canPop: _leaving || (!dirty && !busy),
     onPopInvokedWithResult: (didPop, _) {
-      if (!didPop) back();
+      if (didPop) {
+        unawaited(
+          widget.store.setSetting('resumeItem', null).catchError((_) {}),
+        );
+        return;
+      }
+      unawaited(leave());
     },
     child: Scaffold(
       appBar: AppBar(
-        leading: SketchButton(Sketch.back, label: 'Back', onPressed: back),
-        title: FadeThrough(
-          identity: (dirty, widget.item == null),
-          child: Text(
-            dirty
-                ? 'Draft on this phone'
-                : widget.item == null
-                ? 'New note · Not saved'
-                : 'Saved on this phone',
-          ),
+        leading: SketchButton(
+          Sketch.back,
+          label: 'Back',
+          onPressed: busy ? null : back,
         ),
+        title: buildTitle(context),
         actions: [
-          // The keyboard is only worth hiding while it is up, and it says so
-          // in words instead of hiding a rotated arrow in the tool dock (U4).
           if (typing)
-            PressScale(
+            Semantics(
+              label: 'Hide keyboard',
+              button: true,
+              excludeSemantics: true,
+              onTap: () => FocusScope.of(context).unfocus(),
               child: TextButton(
                 onPressed: () => FocusScope.of(context).unfocus(),
-                child: const Text('Hide keyboard'),
+                child: const Text('Hide'),
               ),
             ),
           PressScale(
@@ -1314,12 +1290,23 @@ class _NoteEditorPageState extends State<NoteEditorPage>
                 child: ListView(
                   padding: const EdgeInsets.fromLTRB(24, 20, 24, 24),
                   children: [
+                    if (busy)
+                      const Padding(
+                        padding: EdgeInsets.only(bottom: 12),
+                        child: LinearProgressIndicator(minHeight: 2),
+                      ),
                     TextField(
                       controller: title,
                       focusNode: titleFocus,
                       enabled: !busy,
                       maxLength: 80,
                       maxLines: null,
+                      textInputAction: TextInputAction.next,
+                      textCapitalization: TextCapitalization.sentences,
+                      inputFormatters: [
+                        FilteringTextInputFormatter.deny(RegExp(r'\n')),
+                      ],
+                      onSubmitted: (_) => _showEditor(caret: body.text.length),
                       style: Theme.of(context).textTheme.headlineMedium,
                       decoration: const InputDecoration(
                         hintText: 'Untitled note',
@@ -1330,75 +1317,43 @@ class _NoteEditorPageState extends State<NoteEditorPage>
                         counterText: '',
                       ),
                     ),
-                    if (draftRestored)
-                      Padding(
-                        padding: const EdgeInsets.only(bottom: 14),
-                        child: Text(
-                          'A draft from this phone is open here. Press Done to save it to your library.',
-                          style: Theme.of(context).textTheme.bodyMedium,
-                        ),
-                      ),
+                    if (draftRestored) draftBanner(),
                     Wrap(
                       spacing: 13,
+                      runSpacing: 8,
                       crossAxisAlignment: WrapCrossAlignment.center,
                       children: [
-                        FutureBuilder<List<Subject>>(
-                          future: subjectsFuture,
-                          builder: (context, s) => PressScale(
-                            child: OutlinedButton(
-                              onPressed: busy ? null : chooseSubject,
-                              child: Text(
-                                s.data
-                                        ?.where((s) => s.id == subject)
-                                        .firstOrNull
-                                        ?.name ??
-                                    'Choose subject',
-                              ),
-                            ),
-                          ),
-                        ),
+                        subjectButton(),
                         ValueListenableBuilder<int>(
                           valueListenable: _wordCountNotifier,
-                          builder: (context, count, _) => Text('$count words'),
+                          builder: (context, count, _) => Text(
+                            countLabel(count, 'word'),
+                            style: Theme.of(context).textTheme.bodySmall
+                                ?.copyWith(
+                                  color: Theme.of(
+                                    context,
+                                  ).colorScheme.onSurfaceVariant,
+                                ),
+                          ),
                         ),
                       ],
                     ),
-                    const SizedBox(height: 20),
-                    if (!editingChecklist &&
-                        body.text
-                            .split('\n')
-                            .any(
-                              (line) =>
-                                  line.startsWith('☐ ') ||
-                                  line.startsWith('☑ '),
-                            ))
-                      checklistBody()
-                    else
-                      TextField(
-                        controller: body,
-                        enabled: !busy,
-                        focusNode: bodyFocus,
-                        minLines: 8,
-                        maxLines: null,
-                        maxLength: 20000,
-                        style: Theme.of(context).textTheme.bodyLarge,
-                        decoration: const InputDecoration(
-                          filled: false,
-                          border: InputBorder.none,
-                          enabledBorder: InputBorder.none,
-                          focusedBorder: InputBorder.none,
-                          counterText: '',
-                        ),
-                      ),
+                    AnimatedSize(
+                      duration: Motion.time(context, Motion.fast),
+                      curve: Motion.easeOut,
+                      child: error == null
+                          ? const SizedBox.shrink()
+                          : Padding(
+                              padding: const EdgeInsets.only(top: 14),
+                              child: Semantics(
+                                liveRegion: true,
+                                child: errorNotice(),
+                              ),
+                            ),
+                    ),
+                    const SizedBox(height: 18),
+                    buildBody(context),
                     attachmentsSection(),
-                    if (widget.item == null)
-                      const Padding(
-                        padding: EdgeInsets.only(top: 20),
-                        child: Text(
-                          'Your note stays on this phone. Add an image from the tool bar.',
-                        ),
-                      ),
-                    if (error != null) Text(error!),
                   ],
                 ),
               ),
@@ -1418,7 +1373,7 @@ class _NoteEditorPageState extends State<NoteEditorPage>
             child: Center(
               heightFactor: 1,
               child: ConstrainedBox(
-                constraints: const BoxConstraints(maxWidth: 560),
+                constraints: const BoxConstraints(maxWidth: 620),
                 child: StudliFrost(
                   radius: 30,
                   child: AnimatedSize(
@@ -1429,9 +1384,32 @@ class _NoteEditorPageState extends State<NoteEditorPage>
                         horizontal: 8,
                         vertical: 4,
                       ),
-                      child: _showTypographyBar
-                          ? _buildTypographyBar()
-                          : _buildMainBar(),
+                      child: showFormatBar
+                          ? NoteFormatBar(
+                              controller: body,
+                              busy: busy,
+                              canUndo: _undo.isNotEmpty,
+                              canRedo: _redo.isNotEmpty,
+                              onBack: () =>
+                                  setState(() => showFormatBar = false),
+                              onBold: () => _applyKind('bold'),
+                              onUnderline: () => _applyKind('underline'),
+                              onHeading: _applyHeading,
+                              onBody: _applyBody,
+                              onBullets: () => _applyPrefix('• '),
+                              onNumbers: () => _applyPrefix('1. '),
+                              onChecklist: () => _applyPrefix('☐ '),
+                              onClear: _clearFormatting,
+                              onUndo: _undoFormat,
+                              onRedo: _redoFormat,
+                            )
+                          : NoteToolDock(
+                              busy: busy,
+                              onStyle: openStyle,
+                              onHighlight: toggleHighlight,
+                              onChecklist: addChecklist,
+                              onImages: attach,
+                            ),
                     ),
                   ),
                 ),

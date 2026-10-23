@@ -154,9 +154,9 @@ void main() {
     );
     await tester.tap(find.text('Banker’s algorithm: exam notes').first);
     await capture('note');
-    await tester.tap(find.byTooltip('Text style'));
-    await capture('note-format-sheet');
-    await tester.tap(find.byTooltip('Close').first);
+    await tester.tap(find.bySemanticsLabel('Style'));
+    await capture('note-format');
+    await tester.tap(find.byTooltip('Back to tools'));
     await settle();
     await tester.tap(find.byTooltip('Back').first);
     await settle();
@@ -288,17 +288,19 @@ void main() {
     );
     await tester.tap(find.text('Open checklist note'));
     await capture('note-checklist');
-    expect(find.byType(CheckboxListTile), findsNWidgets(2));
-    await tester.tap(find.byType(CheckboxListTile).first);
+    expect(find.byType(LivingInkCheckbox), findsNWidgets(2));
+    await tester.tap(find.byType(LivingInkCheckbox).first);
     await settle();
     expect(
       tester
-          .widget<CheckboxListTile>(find.byType(CheckboxListTile).first)
-          .value,
+          .widget<LivingInkCheckbox>(find.byType(LivingInkCheckbox).first)
+          .checked,
       isTrue,
     );
-    // The tool dock is the one way into the text (U4).
-    await tester.tap(find.bySemanticsLabel('Edit note text').first);
+    // Tapping the row text edits in place; the dock stays out of the way.
+    await tester.tap(
+      find.textContaining('Review the four necessary conditions').first,
+    );
     await settle();
     final bodyField = find.byWidgetPredicate(
       (w) => w is TextField && w.controller is NoteTextController,
@@ -309,9 +311,7 @@ void main() {
       baseOffset: controller.text.indexOf('☑'),
       extentOffset: controller.text.indexOf('\nBanker'),
     );
-    await tester.tap(find.byTooltip('Text style'));
-    await settle();
-    await tester.tap(find.text('Numbers'));
+    await tester.tap(find.bySemanticsLabel('Numbers'));
     await settle();
     expect(
       controller.text,
@@ -444,7 +444,7 @@ void main() {
   test('note formatting ranges follow insertion and deletion', () {
     final c = NoteTextController()..text = 'Safe state';
     c.selection = const TextSelection(baseOffset: 0, extentOffset: 4);
-    c.styleSelection('highlight');
+    c.toggleStyle('highlight');
     c.value = const TextEditingValue(
       text: 'A Safe state',
       selection: TextSelection.collapsed(offset: 2),

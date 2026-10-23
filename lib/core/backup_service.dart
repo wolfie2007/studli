@@ -895,7 +895,9 @@ void _validateRecords(Map records, Map manifest, Map entries, Map? full) {
       throw const FormatException('Invalid note document.');
     }
     if (m['type'] == 'note') {
-      requiredText(m['body'] as String, 'Note', 20000);
+      if (m['body'] is! String) {
+        throw const FormatException('Invalid note body.');
+      }
       validateNoteDocument(
         m['document'] as String? ?? '{}',
         m['body'] as String,

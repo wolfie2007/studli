@@ -1,5 +1,6 @@
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:study_library/core/note_span_edit.dart';
 import 'package:study_library/ui/note_editor.dart';
 
 void main() {
@@ -54,5 +55,132 @@ void main() {
     );
     expect(controller.spans, span(0, 2));
     controller.dispose();
+  });
+
+  test('span helpers normalize, cover, toggle and clear ranges', () {
+    final spans = normalizeNoteSpans([
+      {'start': -2, 'end': 2, 'kind': 'bold'},
+      {'start': 2, 'end': 5, 'kind': 'bold'},
+      {'start': 1, 'end': 3, 'kind': 'highlight'},
+      {'start': 8, 'end': 12, 'kind': 'underline'},
+      {'start': 0, 'end': 0, 'kind': 'bold'},
+      {'start': 1, 'end': 2, 'kind': 'unknown'},
+    ], 10);
+    expect(spans, [
+      {'start': 0, 'end': 5, 'kind': 'bold'},
+      {'start': 1, 'end': 3, 'kind': 'highlight'},
+      {'start': 8, 'end': 10, 'kind': 'underline'},
+    ]);
+
+    final adjacent = [
+      {'start': 0, 'end': 2, 'kind': 'bold'},
+      {'start': 2, 'end': 5, 'kind': 'bold'},
+    ];
+    expect(noteSpanCovers(adjacent, 0, 5, 'bold'), isTrue);
+    expect(noteSpanCovers(adjacent, 0, 6, 'bold'), isFalse);
+    expect(noteSpanKindsCovering(adjacent, 2, 2), {'bold'});
+    expect(noteSpanKindsCovering(adjacent, 5, 5), isEmpty);
+
+    final cut = toggleNoteSpan(
+      adjacent,
+      start: 2,
+      end: 4,
+      kind: 'bold',
+      textLength: 5,
+    );
+    expect(cut, [
+      {'start': 0, 'end': 2, 'kind': 'bold'},
+      {'start': 4, 'end': 5, 'kind': 'bold'},
+    ]);
+    final joined = toggleNoteSpan(
+      cut,
+      start: 2,
+      end: 4,
+      kind: 'bold',
+      textLength: 5,
+    );
+    expect(joined, [
+      {'start': 0, 'end': 5, 'kind': 'bold'},
+    ]);
+
+    final cleared = clearNoteSpans(
+      [
+        {'start': 1, 'end': 4, 'kind': 'bold'},
+        {'start': 2, 'end': 5, 'kind': 'highlight'},
+      ],
+      start: 2,
+      end: 3,
+      textLength: 6,
+    );
+    expect(cleared, [
+      {'start': 1, 'end': 2, 'kind': 'bold'},
+      {'start': 3, 'end': 4, 'kind': 'bold'},
+      {'start': 3, 'end': 5, 'kind': 'highlight'},
+    ]);
+  });
+
+  test('line ranges treat a selection ending at the next line start', () {
+    const text = 'one\ntwo\nthree';
+    expect(noteLineRange(text, 0, 0), (0, 3));
+    expect(noteLineRange(text, 4, 4), (4, 7));
+    expect(noteLineRange(text, 0, 8), (0, 7));
+    expect(noteLineRange(text, 11, 11), (8, 13));
+  });
+
+  test('controller styles, prefixes, active states and word ranges', () {
+    final c = NoteTextController()..text = 'One\nTwo';
+    c.selection = const TextSelection(baseOffset: 0, extentOffset: 7);
+    expect(c.toggleLinePrefix('1. '), isTrue);
+    expect(c.text, '1. One\n2. Two');
+    expect(c.isPrefixActive('1. '), isTrue);
+    c.selection = TextSelection(baseOffset: 0, extentOffset: c.text.length);
+    expect(c.isPrefixActive('1. '), isTrue);
+    expect(c.toggleLinePrefix('1. '), isTrue);
+    expect(c.text, 'One\nTwo');
+
+    c.selection = const TextSelection(baseOffset: 0, extentOffset: 7);
+    expect(c.toggleLinePrefix('• '), isTrue);
+    expect(c.text, '• One\n• Two');
+
+    c
+      ..text = 'Hello world'
+      ..selection = const TextSelection(baseOffset: 0, extentOffset: 5);
+    expect(c.toggleStyle('bold'), isTrue);
+    expect(c.toggleStyle('highlight'), isTrue);
+    expect(c.activeStyles, containsAll(['bold', 'highlight']));
+    c.selection = const TextSelection.collapsed(offset: 4);
+    expect(c.activeStyles, containsAll(['bold', 'highlight']));
+    c.selection = const TextSelection.collapsed(offset: 8);
+    expect(c.activeStyles, isNot(contains('bold')));
+
+    c
+      ..text = 'Title\nBody'
+      ..spans = []
+      ..selection = const TextSelection.collapsed(offset: 0);
+    expect(c.toggleStyle('heading'), isTrue);
+    expect(c.spans, [
+      {'start': 0, 'end': 5, 'kind': 'heading'},
+    ]);
+    expect(c.activeStyles, contains('heading'));
+    expect(c.toggleStyle('heading'), isTrue);
+    expect(c.spans, isEmpty);
+
+    c.text = 'safe state';
+    expect(c.wordAt(1), const TextSelection(baseOffset: 0, extentOffset: 4));
+    expect(c.wordAt(4), const TextSelection(baseOffset: 0, extentOffset: 4));
+    expect(c.wordAt(5), const TextSelection(baseOffset: 5, extentOffset: 10));
+    c.dispose();
+  });
+
+  test('clear removes line prefixes as well as inline styles', () {
+    final c = NoteTextController()..text = '• One\ntwo';
+    c.spans = [
+      {'start': 2, 'end': 5, 'kind': 'bold'},
+    ];
+    c.selection = const TextSelection.collapsed(offset: 2);
+    expect(c.clearSelection(), isTrue);
+    expect(c.text, 'One\ntwo');
+    expect(c.spans, isEmpty);
+    c.dispose();
   });
 }

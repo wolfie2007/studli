@@ -759,7 +759,6 @@ class LibraryStore extends ChangeNotifier {
     String document = '{}',
   }) => lock.synchronized(() async {
     title = requiredText(title, 'Title', 80);
-    requiredText(body, 'Note', 20000);
     if (body.characters.length > 20000) {
       throw const FormatException('Note must be 20,000 characters or fewer.');
     }

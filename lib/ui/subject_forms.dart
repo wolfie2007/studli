@@ -172,6 +172,76 @@ class _SubjectEditorState extends State<_SubjectEditor> {
   );
 }
 
+Future<String?> pickSubject(
+  BuildContext context,
+  LibraryStore store, {
+  String? value,
+  String title = 'Choose subject',
+}) async {
+  final subjects = await store.subjects();
+  if (!context.mounted) return null;
+  var query = '';
+  return sheet<String>(
+    context,
+    StatefulBuilder(
+      builder: (context, set) {
+        final filtered = subjects
+            .where((subject) => normalize(subject.label).contains(query))
+            .toList();
+        return Padding(
+          padding: const EdgeInsets.fromLTRB(24, 0, 24, 24),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              sheetHeader(context, title),
+              TextField(
+                decoration: const InputDecoration(hintText: 'Find a subject'),
+                onChanged: (v) => set(() => query = normalize(v)),
+              ),
+              const SizedBox(height: 12),
+              SizedBox(
+                height: MediaQuery.sizeOf(context).height * .32,
+                child: filtered.isEmpty
+                    ? const Center(child: Text('No subjects yet.'))
+                    : ListView(
+                        children: [
+                          for (final subject in filtered)
+                            PressScale(
+                              child: ListTile(
+                                contentPadding: EdgeInsets.zero,
+                                leading: const SketchIcon(Sketch.book),
+                                title: Text(subject.label),
+                                trailing: subject.id == value
+                                    ? const SketchIcon(Sketch.check)
+                                    : null,
+                                onTap: () => Navigator.pop(context, subject.id),
+                              ),
+                            ),
+                        ],
+                      ),
+              ),
+              const SizedBox(height: 8),
+              PressScale(
+                child: ListTile(
+                  contentPadding: EdgeInsets.zero,
+                  leading: const SketchIcon(Sketch.add),
+                  title: const Text('New subject'),
+                  onTap: () async {
+                    final id = await editSubject(context, store);
+                    if (id != null && context.mounted) {
+                      Navigator.pop(context, id);
+                    }
+                  },
+                ),
+              ),
+            ],
+          ),
+        );
+      },
+    ),
+  );
+}
+
 class SubjectSelector extends StatelessWidget {
   final LibraryStore store;
   final String? value;
@@ -182,125 +252,46 @@ class SubjectSelector extends StatelessWidget {
     required this.store,
     required this.value,
     required this.onChanged,
-    this.title = 'Save these to…',
+    this.title = 'Choose subject',
   });
+
   @override
   Widget build(BuildContext context) => FutureBuilder<List<Subject>>(
     future: store.subjects(),
-    builder: (context, snapshot) => Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        PressScale(
-          child: InkWell(
-            borderRadius: BorderRadius.circular(16),
-            onTap: snapshot.hasData
-                ? () async {
-                    var selected = value;
-                    var query = '';
-                    final result = await sheet<String>(
-                      context,
-                      StatefulBuilder(
-                        builder: (context, set) => Padding(
-                          padding: const EdgeInsets.fromLTRB(24, 0, 24, 24),
-                          child: Column(
-                            mainAxisSize: MainAxisSize.min,
-                            children: [
-                              sheetHeader(context, title),
-                              TextField(
-                                decoration: const InputDecoration(
-                                  hintText: 'Find a subject',
-                                ),
-                                onChanged: (v) =>
-                                    set(() => query = normalize(v)),
-                              ),
-                              const SizedBox(height: 12),
-                              SizedBox(
-                                height: MediaQuery.sizeOf(context).height * .35,
-                                child: ListView(
-                                  children: [
-                                    for (final subject in snapshot.data!.where(
-                                      (s) => normalize(s.label).contains(query),
-                                    ))
-                                      PressScale(
-                                        child: ListTile(
-                                          contentPadding: EdgeInsets.zero,
-                                          leading: const SketchIcon(
-                                            Sketch.book,
-                                          ),
-                                          title: Text(subject.label),
-                                          selected: selected == subject.id,
-                                          trailing: selected == subject.id
-                                              ? const SketchIcon(Sketch.check)
-                                              : null,
-                                          onTap: () =>
-                                              set(() => selected = subject.id),
-                                        ),
-                                      ),
-                                  ],
-                                ),
-                              ),
-                              PressScale(
-                                child: TextButton(
-                                  onPressed: () async {
-                                    final id = await editSubject(
-                                      context,
-                                      store,
-                                    );
-                                    if (id != null && context.mounted) {
-                                      Navigator.pop(context, id);
-                                    }
-                                  },
-                                  child: const Text('+ New subject'),
-                                ),
-                              ),
-                              PressScale(
-                                child: FilledButton(
-                                  onPressed: selected == null
-                                      ? null
-                                      : () => Navigator.pop(context, selected),
-                                  child: const Text('Use this subject'),
-                                ),
-                              ),
-                            ],
-                          ),
-                        ),
-                      ),
-                    );
-                    if (result != null) onChanged(result);
-                  }
-                : null,
-            child: InputDecorator(
-              decoration: const InputDecoration(labelText: 'Subject'),
-              child: Row(
-                children: [
-                  Expanded(
-                    child: Text(
-                      (snapshot.data ?? [])
-                              .where((s) => s.id == value)
-                              .firstOrNull
-                              ?.label ??
-                          'Choose a subject',
-                    ),
-                  ),
-                  const RotatedBox(
-                    quarterTurns: 1,
-                    child: SketchIcon(Sketch.arrow, size: 20),
-                  ),
-                ],
+    builder: (context, snapshot) => PressScale(
+      child: InkWell(
+        borderRadius: BorderRadius.circular(16),
+        onTap: snapshot.hasData
+            ? () async {
+                final result = await pickSubject(
+                  context,
+                  store,
+                  value: value,
+                  title: title,
+                );
+                if (result != null) onChanged(result);
+              }
+            : null,
+        child: InputDecorator(
+          decoration: const InputDecoration(
+            labelText: 'Subject',
+            suffixIcon: RotatedBox(
+              quarterTurns: 1,
+              child: Padding(
+                padding: EdgeInsets.all(12),
+                child: SketchIcon(Sketch.arrow, size: 20),
               ),
             ),
           ),
-        ),
-        PressScale(
-          child: TextButton(
-            onPressed: () async {
-              final id = await editSubject(context, store);
-              if (id != null) onChanged(id);
-            },
-            child: const Text('+ Create subject'),
+          child: Text(
+            (snapshot.data ?? [])
+                    .where((s) => s.id == value)
+                    .firstOrNull
+                    ?.label ??
+                'Choose a subject',
           ),
         ),
-      ],
+      ),
     ),
   );
 }

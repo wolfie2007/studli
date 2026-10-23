@@ -123,6 +123,24 @@ void main() {
     expect(item.body, '  Safe state\n');
     expect((jsonDecode(item.document)['spans'] as List).single['start'], 2);
   });
+  test('a note saves with a title and no body', () async {
+    final id = await store.saveNote(
+      subjectId: subject,
+      title: 'Title only',
+      body: '',
+    );
+    final item = (await store.item(id))!;
+    expect(item.title, 'Title only');
+    expect(item.body, isEmpty);
+  });
+  test('short words keep internal apostrophes and hyphens', () {
+    expect(words("Don't re-enter, it's fine"), [
+      "don't",
+      're-enter',
+      "it's",
+      'fine',
+    ]);
+  });
   test(
     'optional setup, cover, rich note and favorite survive restore and restart',
     () async {

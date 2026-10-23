@@ -4,6 +4,15 @@
 
 **Last Updated:** 2026-10-23
 
+**Session 47 — Note editor overhaul and toolbar verification (2026-10-23):** Completed the approved note-editor rebuild and verified it on-device. No schema, dependency or platform configuration changed.
+
+- **One editing surface:** the dock now exposes Style, Highlight, Checklist and Images; tapping note or checklist text enters editing. The app bar carries the note title with a small unsaved-dot instead of a stored-on-phone line.
+- **Formatting:** `note_toolbar.dart` now uses a two-row bar: Bold, Underline, Heading, Body, Bullets, Numbers and Checklist, followed by Clear, Undo and Redo. It distributes seven controls evenly, uses `FittedBox` to prevent glyph clipping, and preserves semantic labels at 320 dp and 2× text. The dock wraps to two rows at 320 dp / 2× text without clipping.
+- **Drafts and empty notes:** Back preserves a draft and leaves; an explicit discard remains available. Title-only and image-only notes are valid; the UI uses `Untitled note` when the title is blank. `LibraryStore.saveNote` and backup restore now allow an empty body while enforcing the 20,000-character limit.
+- **Attachments and typing:** image actions (open, save, remove) live in the image menu; removing an attachment updates the note immediately. Word count is debounced by 220 ms while typing. Selection color, caret and handles use the shared theme; unchecked checklist contrast was raised.
+- **Tests:** added controller/span coverage, a 320 dp / 2× format-bar layout test, title-only saving, and updated note-back, subject-picker, visual and regression expectations. The attachment regression now verifies the Image actions flow. `flutter analyze` reports **no issues**; full `flutter test` passes **245/245**.
+- **Visual QA:** `emulator-5554` at 1080×2400 / 420 dpi and 320 dp / 2× text. Verified the dark note view, inline format bar above the keyboard, active Heading state, checklist toggle and strikethrough, draft restoration, and 2× dock wrapping. Display density and font scale were restored to 420 dpi / 1.0, and the app returned to the library. Generated previews include `note-format.png`, `note-checklist.png` and `note-dark.png`; the stale `note-format-sheet.png` was removed and the `Fresh REF` reference set was restored intact.
+
 **Session 45 — Copy-discipline remediation, batches A–B (2026-10-23):** Applied the approved audit to the core surfaces and forms. No schema, dependency or platform configuration changed.
 
 - **One heading per page:** removed duplicate app-bar titles from Settings sub-pages, All subjects, timetable and timetable import, backup/restore and the subject editor. Subject editor now top-aligns instead of vertically centring a short form.

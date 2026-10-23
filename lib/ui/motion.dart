@@ -855,8 +855,8 @@ class _LivingInkCheckPainter extends CustomPainter {
     final box = RRect.fromRectAndRadius(boxRect, const Radius.circular(6.0));
     final t = progress.value.clamp(0.0, 1.0);
 
-    // Subtle outline / border
-    final strokeColor = ink.withValues(alpha: (.30 + .70 * t).clamp(0.0, 1.0));
+    // A quiet outline still has to read as a control: 3:1 against paper.
+    final strokeColor = ink.withValues(alpha: (.55 + .45 * t).clamp(0.0, 1.0));
     canvas.drawRRect(
       box,
       Paint()

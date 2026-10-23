@@ -89,7 +89,6 @@ void main() {
       );
       await tester.pump();
       await tester.tap(find.text('Computer Architecture'));
-      await tester.tap(find.text('Use this subject'));
       await settle();
       await tester.tap(find.text('Move material'));
       await settle();
@@ -230,8 +229,7 @@ void main() {
     await tester.enterText(
       find.byWidgetPredicate(
         (w) =>
-            w is TextField &&
-              w.decoration?.hintText == 'Search your library',
+            w is TextField && w.decoration?.hintText == 'Search your library',
       ),
       'Mitochondria',
     );
@@ -249,7 +247,7 @@ void main() {
   });
 
   testWidgets(
-    'the note editor keeps the saved note when the draft is discarded',
+    'the note editor keeps saved content and saves a draft before leaving',
     (tester) async {
       sqfliteFfiInit();
       late Directory directory;
@@ -298,11 +296,22 @@ void main() {
       await tester.pumpWidget(
         MaterialApp(
           theme: libraryTheme(Brightness.light),
-          home: Scaffold(
-            body: NoteEditorPage(store: store, item: note),
+          home: Builder(
+            builder: (context) => Scaffold(
+              body: TextButton(
+                onPressed: () => Navigator.push(
+                  context,
+                  MaterialPageRoute(
+                    builder: (_) => NoteEditorPage(store: store, item: note),
+                  ),
+                ),
+                child: const Text('Open note'),
+              ),
+            ),
           ),
         ),
       );
+      await tester.tap(find.text('Open note'));
       await settle();
       await tester.enterText(
         find.byWidgetPredicate(
@@ -312,17 +321,16 @@ void main() {
       );
       await tester.pump(const Duration(milliseconds: 600));
       await settle();
-      // Leaving is a choice, not a silent commit (M6).
+      // Back keeps the draft and leaves the saved note alone.
       await tester.tap(find.byTooltip('Back').first);
       await settle();
-      expect(find.text('Leave this note?'), findsOneWidget);
-      await tester.tap(find.text('Discard changes'));
-      await settle();
+      expect(find.text('Open note'), findsOneWidget);
       await tester.runAsync(() async {
         final saved = (await store.item(note.id))!;
         expect(saved.body, 'Mitochondria make energy.');
         expect(saved.title, 'Cell revision');
-        expect(await store.value('draft:${note.id}'), isNull);
+        final draft = await store.value('draft:${note.id}') as Map?;
+        expect(draft?['title'], 'Cell revision edited');
       });
     },
   );

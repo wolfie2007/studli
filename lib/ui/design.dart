@@ -133,6 +133,11 @@ ThemeData libraryTheme(Brightness brightness) {
       ),
     ),
     dividerTheme: DividerThemeData(color: line, thickness: 1, space: 1),
+    textSelectionTheme: TextSelectionThemeData(
+      cursorColor: fg,
+      selectionColor: accent.withValues(alpha: dark ? .32 : .22),
+      selectionHandleColor: accent,
+    ),
     appBarTheme: AppBarTheme(
       backgroundColor: bg,
       foregroundColor: fg,

@@ -8,6 +8,9 @@ String countLabel(int count, String noun) =>
     '$count $noun${count == 1 ? '' : 's'}';
 
 void validateNoteDocument(String encoded, String body) {
+  if (body.characters.length > 20000) {
+    throw const FormatException('Note must be 20,000 characters or fewer.');
+  }
   if (encoded.length > 100000) {
     throw const FormatException('This note has too much formatting.');
   }
@@ -46,7 +49,7 @@ void validateNoteDocument(String encoded, String body) {
 String normalize(String text) =>
     removeDiacritics(text).toLowerCase().replaceAll(RegExp(r'\s+'), ' ').trim();
 List<String> words(String text) => RegExp(
-  r'[\p{L}\p{N}]+',
+  r"[\p{L}\p{N}]+(?:['’\-][\p{L}\p{N}]+)*",
   unicode: true,
 ).allMatches(normalize(text)).map((m) => m.group(0)!).toList();
 String limited(String text, int max) =>

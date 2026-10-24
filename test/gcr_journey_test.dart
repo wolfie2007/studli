@@ -20,7 +20,7 @@ void main() {
       late ClassroomSyncController controller;
       TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
           .setMockMethodCallHandler(
-            PlatformBridge.channel,
+            PlatformBridge.runtime,
             (call) async =>
                 call.method == 'freeSpace' ? 1024 * 1024 * 1024 : null,
           );

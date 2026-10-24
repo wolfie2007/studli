@@ -1,6 +1,6 @@
 const fs = require('fs');
-const OUT = __dirname + '/out';
-fs.mkdirSync(OUT + '/svg', { recursive: true });
+const path = require('path');
+const ROOT = path.resolve(__dirname, '..');
 
 /* ---------------- pen engine, tuned for 24px ---------------- */
 const W = 1.8;                         // the one stroke weight
@@ -235,17 +235,70 @@ const I = {
 // active (selected) states: ink fill with knocked-out detail
 const IA = {
   'library-active': () => [F(bookOutline, [S([[12, 7.3], [12, 19.6]], { w: 1.5 })]), S(bookL), S(bookR)],
-  'search-active': () => [F(arc(10.6, 10.6, 6.9, 6.9, 0, 360), [S(arc(10.6, 10.6, 4, 4, 200, 262), { w: 1.4 })]), S(arc(10.6, 10.6, 6.9, 6.9, 40, 400), { over: OV }), S([[15.7, 15.7], [20.4, 20.4]], { w: 2.3 })],
-  'add-active': () => [F(arc(12, 12, 9.4, 9.4, 0, 360), [plusPoly])],
+  'search-active': () => [S(arc(10.6, 10.6, 6.9, 6.9, 40, 400), { w: 2.6, over: OV }), S([[15.7, 15.7], [20.4, 20.4]], { w: 2.6 })],
   'settings-active': () => [F(gearPts(12, 12, 8.4, 6, 6), [arc(12, 12, 2.9, 2.9, 0, 360)]), S(gearPts(12, 12, 8.4, 6, 6), { over: OV })],
 };
+
+// Studli's extended family. Geometry stays on the same 24-unit / 1.8 ink grid.
+const page = () => S(rect(5, 3.5, 14, 17, 2), { over: OV });
+const tray = () => S(rp([[4, 14], [4, 19.5], [20, 19.5], [20, 14]], [0, 2, 2, 0]));
+const arrow = (up) => [S([[12, 15], [12, 4.5]]), S(rp(up ? [[8.7, 7.8], [12, 4.5], [15.3, 7.8]] : [[8.7, 11.7], [12, 15], [15.3, 11.7]], .7))];
+Object.assign(I, {
+  backup: () => [tray(), ...arrow(true)],
+  restore: () => [tray(), ...arrow(false)],
+  calendar: () => [S(rect(4, 5.5, 16, 15, 2.2), { over: OV }), S([[4, 10], [20, 10]]), S([[8, 3.5], [8, 7]]), S([[16, 3.5], [16, 7]]), D(8, 14, .85), D(12, 14, .85), D(16, 14, .85), D(8, 17.5, .85), D(12, 17.5, .85)],
+  clock: () => [S(arc(12, 12, 8.7, 8.7, 0, 360)), S(rp([[12, 7], [12, 12], [16, 14]], .6))],
+  widgets: () => [3.8, 13.5].flatMap(x => [3.8, 13.5].map(y => S(rect(x, y, 6.7, 6.7, 1.5), { over: OV }))),
+  motion: () => [S([[3.5, 8], [9, 8]]), S([[5.5, 16], [9, 16]]), S(arc(15.5, 12, 4.3, 4.3, 0, 360))],
+  effects: () => [S(rp([[4, 8], [12, 3.8], [20, 8], [12, 12.2]], .7, true)), S(rp([[4, 12.5], [12, 16.7], [20, 12.5]], .7)), S(rp([[4, 17], [12, 21.2], [20, 17]], .7))],
+  haptics: () => [S(rect(8, 4, 8, 16, 2), { over: OV }), S([[4.5, 8], [3, 10], [4.5, 12], [3, 14], [4.5, 16]]), S([[19.5, 8], [21, 10], [19.5, 12], [21, 14], [19.5, 16]]), D(12, 16.8, .65)],
+  person: () => [S(arc(12, 7.7, 3.4, 3.4, 0, 360)), S(cat([[4.5, 20], [4.5, 18.8]], Cb([4.5, 18.8], [4.5, 12.9], [19.5, 12.9], [19.5, 18.8]), [[19.5, 20]]))],
+  classroom: () => [S(rect(3.5, 4.5, 17, 12, 2), { over: OV }), S([[8, 20], [16, 20]]), S([[12, 16.5], [12, 20]]), D(8.3, 9, 1.35), S(Q([5.8, 13], [8.3, 10.3], [10.8, 13])), S([[13.5, 8.5], [17.5, 8.5]]), S([[13.5, 12], [16, 12]])],
+  share: () => [S([[7.3, 11], [16.6, 6]]), S([[7.3, 13], [16.6, 18]]), ...[[5, 12], [19, 4.8], [19, 19.2]].map(([x,y]) => S(arc(x,y,2.2,2.2,0,360)))],
+  edit: () => [S(rp([[4, 20], [5.1, 14.9], [16.5, 3.5], [20.5, 7.5], [9.1, 18.9]], .6, true)), S([[14, 6], [18, 10]])],
+  copy: () => [S(rect(8, 7, 12, 14, 2), {over: OV}), S(rp([[15, 3], [4, 3], [4, 16]], [0, 2, 0]))],
+  move: () => [S(rp([[3.5, 12.5], [3.5, 5.5], [9, 5.5], [11, 8], [20.5, 8], [20.5, 19.5], [3.5, 19.5]], [0, 1.8, 1, 1, 1.8, 1.8, 1.8], true)), S([[8, 14], [16, 14]]), S(rp([[13, 11], [16, 14], [13, 17]], .5))],
+  refresh: () => [S(arc(12, 12, 8, 8, -150, 15)), S(rp([[17.4, 12], [19.8, 14.1], [21, 10.9]], .5)), S(arc(12, 12, 8, 8, 30, 195)), S(rp([[6.6, 12], [4.2, 9.9], [3, 13.1]], .5))],
+  undo: () => [S(rp([[8, 4.5], [3.5, 9], [8, 13.5]], .7)), S(cat([[4, 9], [13, 9]], Cb([13, 9], [22, 9], [22, 20], [13, 20]), [[10, 20]]))],
+  offline: () => [S(rp([[4.5, 12], [4.5, 4], [19.5, 4], [19.5, 20], [4.5, 20]], [0, 1.5, 1.5, 1.5, 1.5], true)), S([[8, 4.5], [8, 19.5]]), S([[14, 8], [14, 15.5]]), S(rp([[11.5, 13], [14, 15.5], [16.5, 13]], .5))],
+  'check-circle': () => [S(arc(12, 12, 8.8, 8.8, 0, 360)), S(rp([[7.5, 12], [10.5, 15], [16.5, 8.5]], .7))],
+  'chevron-up': () => [S(rp([[5.2, 14.8], [12, 8], [18.8, 14.8]], 1.4))],
+  'chevron-down': () => [S(rp([[5.2, 9.2], [12, 16], [18.8, 9.2]], 1.4))],
+  bullets: () => [6, 12, 18].flatMap(y => [D(4.5, y, 1), S([[9, y], [20, y]])]),
+  numbers: () => [S([[3.5, 5], [5, 4], [5, 9]]), S([[3.5, 9], [6.5, 9]]), S(cat(Cb([3.5, 14], [3.5, 11], [8, 12], [6, 15]), [[3.5, 18], [6.7, 18]]), {w: 1.4}), S([[10, 6.5], [20, 6.5]]), S([[10, 16], [20, 16]])],
+  'arrows-v': () => [page(), S([[12, 7], [12, 17]]), S(rp([[9.7, 9.3], [12, 7], [14.3, 9.3]], .5)), S(rp([[9.7, 14.7], [12, 17], [14.3, 14.7]], .5))],
+  'arrows-h': () => [page(), S([[8, 12], [16, 12]]), S(rp([[10.3, 9.7], [8, 12], [10.3, 14.3]], .5)), S(rp([[13.7, 9.7], [16, 12], [13.7, 14.3]], .5))],
+});
+// Wider tracking and lighter letter strokes keep the file label open at 20px.
+const pdfOriginal = I.pdf;
+I.pdf = () => pdfOriginal().map((item, i) => {
+  if (i < 2) return item;
+  item.o = {...item.o, w: .85};
+  if (i >= 4) item.segs = item.segs.map(seg => seg.map(([x,y]) => [x + (i === 4 ? .2 : .55), y]));
+  return item;
+});
 
 const all = {};
 for (const [n, f] of Object.entries(I)) all[n] = build(n, f());
 for (const [n, f] of Object.entries(IA)) all[n] = build(n, f());
-fs.mkdirSync(OUT + '/svg', { recursive: true });
 let total = 0;
-for (const [n, s] of Object.entries(all)) { fs.writeFileSync(`${OUT}/svg/${n}.svg`, s); total += s.length }
-fs.writeFileSync(OUT + '/all.json', JSON.stringify(all));
+for (const dir of [path.join(ROOT, 'assets/icons'), path.join(__dirname, 'svg')]) {
+  fs.mkdirSync(dir, {recursive: true});
+  for (const [n, s] of Object.entries(all)) fs.writeFileSync(path.join(dir, `${n}.svg`), s);
+}
+for (const s of Object.values(all)) total += s.length;
+// Native widgets consume the exact same ink paths, not a second hand-maintained set.
+const nativeDir = path.join(ROOT, 'android/app/src/main/res/drawable');
+for (const [file, name, color] of [
+  ['library', 'library', 'widget_ink'], ['search', 'search', 'widget_muted'],
+  ['edit', 'edit', 'widget_ink'], ['check', 'done', 'widget_ink'],
+  ['plus', 'add', 'widget_ink'], ['plus_inverse', 'add', 'widget_ink_inverse'],
+]) {
+  const paths = [...all[name].matchAll(/<path([^>]*)\/>/g)].map(([,attrs]) => {
+    const d = attrs.match(/\bd="([^"]+)"/)[1];
+    return `<path android:pathData="${d}" android:fillColor="@color/${color}" android:fillType="${attrs.includes('evenodd') ? 'evenOdd' : 'nonZero'}"/>`;
+  }).join('\n');
+  fs.writeFileSync(path.join(nativeDir, `ic_widget_${file}.xml`), `<vector xmlns:android="http://schemas.android.com/apk/res/android" android:width="24dp" android:height="24dp" android:viewportWidth="24" android:viewportHeight="24">\n${paths}\n</vector>\n`);
+}
 console.log(Object.keys(all).length, 'icons', total, 'bytes total', Math.max(...Object.values(all).map(s => s.length)), 'max');
 module.exports = { S, F, D, arc, Cb, Q, cat, rp, mx, xf, build, rect, cutNear, W };

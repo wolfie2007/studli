@@ -1110,10 +1110,7 @@ class _NoteEditorPageState extends State<NoteEditorPage>
                 ),
               ),
               const SizedBox(width: 4),
-              const RotatedBox(
-                quarterTurns: 1,
-                child: SketchIcon(Sketch.arrow, size: 20),
-              ),
+              const SketchIcon(Sketch.down, size: 20),
             ],
           ),
         ),

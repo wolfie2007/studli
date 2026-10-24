@@ -12,8 +12,11 @@ class ClassroomConfig {
     defaultValue: defaultServerClientId,
   );
 
+  static const maxFileBytes = 250 * 1024 * 1024;
+
   static const scopes = <String>[
     'https://www.googleapis.com/auth/classroom.courses.readonly',
+    'https://www.googleapis.com/auth/classroom.topics.readonly',
     'https://www.googleapis.com/auth/classroom.rosters.readonly',
     'https://www.googleapis.com/auth/classroom.courseworkmaterials.readonly',
     'https://www.googleapis.com/auth/classroom.coursework.me.readonly',

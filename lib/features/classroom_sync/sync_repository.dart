@@ -26,6 +26,33 @@ class ClassroomSyncRepository implements SyncLocalGateway {
         store.settings = await SettingsRepository(store.db).update(patch);
       });
 
+  String _checkpointKey(String courseId) =>
+      'classroomCheckpoint:$_accountEpoch:$courseId';
+
+  Future<Map<String, Object?>> backgroundCheckpoint(String courseId) async =>
+      Map<String, Object?>.from(
+        await store.value(_checkpointKey(courseId)) as Map? ?? {},
+      );
+
+  Future<void> saveBackgroundCheckpoint(
+    String courseId,
+    Map<String, Object?> state,
+  ) => store.lock.synchronized(() async {
+    await assertAccount();
+    await _assertLease(courseId);
+    await store.putValue(_checkpointKey(courseId), state, store.db);
+  });
+
+  Future<void> clearBackgroundCheckpoint(String courseId) =>
+      store.lock.synchronized(() async {
+        await assertAccount();
+        await store.db.delete(
+          'meta',
+          where: 'key=?',
+          whereArgs: [_checkpointKey(courseId)],
+        );
+      });
+
   String? leaseOwner;
   String? leaseCourse;
   Future<void> _assertLease(String courseId) async {
@@ -654,10 +681,12 @@ class ClassroomSyncRepository implements SyncLocalGateway {
             // The same vocabulary as a refused download: Drive will not hand
             // the file over, and the way forward is a copy from the teacher
             // (CS4).
-            error: driveFailureMessage(
-              DriveFailureKind.noPermission,
-              title: item.title,
-            ),
+            error: item.exceedsSizeLimit
+                ? const SyncFileTooLarge().toString()
+                : driveFailureMessage(
+                    DriveFailureKind.noPermission,
+                    title: item.title,
+                  ),
           );
         }
       });
@@ -861,6 +890,11 @@ class ClassroomSyncRepository implements SyncLocalGateway {
       store.lock.synchronized(() async {
         await assertAccount();
         await store.db.delete(
+          'meta',
+          where: 'key=?',
+          whereArgs: [_checkpointKey(courseId)],
+        );
+        await store.db.delete(
           'classroom_sync_leases',
           where: 'courseId=?',
           whereArgs: [courseId],
@@ -909,6 +943,11 @@ class ClassroomSyncRepository implements SyncLocalGateway {
                 jsonDecode(rows.single['value'] as String) as Map,
               );
         final epoch = (settings['classroomAccountEpoch'] as int? ?? 0) + 1;
+        await tx.delete(
+          'meta',
+          where: 'key LIKE ?',
+          whereArgs: ['classroomCheckpoint:%'],
+        );
         await tx.delete('classroom_sync_leases');
         await tx.delete('classroom_versions');
         await tx.delete('classroom_activity');

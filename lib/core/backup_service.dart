@@ -13,6 +13,7 @@ import 'library_store.dart';
 import 'models.dart';
 import 'backup_crypto.dart';
 import 'persistence_inventory.dart';
+import 'storage_retention.dart';
 
 const maxArchiveBytes = 2 * 1024 * 1024 * 1024;
 bool opaqueId(Object? id) =>
@@ -55,86 +56,105 @@ class BackupService {
     required bool full,
     String? passphrase,
     void Function(int done, int total)? onProgress,
-  }) => store.lock.synchronized(() async {
+  }) async {
     final folder = Directory(p.join(store.root.path, 'temporary', uuid.v4()));
-    await folder.create(recursive: true);
     var complete = false;
     try {
-      final materials = await store.db.query(
-        'materials',
-        where: 'deletedUntil IS NULL',
-      );
-      final binaryBytes = materials.fold<int>(
-        0,
-        (sum, item) =>
-            sum + (item['type'] == 'note' ? 0 : (item['size'] as int? ?? 0)),
-      );
-      if (binaryBytes > maxArchiveBytes - 100 * 1024 * 1024) {
-        throw const FormatException(
-          'This library exceeds the current 2 GB backup limit.',
+      final (
+        sources,
+        manifest,
+        output,
+      ) = await store.lock.synchronized(() async {
+        await StorageLease.ownJob(folder);
+        final materials = await store.db.query(
+          'materials',
+          where: 'deletedUntil IS NULL',
         );
-      }
-      await requireBackupSpace(
-        store.root.path,
-        binaryBytes * 2 + 50 * 1024 * 1024,
-      );
-      final records = {
-        'subjects': await store.db.query('subjects'),
-        'materials': materials.map(portableMaterial).toList(),
-        'provenance': await store.db.query(
-          'provenance',
-          where:
-              'localId IN (SELECT id FROM materials WHERE deletedUntil IS NULL)',
-        ),
-        'exams': await store.db.query('exams'),
-        'subjectSort': store.settings['subjectSort'] ?? 'manual',
-        'timetable': {
-          'terms': await store.db.query('timetable_terms'),
-          'classes': await store.db.query('timetable_classes'),
-          'overrides': await store.db.query('timetable_overrides'),
-          'breaks': await store.db.query('timetable_breaks'),
-        },
-      };
-      final recordsFile = File(p.join(folder.path, 'records.json'));
-      await recordsFile.writeAsString(jsonEncode(records), flush: true);
-      final sources = <String, String>{'records.json': recordsFile.path};
-      if (full) {
-        final data = File(p.join(folder.path, 'profile-settings.json'));
-        await data.writeAsString(
-          jsonEncode({
-            'profile': store.profile,
-            'settings': portableSettings(store.settings),
-          }),
-          flush: true,
+        final binaryBytes = materials.fold<int>(
+          0,
+          (sum, item) =>
+              sum + (item['type'] == 'note' ? 0 : (item['size'] as int? ?? 0)),
         );
-        sources['profile-settings.json'] = data.path;
-      }
-      for (final m in materials) {
-        if (m['fileId'] != null) {
-          if (!await store.fileFor(m['fileId'] as String).exists()) {
-            throw FormatException(
-              '“${m['title']}” is unavailable. Relink it or remove its Studli entry before making a backup.',
-            );
-          }
-          sources['files/${m['fileId']}'] = store
-              .fileFor(m['fileId'] as String)
-              .path;
+        if (binaryBytes > maxArchiveBytes - 100 * 1024 * 1024) {
+          throw const FormatException(
+            'This library exceeds the current 2 GB backup limit.',
+          );
         }
-      }
-      final manifest = <String, Object?>{
-        'format': 'study-library-backup',
-        'schema': 1,
-        'appVersion': '1.0.0',
-        'createdAt': DateTime.now().toUtc().toIso8601String(),
-        'origin': store.origin,
-        'scope': full ? 'full' : 'library',
-        'subjectCount': (records['subjects'] as List).length,
-        'materialCount': materials.length,
-      };
-      final output = p.join(
-        folder.path,
-        'Studli-backup-${DateTime.now().toIso8601String().substring(0, 10)}.zip',
-      );
+        await requireBackupSpace(
+          store.root.path,
+          binaryBytes * 3 + 50 * 1024 * 1024,
+        );
+        final records = {
+          'subjects': await store.db.query('subjects'),
+          'materials': materials.map(portableMaterial).toList(),
+          'provenance': await store.db.query(
+            'provenance',
+            where:
+                'localId IN (SELECT id FROM materials WHERE deletedUntil IS NULL)',
+          ),
+          'exams': await store.db.query('exams'),
+          'subjectSort': store.settings['subjectSort'] ?? 'manual',
+          'timetable': {
+            'terms': await store.db.query('timetable_terms'),
+            'classes': await store.db.query('timetable_classes'),
+            'overrides': await store.db.query('timetable_overrides'),
+            'breaks': await store.db.query('timetable_breaks'),
+          },
+        };
+        final recordsFile = File(p.join(folder.path, 'records.json'));
+        await recordsFile.writeAsString(jsonEncode(records), flush: true);
+        final sources = <String, String>{'records.json': recordsFile.path};
+        if (full) {
+          final data = File(p.join(folder.path, 'profile-settings.json'));
+          await data.writeAsString(
+            jsonEncode({
+              'profile': store.profile,
+              'settings': portableSettings(store.settings),
+            }),
+            flush: true,
+          );
+          sources['profile-settings.json'] = data.path;
+        }
+        for (final m in materials) {
+          if (m['fileId'] != null) {
+            if (!await store.fileFor(m['fileId'] as String).exists()) {
+              throw FormatException(
+                '“${m['title']}” is unavailable. Relink it or remove its Studli entry before making a backup.',
+              );
+            }
+            final snapshot = File(
+              p.join(folder.path, 'snapshot', m['fileId'] as String),
+            );
+            await snapshot.parent.create(recursive: true);
+            await store.fileFor(m['fileId'] as String).copy(snapshot.path);
+            sources['files/${m['fileId']}'] = snapshot.path;
+          }
+        }
+        final manifest = <String, Object?>{
+          'format': 'study-library-backup',
+          'schema': 1,
+          'appVersion': '1.0.0',
+          'createdAt': DateTime.now().toUtc().toIso8601String(),
+          'origin': store.origin,
+          'scope': full ? 'full' : 'library',
+          'subjectCount': (records['subjects'] as List).length,
+          'materialCount': materials.length,
+        };
+        final output = p.join(
+          folder.path,
+          'Studli-backup-${DateTime.now().toIso8601String().substring(0, 10)}.zip',
+        );
+        final metadataBytes =
+            await recordsFile.length() +
+            (full ? await File(sources['profile-settings.json']!).length() : 0);
+        await requireBackupSpace(
+          store.root.path,
+          (binaryBytes + metadataBytes) * 2 + 10 * 1024 * 1024,
+        );
+        return (sources, manifest, output);
+      });
+      // Immutable staged sources let writers and background engines proceed
+      // while hashing, archive verification and encryption run in workers.
       await writeArchiveInWorker(sources, manifest, folder.path, output);
       final protected_ = passphrase == null || passphrase.isEmpty
           ? null
@@ -160,7 +180,7 @@ class BackupService {
         await folder.delete(recursive: true);
       }
     }
-  });
+  }
 
   Future<void> discardExport(File file) async {
     final folder = file.parent;
@@ -180,7 +200,7 @@ class BackupService {
     final directory = Directory(
       p.join(store.root.path, 'temporary', 'restore-${uuid.v4()}'),
     );
-    await directory.create(recursive: true);
+    await store.lock.synchronized(() => StorageLease.ownJob(directory));
     try {
       var archive = source;
       if (await isEncryptedBackup(source)) {
@@ -604,6 +624,7 @@ class BackupService {
       }
       await staged.rawQuery('PRAGMA wal_checkpoint(TRUNCATE)');
       checkCanceled();
+      await store.retainGeneration(next);
       // A flushed pointer is the commit boundary; old data remains until next launch.
       await store.publishPointer(generationId);
       published = true;

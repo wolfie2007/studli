@@ -17,7 +17,6 @@ class DeepLinkRouter {
     required LibraryStore store,
     required LibraryIndexer indexer,
     required void Function(int tab) onSelectTab,
-    VoidCallback? onOpenImport,
     void Function(String subjectId)? onOpenSubject,
   }) async {
     final uri = StudliRoute.parse(uriString)?.uri;
@@ -161,23 +160,21 @@ class DeepLinkRouter {
       case 'notes':
       case 'note':
         if (segments.length >= 2 && segments[1] == 'new') {
-          await Navigator.push(
-            context,
-            MaterialPageRoute(builder: (_) => NoteEditorPage(store: store)),
-          );
+          // The editor opens directly, already on the subject the person was
+          // last in, so a note is not a form to fill in before typing.
+          await importKind(context, store, indexer, 'note');
         }
         break;
 
+      // The home-screen widget says "Add files" and links here, so the file
+      // picker opens directly instead of a menu that asks again (X1).
       case 'files':
         if (segments.length != 2 || segments[1] != 'add') return;
-        continue openImport;
-      openImport:
+        await addFiles(context, store, indexer);
+        break;
+
       case 'import':
-        if (onOpenImport != null) {
-          onOpenImport();
-        } else {
-          await addMaterial(context, store, indexer);
-        }
+        await addFiles(context, store, indexer);
         break;
 
       default:

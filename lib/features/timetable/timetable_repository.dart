@@ -185,13 +185,18 @@ class TimetableRepository {
       if (occurrence.cancelled || pausedOn(occurrence.day)) continue;
       final start = timetableLocalTime(occurrence.day, occurrence.startMin);
       final at = start.subtract(Duration(minutes: lead));
-      if (!at.isAfter(clock)) continue;
+      final end = timetableLocalTime(occurrence.day, occurrence.endMin);
+      // Keep live occurrences in the plan: native start-time snoozes still
+      // belong to them after the original lead alarm has fired.
+      if (!end.isAfter(clock)) continue;
       payload.add({
         'id': '${occurrence.entry.id}#${occurrence.day}',
         'at': at.millisecondsSinceEpoch,
         'start': start.millisecondsSinceEpoch,
+        'end': end.millisecondsSinceEpoch,
         'day': occurrence.day,
         'startMin': occurrence.startMin,
+        'endMin': occurrence.endMin,
         'title': occurrence.entry.title,
         'room': occurrence.room,
         'lead': lead,

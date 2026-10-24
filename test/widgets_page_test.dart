@@ -31,6 +31,37 @@ Future<LibraryStore> _store(WidgetTester tester) async {
 }
 
 void main() {
+  testWidgets('narrow settings keep the current value below the full label', (
+    tester,
+  ) async {
+    final store = await _store(tester);
+    tester.view.physicalSize = const Size(320, 800);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    for (final scale in [1.3, 2.0]) {
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: libraryTheme(Brightness.light),
+          home: MediaQuery(
+            data: MediaQueryData(textScaler: TextScaler.linear(scale)),
+            child: Scaffold(body: SettingsPage(store: store)),
+          ),
+        ),
+      );
+      await tester.scrollUntilVisible(
+        find.text('Connect Google Classroom'),
+        160,
+      );
+      await tester.pumpAndSettle();
+      final label = tester.getRect(find.text('Connect Google Classroom'));
+      final value = tester.getRect(find.text('Not connected'));
+      expect(value.top, greaterThanOrEqualTo(label.bottom));
+      expect(value.left, label.left);
+      expect(tester.takeException(), isNull);
+    }
+  });
+
   testWidgets('Settings opens widgets and returns to the same settings page', (
     tester,
   ) async {

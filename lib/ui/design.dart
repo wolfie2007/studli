@@ -90,6 +90,10 @@ ThemeData libraryTheme(Brightness brightness) {
     color: fg,
   );
   return base.copyWith(
+    checkboxTheme: CheckboxThemeData(
+      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(5)),
+      side: BorderSide(color: muted, width: 1.8),
+    ),
     actionIconTheme: ActionIconThemeData(
       backButtonIconBuilder: (_) => const SketchIcon(Sketch.back),
       closeButtonIconBuilder: (_) => const SketchIcon(Sketch.close),
@@ -390,6 +394,20 @@ enum Sketch {
   theme,
   widgets,
   private,
+  motion,
+  effects,
+  haptics,
+  person,
+  classroom,
+  offline,
+  eyeOff,
+  external,
+  previous,
+  undo,
+  bullets,
+  numbers,
+  down,
+  copy,
 }
 
 class SketchIcon extends StatelessWidget {
@@ -420,13 +438,13 @@ class SketchIcon extends StatelessWidget {
     Sketch.back => AppIcons.back,
     Sketch.close => AppIcons.close,
     Sketch.more => AppIcons.more,
-    Sketch.share => AppIcons.open,
-    Sketch.edit => AppIcons.text,
+    Sketch.share => AppIcons.share,
+    Sketch.edit => AppIcons.edit,
     Sketch.trash => AppIcons.delete,
     Sketch.reorder => AppIcons.sort,
     Sketch.backup => AppIcons.backup,
     Sketch.restore => AppIcons.restore,
-    Sketch.arrow => AppIcons.open,
+    Sketch.arrow => AppIcons.chevronRight,
     Sketch.info => AppIcons.about,
     Sketch.reminder => AppIcons.reminder,
     Sketch.marker => AppIcons.marker,
@@ -436,7 +454,23 @@ class SketchIcon extends StatelessWidget {
     Sketch.theme => AppIcons.theme,
     Sketch.widgets => AppIcons.widgets,
     Sketch.private => AppIcons.private,
-    Sketch.check || Sketch.move || Sketch.refresh => null,
+    Sketch.move => AppIcons.move,
+    Sketch.refresh => AppIcons.refresh,
+    Sketch.motion => AppIcons.motion,
+    Sketch.effects => AppIcons.effects,
+    Sketch.haptics => AppIcons.haptics,
+    Sketch.person => AppIcons.person,
+    Sketch.classroom => AppIcons.classroom,
+    Sketch.offline => AppIcons.offline,
+    Sketch.eyeOff => AppIcons.eyeOff,
+    Sketch.external => AppIcons.open,
+    Sketch.previous => AppIcons.chevronLeft,
+    Sketch.undo => AppIcons.undo,
+    Sketch.bullets => AppIcons.bullets,
+    Sketch.numbers => AppIcons.numbers,
+    Sketch.down => AppIcons.chevronDown,
+    Sketch.copy => AppIcons.copy,
+    Sketch.check => null,
   };
 
   @override
@@ -461,23 +495,14 @@ class SketchIcon extends StatelessWidget {
         mapped,
         size: size,
         color: fg,
-        mirrorInRtl: icon == Sketch.back,
+        mirrorInRtl:
+            icon == Sketch.back ||
+            icon == Sketch.arrow ||
+            icon == Sketch.previous,
       );
     }
-    final legacyAsset = icon == Sketch.move
-        ? 'assets/studli/icon-open.svg'
-        : 'assets/studli/icon-restore.svg';
-    return SizedBox(
-      width: size,
-      height: size,
-      child: SvgPicture.asset(
-        legacyAsset,
-        width: size,
-        height: size,
-        theme: SvgTheme(currentColor: fg),
-        excludeFromSemantics: true,
-      ),
-    );
+    // The animated check is handled above; every other symbol has a shared asset.
+    throw StateError('Unmapped Studli icon: $icon');
   }
 }
 
@@ -487,6 +512,7 @@ class SketchButton extends StatefulWidget {
   final VoidCallback? onPressed;
   final Color? color;
   final bool filled;
+  final double size;
   const SketchButton(
     this.icon, {
     super.key,
@@ -494,6 +520,7 @@ class SketchButton extends StatefulWidget {
     required this.onPressed,
     this.color,
     this.filled = false,
+    this.size = 24,
   });
   @override
   State<SketchButton> createState() => _SketchButtonState();
@@ -510,6 +537,7 @@ class _SketchButtonState extends State<SketchButton> {
         onPressed: widget.onPressed,
         icon: SketchIcon(
           widget.icon,
+          size: widget.size,
           color: widget.color,
           filled: widget.filled,
         ),
@@ -517,11 +545,15 @@ class _SketchButtonState extends State<SketchButton> {
     }
     return AppIconButton(
       icon: mapped,
+      size: widget.size,
       semanticLabel: widget.label,
       onPressed: widget.onPressed,
       color: widget.color,
       selected: widget.filled,
-      mirrorInRtl: widget.icon == Sketch.back,
+      mirrorInRtl:
+          widget.icon == Sketch.back ||
+          widget.icon == Sketch.arrow ||
+          widget.icon == Sketch.previous,
     );
   }
 }

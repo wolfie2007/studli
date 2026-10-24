@@ -19,6 +19,11 @@ class ImportPage extends StatefulWidget {
   final String? subjectId;
   final VoidCallback onSaved;
   final LibraryIndexer? indexer;
+
+  /// Opens the subject the import landed in. Adds from the Library pass this
+  /// so the finished action keeps its promise; share and classroom flows have
+  /// no subject to return to and show "Done" instead.
+  final void Function(String subjectId)? onOpenSubject;
   const ImportPage({
     super.key,
     required this.store,
@@ -26,6 +31,7 @@ class ImportPage extends StatefulWidget {
     this.subjectId,
     required this.onSaved,
     this.indexer,
+    this.onOpenSubject,
   });
   @override
   State<ImportPage> createState() => _ImportPageState();
@@ -527,16 +533,30 @@ class _ImportPageState extends State<ImportPage> {
               ] else if (entries.every((e) => e.done || e.skipped))
                 PressScale(
                   child: FilledButton(
+                    // The button promised a subject it never opened. It opens
+                    // it now, and says "Done" when there is no subject to
+                    // return to (X1).
                     onPressed: () {
                       setState(() => allowPop = true);
+                      final open = widget.onOpenSubject;
+                      final target = subject;
                       Navigator.pop(context);
+                      if (open != null && target != null) {
+                        WidgetsBinding.instance.addPostFrameCallback(
+                          (_) => open(target),
+                        );
+                      }
                     },
-                    child: const Row(
+                    child: Row(
                       mainAxisSize: MainAxisSize.min,
                       children: [
-                        SuccessCheck(),
-                        SizedBox(width: 12),
-                        Text('Go to my subject'),
+                        const SuccessCheck(),
+                        const SizedBox(width: 12),
+                        Text(
+                          widget.onOpenSubject == null || subject == null
+                              ? 'Done'
+                              : 'Go to my subject',
+                        ),
                       ],
                     ),
                   ),

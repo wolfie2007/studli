@@ -3,6 +3,10 @@ import 'dart:isolate';
 import 'library_store.dart';
 import 'models.dart';
 
+class SearchCanceled implements Exception {
+  const SearchCanceled();
+}
+
 class SearchEngine {
   final LibraryStore store;
   SearchEngine(this.store);
@@ -13,19 +17,27 @@ class SearchEngine {
     int limit = 30,
     int offset = 0,
     bool? typoTolerance,
+    bool Function()? isCanceled,
   }) async {
+    void checkCanceled() {
+      if (isCanceled?.call() ?? false) throw const SearchCanceled();
+    }
+
+    checkCanceled();
     final terms = words(query).toSet().take(12).toList();
     if (terms.isEmpty) return const SearchResults([]);
     var truncated = false;
     final expansions = <String, List<String>>{};
     final fuzzy = <String, String>{};
     for (final term in terms) {
+      checkCanceled();
       final exact = <String>{term};
       if (term.length >= 2) {
         final prefix = await store.db.rawQuery(
           'SELECT DISTINCT token FROM tokens WHERE token>=? AND token<? LIMIT 201',
           [term, '$term\uffff'],
         );
+        checkCanceled();
         if (prefix.length > 200) truncated = true;
         exact.addAll(prefix.take(200).map((r) => r['token'] as String));
       }
@@ -34,6 +46,7 @@ class SearchEngine {
           'SELECT DISTINCT token FROM tokens WHERE token LIKE ? LIMIT 201',
           ['%$term%'],
         );
+        checkCanceled();
         if (infix.length > 200) truncated = true;
         exact.addAll(infix.take(200).map((r) => r['token'] as String));
       }
@@ -49,6 +62,7 @@ class SearchEngine {
           'SELECT DISTINCT token FROM tokens WHERE length(token) BETWEEN ? AND ? ORDER BY token LIMIT 2001',
           [term.length - distance, term.length + distance],
         );
+        checkCanceled();
         if (vocabulary.length > 2000) truncated = true;
         final candidates = vocabulary
             .take(2000)
@@ -62,6 +76,7 @@ class SearchEngine {
           candidates: candidates,
           distance: distance,
         );
+        checkCanceled();
         for (final token in matches.tokens) {
           exact.add(token);
           fuzzy[token] = term;
@@ -72,6 +87,7 @@ class SearchEngine {
     }
     final matches = <String, _Match>{};
     for (var t = 0; t < terms.length; t++) {
+      checkCanceled();
       final expanded = expansions[terms[t]]!;
       final sqlArgs = <Object?>[...expanded];
       final conditions = [
@@ -99,6 +115,7 @@ class SearchEngine {
         'SELECT t.* FROM tokens t JOIN materials m ON t.materialId=m.id WHERE ${conditions.join(' AND ')} ORDER BY CASE t.field WHEN \'title\' THEN 0 WHEN \'filename\' THEN 1 ELSE 2 END LIMIT 5001',
         sqlArgs,
       );
+      checkCanceled();
       if (rows.length > 5000) truncated = true;
       for (final row in rows.take(5000)) {
         final match = matches.putIfAbsent(
@@ -117,12 +134,15 @@ class SearchEngine {
     final ids = matches.keys.toList();
     if (ids.length > 1000) truncated = true;
     for (var begin = 0; begin < ids.length && begin < 1000; begin += 100) {
+      checkCanceled();
       final batch = ids.skip(begin).take(100).toList();
       final materials = await store.db.rawQuery(
         'SELECT m.*,s.name AS subjectName FROM materials m JOIN subjects s ON s.id=m.subjectId WHERE m.deletedUntil IS NULL AND m.id IN (${List.filled(batch.length, '?').join(',')})',
         batch,
       );
+      checkCanceled();
       for (final row in materials) {
+        checkCanceled();
         final item = MaterialItem(row);
         final match = matches[item.id]!;
         final pageNumbers =
@@ -144,6 +164,7 @@ class SearchEngine {
                     'materialId=? AND page IN (${List.filled(pageNumbers.length, '?').join(',')})',
                 whereArgs: [item.id, ...pageNumbers],
               );
+        checkCanceled();
         final texts = <String, String>{
           'title': item.title,
           'filename': item.filename,
@@ -223,6 +244,7 @@ class SearchEngine {
         );
       }
     }
+    checkCanceled();
     hits.sort((a, b) {
       final rank = b.rank.compareTo(a.rank);
       if (rank != 0) return rank;

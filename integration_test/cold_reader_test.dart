@@ -8,7 +8,7 @@ import 'package:pdfrx/pdfrx.dart';
 import 'package:study_library/core/indexer.dart';
 import 'package:study_library/core/library_store.dart';
 import 'package:study_library/main.dart';
-import 'app_test.dart' show pdfFixture;
+import 'app_test.dart' show pdfFixture, readerAtPage;
 
 void main() {
   final binding = IntegrationTestWidgetsFlutterBinding.ensureInitialized();
@@ -57,10 +57,10 @@ void main() {
       for (var i = 0; i < 60; i++) {
         await tester.pump(const Duration(milliseconds: 100));
         await Future<void>.delayed(const Duration(milliseconds: 100));
-        if (find.text('2 / 2').evaluate().isNotEmpty) break;
+        if (readerAtPage(tester, 2)) break;
       }
       expect(find.byType(PdfViewer), findsOneWidget);
-      expect(find.text('2 / 2'), findsOneWidget);
+      expect(readerAtPage(tester, 2), isTrue);
       expect(tester.takeException(), isNull);
       final controller = tester
           .widget<PdfViewer>(find.byType(PdfViewer))
@@ -86,7 +86,7 @@ void main() {
       }
       await store.setSetting('motion', 'reduced');
       await tester.pumpAndSettle();
-      expect(find.text('2 / 2'), findsOneWidget);
+      expect(readerAtPage(tester, 2), isTrue);
       await binding.convertFlutterSurfaceToImage();
       await tester.pumpAndSettle();
       await binding.takeScreenshot('android-cold-saved-pdf');

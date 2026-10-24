@@ -177,7 +177,6 @@ void main() {
         store: store,
         indexer: indexer,
         onSelectTab: (_) {},
-        onOpenImport: () {},
         onOpenSubject: (_) {},
       );
       await settle();

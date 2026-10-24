@@ -1,6 +1,8 @@
 import 'dart:async';
 import 'dart:io';
 
+import 'classroom_config.dart';
+
 String classroomError(Object error) {
   if (error is FormatException) return error.message;
   if (error is SyncUnavailable) return error.message;
@@ -121,6 +123,8 @@ class RemoteAttachment {
     this.topic,
   });
 
+  bool get exceedsSizeLimit =>
+      !isGoogleDocument && size != null && size! > ClassroomConfig.maxFileBytes;
   bool get isFile => kind == 'drive';
   String get versionKey =>
       md5Checksum ?? modifiedTime?.toUtc().toIso8601String() ?? '';
@@ -361,4 +365,16 @@ class SyncHttpFailure implements Exception {
   });
   @override
   String toString() => message;
+}
+
+/// A permanent local policy refusal, never a network retry.
+class SyncFileTooLarge implements Exception {
+  const SyncFileTooLarge();
+  @override
+  String toString() => 'This file exceeds the 250 MB library limit.';
+}
+
+/// A checkpointed worker reached its cooperative time or batch limit.
+class SyncYielded implements Exception {
+  const SyncYielded();
 }

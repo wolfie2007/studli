@@ -1,25 +1,30 @@
-# Studli icon pack v1
+# Studli icons
 
-40 SVGs in `svg/` (44 KB total, largest 2.9 KB). 24x24 grid, one 1.8 px constant weight, round caps and joins, filled paths only, single colour via `currentColor`.
+59 custom SVG assets on a 24-unit grid with 1.8-unit rounded ink outlines. No external icon pack. Selected navigation states share their base silhouette; Search uses a heavier open lens.
 
-## Files
-- 28 pack icons: about, add, attach, back, backup, checklist, close, delete, delete-body, delete-lid, done, folder, image, library, marker, more, note, open, pdf, private, reminder, restore, search, settings, sort, star, star-filled, text, theme
-- 7 redrawn Flutter built-ins (same family): eye, eye-off, arrows-v, arrows-h, chevron-left, chevron-right, minus (zoom plus = `add`)
-- 4 active states for the nav: library-active, search-active, add-active, settings-active (favorites active = `star-filled`)
+## Regenerate
 
-## Codex prompt (copy-paste)
+From the repository root:
 
-Replace every icon in Studli with the new SVG pack in `assets/icons/` (copy the `svg/` folder there, register it in pubspec.yaml, add `flutter_svg`).
+```powershell
+node studli-icons/generate_icons.js
+node tool/generate_brand.js
+flutter test --no-pub tool/render_icon.dart
+flutter test --no-pub tool/render_icon_sheet.dart
+```
 
-1. Create `lib/ui/app_icon.dart` with an `enum AppIcons` (one value per file name, camelCase) and a widget `AppIcon(AppIcons icon, {double size = 24, Color? color})` that renders `SvgPicture.asset('assets/icons/<name>.svg', width: size, height: size, colorFilter: ColorFilter.mode(color ?? IconTheme.of(context).color ?? ink, BlendMode.srcIn))`. Default colour follows the theme ink (#111111 light, #F1EFE9 dark).
-2. Inventory every icon currently used (screen, size, old icon) and swap each for its pack equivalent. Mapping: Material eye / visibility_off -> eye / eye-off; PDF scroll direction up-down / left-right -> arrows-v / arrows-h; image viewer left/right chevrons -> chevron-left / chevron-right; PDF zoom minus / plus -> minus / add. Anything with no match: list it, do not guess.
-3. Bottom nav (near-black capsule, icons only): Library, Search, Add, Favorites, Settings. Icon colour is #F1EFE9 in both themes. Inactive uses the outline files; active swaps to `library-active`, `search-active`, `add-active`, `star-filled`, `settings-active` with a 140 ms cross-fade (AnimatedSwitcher + FadeTransition). Add is drawn at 28 px, the rest at 24 px. Keep tap targets at least 48x48.
-4. Tap micro-animation on nav icons: scale 1.0 -> 0.86 on press-down, back to 1.0 with `Curves.easeOutBack` over 220 ms on release. Skip it when `MediaQuery.disableAnimations` is true.
-5. Animated delete button: stack `delete-body` and `delete-lid` at the same size. The lid rotates about its left end (pivot at x=4, y=6.7 on the 24 grid, i.e. Alignment(-0.67, -0.44)), about -22 degrees with easeOutBack, then settles. The body does a 2 px squash. Reduced motion: no rotation, swap the colour only.
-6. Do not recolour icons with gradients, shadows or blur. Do not add strokes to the SVGs in code.
-7. Report which screens you changed and anything that did not map. Run `flutter analyze` and show a screenshot of the nav in light and dark.
+The icon generator writes matching assets to assets/icons/ and studli-icons/svg/ and derives Android widget book, search, edit, check and plus resources from those same paths. The brand generator owns the SVG/JSON logo layers, adaptive foreground, notification silhouette and separately padded themed launcher layer. Render tools update legacy launcher PNGs and both contact sheets.
 
-## Notes
-- `generate_icons.js` is the generator (Node, no dependencies): edit geometry there and rerun `node generate_icons.js`.
-- v2.1: add-active rebuilt (single plus cut-out), restore redrawn with a solid head, dead-true orthogonals, tucked joins, lighter dots, relaid-out PDF label, symmetric eye-off.
-- v1 used a rough pen taper and wobble; it read as sloppy at icon size, so v2 is clean and even. The hand feel now comes from the geometry only (slightly rounded corners, optical balance).
+## Use
+
+AppIcon and AppIconButton use AppIcons/kIconAsset in lib/ui/app_icon.dart. Render at 20, 24 or 28 logical pixels. Buttons retain 48-pixel targets when list stars draw at 20 pixels. SketchIcon/SketchButton provide semantic aliases for the same assets.
+
+- Chevrons: internal navigation; down chevron: disclosure.
+- Northeast arrow: external destination.
+- Three linked nodes: share; folder with arrow: move; pencil: edit.
+- Tray with up/down arrow: save/restore local backup.
+- Circular arrows: refresh; bent return arrow: undo.
+- Lock: privacy/password protection; book with down arrow: offline library.
+- Highlighter: highlighting only. Motion, haptics, lighter effects, person, Classroom, copy, bullets and numbering have dedicated symbols.
+
+Use theme ink. Keep semantic labels on controls and exclude the SVG itself from semantics. Mirror logical previous/next/back in RTL; disclosure-down, external and share remain unchanged. Delete body/lid are animation parts. The paperclip remains available for attachments; unused selected Add was removed.

@@ -14,6 +14,8 @@ import 'note_editor.dart';
 import 'subject_forms.dart';
 import 'search_page.dart';
 import 'motion_image_viewer.dart';
+import 'pdf_reader_controls.dart';
+import 'pdf_reader_search.dart';
 import '../services/widget_sync.dart';
 
 class _PasswordDialog extends StatefulWidget {
@@ -36,7 +38,7 @@ class _PasswordDialogState extends State<_PasswordDialog> {
   @override
   Widget build(BuildContext context) => AlertDialog(
     scrollable: true,
-    title: const Text('This PDF needs a password.'),
+    title: const Text('PDF password'),
     content: Column(
       mainAxisSize: MainAxisSize.min,
       children: [
@@ -50,9 +52,7 @@ class _PasswordDialogState extends State<_PasswordDialog> {
             decoration: InputDecoration(
               labelText: 'PDF password',
               errorMaxLines: 4,
-              errorText: widget.retry
-                  ? 'That password did not open this PDF. Try again.'
-                  : null,
+              errorText: widget.retry ? 'Incorrect password; try again.' : null,
               suffixIcon: AppIconButton(
                 icon: obscure ? AppIcons.eye : AppIcons.eyeOff,
                 size: 20,
@@ -67,9 +67,7 @@ class _PasswordDialogState extends State<_PasswordDialog> {
           ),
         ),
         const SizedBox(height: 16),
-        const Text(
-          'The password is used to open this file on your phone. It is not saved.',
-        ),
+        const Text('Your password stays on this phone and is not saved.'),
       ],
     ),
     actions: [
@@ -128,13 +126,6 @@ class _PaperSkeletonState extends State<_PaperSkeleton>
         decoration: BoxDecoration(
           color: Theme.of(context).colorScheme.surface,
           borderRadius: BorderRadius.circular(10),
-          boxShadow: [
-            BoxShadow(
-              color: Colors.black.withValues(alpha: .10),
-              blurRadius: 24,
-              offset: const Offset(0, 10),
-            ),
-          ],
         ),
         child: AnimatedBuilder(
           animation: breath,
@@ -143,14 +134,7 @@ class _PaperSkeletonState extends State<_PaperSkeleton>
               opacity: .24 + .30 * breath.value,
               child: Column(
                 mainAxisSize: MainAxisSize.min,
-                children: [
-                  const SketchIcon(Sketch.pdf, size: 28),
-                  const SizedBox(height: 12),
-                  Text(
-                    'Opening paper…',
-                    style: Theme.of(context).textTheme.labelLarge,
-                  ),
-                ],
+                children: [const SketchIcon(Sketch.pdf, size: 28)],
               ),
             ),
           ),
@@ -192,6 +176,15 @@ class _ReaderPageState extends State<ReaderPage>
   bool pdfMounted = false, pdfReady = false;
   Animation<double>? _routeAnimation;
   Timer? debounce;
+  Timer? findDebounce;
+  Timer? indexSearchDebounce;
+  ReaderSearchMatch? preferredSearchMatch;
+  final findFocus = FocusNode();
+  bool finding = false, indexedFindPending = false, nativeFindPending = false;
+  String activeQuery = '', nativeQuery = '', bookmarkSnapshot = '';
+  String? findError;
+  int activeMatch = -1;
+  Future<void> bookmarkWrites = Future<void>.value();
   int passwordAttempts = 0;
 
   /// Why the document could not be opened (L4/C4). A locked file, a damaged
@@ -206,6 +199,14 @@ class _ReaderPageState extends State<ReaderPage>
   /// asks the engine for the password again).
   int pdfEpoch = 0;
   int findEpoch = 0;
+  bool _findSuspended = false;
+  IndexingCancellation _readerIndexCancellation = IndexingCancellation();
+
+  void _cancelReaderIndexing() {
+    _readerIndexCancellation.cancel();
+    _readerIndexCancellation = IndexingCancellation();
+  }
+
   String? boundItemId;
   String? boundGeneration;
   bool deleted = false;
@@ -213,11 +214,23 @@ class _ReaderPageState extends State<ReaderPage>
   bool chromeVisible = true;
   final dockKey = GlobalKey();
   double dockHeight = 0;
+  double get pdfTopInset =>
+      MediaQuery.paddingOf(context).top +
+      (MediaQuery.textScalerOf(context).scale(15) * 2.7 + 12).clamp(
+        56.0,
+        140.0,
+      );
+  double get pdfBottomInset =>
+      MediaQuery.viewPaddingOf(context).bottom +
+      (MediaQuery.textScalerOf(context).scale(13) > 16 ? 148 : 84);
   void measureDock() {
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted) return;
       final box = dockKey.currentContext?.findRenderObject() as RenderBox?;
-      if (box == null || !box.hasSize) return;
+      if (box == null || !box.hasSize) {
+        if (dockHeight != 0) setState(() => dockHeight = 0);
+        return;
+      }
       if (box.size.height != dockHeight) {
         setState(() => dockHeight = box.size.height);
       }
@@ -234,6 +247,7 @@ class _ReaderPageState extends State<ReaderPage>
       pdf.calcMatrixForFit(pageNumber: number)?.getMaxScaleOnAxis() ??
       pdf.minScale;
   void pdfStart(ScaleStartDetails details) {
+    stopPdfMotion();
     readingInteraction();
     pdfGestureEpoch++;
     pdfGesturePage = page;
@@ -293,8 +307,12 @@ class _ReaderPageState extends State<ReaderPage>
     bool document = false,
     double velocity = 0,
   }) {
-    viewport.stop();
-    if (document && pdf.isReady) pdf.stopInteractiveViewerAnimation();
+    if (document) {
+      stopPdfMotion();
+      if (!pdf.isReady) return;
+    } else {
+      viewport.stop();
+    }
     viewportPdf = document;
     viewportFrom = (document ? pdf.value : imageTransform.value).clone();
     viewportTo = target;
@@ -324,6 +342,36 @@ class _ReaderPageState extends State<ReaderPage>
     setState(() => chromeVisible = !chromeVisible);
   }
 
+  void stopPdfMotion() {
+    viewport.stop();
+    pdfGestureEpoch++;
+    if (pdf.isReady) {
+      // A zero-duration navigation resets pdfrx's navigation controller too;
+      // stopping InteractiveViewer inertia alone does not cancel that writer.
+      unawaited(pdf.goTo(pdf.value.clone(), duration: Duration.zero));
+    }
+  }
+
+  void goToPage(int number) {
+    if (!pdf.isReady || total == 0) return;
+    final target = number.clamp(1, total);
+    final matrix = pdf.calcMatrixForFit(pageNumber: target);
+    if (matrix != null) animateViewport(matrix, document: true);
+  }
+
+  void fitPage() => goToPage(page);
+
+  void changeLayout() {
+    if (!pdf.isReady) return;
+    stopPdfMotion();
+    final target = page;
+    setState(() => horizontalPages = !horizontalPages);
+    pdf.invalidate();
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted && pdf.isReady) goToPage(target);
+    });
+  }
+
   void readingInteraction() {
     viewport.stop();
     if (chromeVisible &&
@@ -334,49 +382,178 @@ class _ReaderPageState extends State<ReaderPage>
   }
 
   List<DataRow> indexedMatches = [];
+  List<ReaderSearchMatch> searchMatches = [];
   List<int> get bookmarks =>
       (widget.store.settings['bookmarks:${item.id}'] as List? ?? [])
-          .cast<int>();
-  Future<void> bookmark() async {
-    final pages = [...bookmarks];
-    pages.contains(page) ? pages.remove(page) : pages.add(page);
-    pages.sort();
-    await widget.store.setSetting('bookmarks:${item.id}', pages);
+          .whereType<int>()
+          .where((n) => n > 0 && (total == 0 || n <= total))
+          .toList()
+        ..sort();
+  Future<void> bookmark() {
+    final id = item.id, number = page;
+    bookmarkWrites = bookmarkWrites
+        .then((_) async {
+          final pages = (widget.store.settings['bookmarks:$id'] as List? ?? [])
+              .whereType<int>()
+              .toSet();
+          pages.contains(number) ? pages.remove(number) : pages.add(number);
+          await widget.store.setSetting(
+            'bookmarks:$id',
+            pages.toList()..sort(),
+          );
+        })
+        .catchError((Object error) {
+          if (mounted) feedback(context, readableError(error));
+        });
+    return bookmarkWrites;
+  }
+
+  List<ReaderSearchMatch> get matches => searchMatches;
+  void rebuildMatches() {
+    searchMatches = readerSearchMatches(
+      searcher?.matches.map((m) => m.pageNumber) ?? const <int>[],
+      indexedMatches.map((r) => r['page'] as int),
+    );
   }
 
   bool get hasMatches =>
-      (searcher?.matches.isNotEmpty ?? false) || indexedMatches.isNotEmpty;
-  String get matchPosition {
-    if (searcher?.matches.isNotEmpty ?? false) {
-      return '${(searcher?.currentIndex ?? 0) + 1} of ${searcher!.matches.length} ${searcher!.matches.length == 1 ? 'match' : 'matches'}';
-    }
-    if (indexedMatches.isEmpty) return 'No matches';
-    final index = indexedMatches.indexWhere((r) => r['page'] == page);
-    return '${index < 0 ? 0 : index + 1} of ${countLabel(indexedMatches.length, 'matching page')}';
-  }
+      !finding && activeQuery == find.text.trim() && matches.isNotEmpty;
+  String get matchPosition => finding
+      ? 'Searching…'
+      : findError ??
+            (matches.isEmpty
+                ? 'No matches'
+                : '${activeMatch < 0 ? 0 : activeMatch + 1} / ${countLabel(matches.length, 'match')}');
 
   void nextMatch(int delta) {
-    if (searcher?.matches.isNotEmpty ?? false) {
-      delta > 0 ? searcher!.goToNextMatch() : searcher!.goToPrevMatch();
-    } else if (indexedMatches.isNotEmpty && pdf.isReady) {
-      final index = indexedMatches.indexWhere((r) => r['page'] == page);
-      final start = index < 0 ? (delta > 0 ? -1 : 0) : index;
-      final next = (start + delta) % indexedMatches.length;
-      pdf.goToPage(
-        pageNumber: indexedMatches[next]['page'] as int,
-        duration: motionTime(context, widget.store),
+    if (!hasMatches) return;
+    findFocus.unfocus();
+    selectMatch((activeMatch + delta) % matches.length);
+  }
+
+  void selectMatch(int index) {
+    final results = matches;
+    if (!pdf.isReady || index < 0 || index >= results.length) return;
+    final match = results[index];
+    setState(() => activeMatch = index);
+    final nativeIndex = match.nativeIndex;
+    if (nativeIndex == null) {
+      goToPage(match.page);
+    } else {
+      final native = searcher!.matches[nativeIndex];
+      // The same spring owns page, zoom and search navigation. The searcher
+      // only finds ranges; it never launches a second viewport animation.
+      final rect = pdf.calcRectForRectInsidePage(
+        pageNumber: match.page,
+        rect: native.bounds,
       );
+      final scale = pdf.currentZoom;
+      final view = pdf.viewSize;
+      final bottom =
+          view.height -
+          MediaQuery.viewInsetsOf(context).bottom -
+          (dockHeight - pdfBottomInset).clamp(0.0, view.height);
+      final targetY = bottom.clamp(0.0, view.height) / 2;
+      final target = pdf.calcMatrixFor(rect.center, zoom: scale);
+      target.storage[13] += targetY - view.height / 2;
+      animateViewport(target, document: true);
+    }
+    pdf.invalidate();
+  }
+
+  void searchUpdated() {
+    if (!mounted || _findSuspended || activeQuery != find.text.trim()) return;
+    rebuildMatches();
+    if (!(searcher?.isSearching ?? false)) nativeFindPending = false;
+    setState(() {});
+    finishFind();
+  }
+
+  void finishFind() {
+    if (!mounted || indexedFindPending || nativeFindPending) return;
+    setState(() => finding = false);
+    if (activeMatch < 0 && hasMatches) {
+      final previous = preferredSearchMatch;
+      preferredSearchMatch = null;
+      final retained = previous == null
+          ? -1
+          : matches.indexWhere(
+              (m) =>
+                  m.page == previous.page &&
+                  m.nativeIndex == previous.nativeIndex,
+            );
+      final nearest = matches.indexWhere((m) => m.page >= page);
+      if (retained >= 0) {
+        setState(() => activeMatch = retained);
+        pdf.invalidate();
+        return;
+      }
+      selectMatch(nearest < 0 ? 0 : nearest);
+    }
+  }
+
+  void scheduleFind() {
+    stopPdfMotion();
+    findDebounce?.cancel();
+    indexSearchDebounce?.cancel();
+    indexSearchDebounce = null;
+    nativeQuery = '';
+    findEpoch++;
+    activeQuery = find.text.trim();
+    indexedMatches = [];
+    searchMatches = [];
+    activeMatch = -1;
+    findError = null;
+    searcher?.resetTextSearch();
+    setState(() => finding = activeQuery.isNotEmpty);
+    findDebounce = Timer(const Duration(milliseconds: 250), runFind);
+  }
+
+  void toggleFind() {
+    if (showFind) {
+      stopPdfMotion();
+      findDebounce?.cancel();
+      indexSearchDebounce?.cancel();
+      indexSearchDebounce = null;
+      nativeQuery = '';
+      findEpoch++;
+      activeQuery = '';
+      find.clear();
+      searcher?.resetTextSearch();
+      findFocus.unfocus();
+      setState(() {
+        showFind = false;
+        finding = false;
+        indexedFindPending = false;
+        indexedMatches = [];
+        searchMatches = [];
+        activeMatch = -1;
+      });
+    } else {
+      setState(() {
+        showFind = true;
+        chromeVisible = true;
+      });
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted && showFind) {
+          findFocus.requestFocus();
+        }
+      });
     }
   }
 
   @override
   void initState() {
     super.initState();
+    final lifecycle = WidgetsBinding.instance.lifecycleState;
+    _findSuspended =
+        lifecycle != null && lifecycle != AppLifecycleState.resumed;
     WidgetsBinding.instance.addObserver(this);
     boundItemId = item.id;
     boundGeneration = widget.store.generation.path;
     widget.store.addListener(storageChanged);
     widget.store.itemNotifier(boundItemId!).addListener(refresh);
+    bookmarkSnapshot = bookmarks.join(',');
     viewport.addListener(viewportTick);
     find.text = widget.matchQuery ?? '';
     widget.store.updateItem(item.id, {
@@ -419,10 +596,6 @@ class _ReaderPageState extends State<ReaderPage>
     _routeAnimation = null;
   }
 
-  void repaint() {
-    if (mounted) setState(() {});
-  }
-
   Future<void> check() async {
     final current = item;
     final epoch = pdfEpoch;
@@ -456,16 +629,28 @@ class _ReaderPageState extends State<ReaderPage>
   }
 
   void storageChanged() {
-    if (boundGeneration != widget.store.generation.path) unawaited(refresh());
+    if (boundGeneration != widget.store.generation.path) {
+      unawaited(refresh());
+    } else if (bookmarkSnapshot != bookmarks.join(',')) {
+      setState(() => bookmarkSnapshot = bookmarks.join(','));
+    }
   }
 
   void bindMaterial(MaterialItem next, {bool replacement = false}) {
+    final indexChanged =
+        item.indexed != next.indexed || item.state != next.state;
     final identityChanged = boundItemId != next.id;
     final documentChanged =
         replacement ||
         identityChanged ||
         item.fileId != next.fileId ||
         boundGeneration != widget.store.generation.path;
+    if (documentChanged) {
+      _cancelReaderIndexing();
+      stopPdfMotion();
+      findDebounce?.cancel();
+      indexSearchDebounce?.cancel();
+    }
     if (identityChanged) {
       if (boundItemId != null) {
         widget.store.itemNotifier(boundItemId!).removeListener(refresh);
@@ -479,13 +664,18 @@ class _ReaderPageState extends State<ReaderPage>
       boundGeneration = widget.store.generation.path;
       deleted = false;
       if (documentChanged) {
+        nativeQuery = '';
         findEpoch++;
         pdfEpoch++;
         debounce?.cancel();
-        searcher?.removeListener(repaint);
+        searcher?.removeListener(searchUpdated);
         searcher?.dispose();
         searcher = null;
         indexedMatches = [];
+        searchMatches = [];
+        activeMatch = -1;
+        finding = false;
+        indexedFindPending = false;
         failure = null;
         passwordCancelled = false;
         passwordAttempts = 0;
@@ -508,20 +698,49 @@ class _ReaderPageState extends State<ReaderPage>
       unawaited(widget.store.setSetting('continueItem', next.id));
     }
     if (documentChanged) unawaited(check());
+    if (!documentChanged && indexChanged && find.text.trim().isNotEmpty) {
+      if (next.state != 'indexing') {
+        indexSearchDebounce?.cancel();
+        indexSearchDebounce = null;
+        unawaited(runFind(reuseNative: true));
+      } else {
+        indexSearchDebounce ??= Timer(const Duration(seconds: 1), () {
+          indexSearchDebounce = null;
+          if (mounted && find.text.trim().isNotEmpty) {
+            unawaited(runFind(reuseNative: true));
+          }
+        });
+      }
+    }
   }
 
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
     if (state != AppLifecycleState.resumed) {
-      persistPage();
+      _findSuspended = true;
+      _cancelReaderIndexing();
+      findDebounce?.cancel();
+      indexSearchDebounce?.cancel();
+      indexSearchDebounce = null;
+      findEpoch++;
+      searcher?.resetTextSearch();
+      nativeQuery = '';
+      nativeFindPending = false;
+      indexedFindPending = false;
+      finding = false;
+      unawaited(persistPage());
     } else {
+      _findSuspended = false;
       unawaited(refresh());
       unawaited(check());
+      if (find.text.trim().isNotEmpty) unawaited(runFind());
+      _indexOpenedIfNeeded();
     }
   }
 
   @override
   void dispose() {
+    _cancelReaderIndexing();
     _detachRoute();
     WidgetsBinding.instance.removeObserver(this);
     findEpoch++;
@@ -531,14 +750,30 @@ class _ReaderPageState extends State<ReaderPage>
       widget.store.releaseItemNotifier(boundItemId!);
     }
     debounce?.cancel();
-    searcher?.removeListener(repaint);
+    findDebounce?.cancel();
+    indexSearchDebounce?.cancel();
+    searcher?.removeListener(searchUpdated);
     searcher?.dispose();
     imageTransform.dispose();
     viewport.dispose();
     find.dispose();
+    findFocus.dispose();
     if (item.type == 'pdf') unawaited(persistPage());
     WidgetSync.request(delay: const Duration(seconds: 2));
     super.dispose();
+  }
+
+  void _indexOpenedIfNeeded() {
+    if (!mounted || _findSuspended || !pdf.isReady || item.state != 'failed') {
+      return;
+    }
+    unawaited(
+      widget.indexer.indexOpened(
+        item,
+        documentReference(),
+        cancellation: _readerIndexCancellation,
+      ),
+    );
   }
 
   Future<void> persistPage() async {
@@ -583,7 +818,8 @@ class _ReaderPageState extends State<ReaderPage>
       pdfEpoch++;
       findEpoch++;
       indexedMatches = [];
-      searcher?.removeListener(repaint);
+      searchMatches = [];
+      searcher?.removeListener(searchUpdated);
       searcher?.dispose();
       searcher = null;
       pdf = PdfViewerController();
@@ -591,102 +827,71 @@ class _ReaderPageState extends State<ReaderPage>
   }
 
   Future<void> jump() async {
-    final input = TextEditingController(text: '$page');
-    String? error;
-    final value = await sheet<int>(
-      context,
-      StatefulBuilder(
-        builder: (context, set) => Padding(
-          padding: const EdgeInsets.all(24),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              sheetHeader(context, 'Go to page'),
-              Text('${item.title} · ${countLabel(total, 'page')}'),
-              const SizedBox(height: 20),
-              TextField(
-                controller: input,
-                autofocus: true,
-                keyboardType: TextInputType.number,
-                decoration: InputDecoration(
-                  labelText: 'Page 1–$total',
-                  errorText: error,
-                ),
-              ),
-              const SizedBox(height: 20),
-              Wrap(
-                spacing: 12,
-                children: [
-                  for (final n in [
-                    page - 1,
-                    page,
-                    page + 1,
-                  ].where((n) => n > 0 && n <= total))
-                    PressScale(
-                      child: OutlinedButton(
-                        onPressed: () => Navigator.pop(context, n),
-                        child: SizedBox(
-                          width: 65,
-                          child: Column(
-                            children: [
-                              SizedBox(
-                                height: 90,
-                                child: PdfPageView(
-                                  document: pdf.document,
-                                  pageNumber: n,
-                                  maximumDpi: 70,
-                                ),
-                              ),
-                              Text('Page $n'),
-                            ],
-                          ),
-                        ),
-                      ),
-                    ),
-                ],
-              ),
-              const SizedBox(height: 20),
-              PressScale(
-                child: FilledButton(
-                  onPressed: () {
-                    final n = int.tryParse(input.text);
-                    if (n == null || n < 1 || n > total) {
-                      set(() => error = 'Enter a page between 1 and $total.');
-                      return;
-                    }
-                    Navigator.pop(context, n);
-                  },
-                  child: const Text('Go to page'),
-                ),
-              ),
-            ],
-          ),
-        ),
+    if (!pdf.isReady) return;
+    stopPdfMotion();
+    final epoch = pdfEpoch;
+    final reference = documentReference();
+    final number = await reference.resolveListenable().useDocument(
+      (document) => sheet<int>(
+        context,
+        PdfPageBrowser(document: document, page: page, bookmarks: bookmarks),
       ),
+      ensureLoaded: false,
     );
-    input.dispose();
-    if (mounted && value != null && pdf.isReady) {
-      await pdf.goToPage(
-        pageNumber: value,
-        duration: motionTime(context, widget.store),
-      );
-    }
+    if (mounted && epoch == pdfEpoch && number != null) goToPage(number);
   }
 
-  Future<void> runFind() async {
+  Future<void> runFind({bool reuseNative = false}) async {
+    if (!mounted || _findSuspended) return;
+    final query = find.text.trim();
+    reuseNative =
+        reuseNative &&
+        nativeQuery == query &&
+        !(findDebounce?.isActive ?? false);
+    findDebounce?.cancel();
+    findDebounce = null;
     final epoch = ++findEpoch;
     final id = item.id;
-    final query = find.text;
-    if (pdf.isReady) searcher?.startTextSearch(query);
-    final terms = words(query);
-    if (terms.isEmpty) {
-      if (mounted) setState(() => indexedMatches = []);
+    preferredSearchMatch =
+        reuseNative && activeMatch >= 0 && activeMatch < matches.length
+        ? matches[activeMatch]
+        : null;
+    activeQuery = query;
+    indexedFindPending = true;
+    indexedMatches = [];
+    searchMatches = [];
+    activeMatch = -1;
+    findError = null;
+    if (!reuseNative) searcher?.resetTextSearch();
+    if (query.isEmpty) {
+      setState(() {
+        finding = false;
+        indexedFindPending = false;
+      });
       return;
     }
-    final matches = <DataRow>[];
+    setState(() => finding = true);
+    nativeFindPending = reuseNative
+        ? (searcher?.isSearching ?? false)
+        : pdf.isReady && searcher != null;
+    if (pdf.isReady && !reuseNative) {
+      nativeQuery = query;
+      searcher?.startTextSearch(
+        query,
+        goToFirstMatch: false,
+        searchImmediately: true,
+      );
+    }
+    final found = <DataRow>[];
     try {
       for (var offset = 0; ; offset += 128) {
-        final pages = await widget.store.pageTexts(
+        if (!mounted ||
+            epoch != findEpoch ||
+            item.id != id ||
+            find.text.trim() != query) {
+          return;
+        }
+        final rows = await widget.store.pageTexts(
           id,
           limit: 128,
           offset: offset,
@@ -694,20 +899,27 @@ class _ReaderPageState extends State<ReaderPage>
         if (!mounted ||
             epoch != findEpoch ||
             item.id != id ||
-            find.text != query) {
+            find.text.trim() != query) {
           return;
         }
-        for (final row in pages) {
-          final text = normalize(row['text'] as String);
-          if (terms.every(text.contains)) matches.add(row);
+        for (final row in rows) {
+          if (readerPhraseMatches(row['text'] as String, query)) found.add(row);
         }
-        if (pages.length < 128) break;
+        if (rows.length < 128) break;
       }
-      if (mounted && epoch == findEpoch) {
-        setState(() => indexedMatches = matches);
-      }
+      setState(() {
+        indexedMatches = found;
+        rebuildMatches();
+        indexedFindPending = false;
+      });
+      finishFind();
     } catch (error) {
       if (mounted && epoch == findEpoch) {
+        setState(() {
+          indexedFindPending = false;
+          findError = 'Search failed';
+        });
+        finishFind();
         feedback(context, readableError(error));
       }
     }
@@ -808,72 +1020,48 @@ class _ReaderPageState extends State<ReaderPage>
     }
   }
 
-  Widget tools() => ListView(
-    children: [
-      PressScale(
-        child: TextButton.icon(
-          onPressed: bookmark,
-          icon: BookmarkMark(active: bookmarks.contains(page)),
-          label: Text(
-            bookmarks.contains(page)
-                ? 'Remove page bookmark'
-                : 'Bookmark page $page',
-          ),
-        ),
-      ),
-      if (bookmarks.isNotEmpty)
-        Wrap(
-          children: [
-            for (final n in bookmarks)
-              PressScale(
-                child: TextButton(
-                  onPressed: () => pdf.goToPage(
-                    pageNumber: n,
-                    duration: motionTime(context, widget.store),
-                  ),
-                  child: Text('Page $n'),
-                ),
-              ),
-          ],
-        ),
-      TextField(
-        controller: find,
-        onChanged: (_) => runFind(),
-        onSubmitted: (_) => runFind(),
-        decoration: InputDecoration(
-          hintText: 'Find in this PDF',
-          suffixIcon: SketchButton(
-            Sketch.search,
-            label: 'Find',
-            onPressed: runFind,
-          ),
-          suffixIconConstraints: const BoxConstraints(
-            minWidth: 48,
-            minHeight: 48,
-          ),
-        ),
-      ),
-      const SizedBox(height: 12),
-      Text(
-        '${searcher?.matches.length ?? 0} text ${searcher?.matches.length == 1 ? 'match' : 'matches'} · ${countLabel(indexedMatches.length, 'indexed page')}',
-      ),
-      for (final row in indexedMatches)
-        PressScale(
-          child: ListTile(
-            title: Text('Page ${row['page']}'),
-            subtitle: Text(
-              snippetAround(row['text'] as String, words(find.text)),
-              maxLines: 3,
-              overflow: TextOverflow.ellipsis,
-            ),
-            onTap: () => pdf.goToPage(
-              pageNumber: row['page'] as int,
-              duration: motionTime(context, widget.store),
-            ),
-          ),
-        ),
-    ],
+  Widget tools() => TextField(
+    key: const ValueKey('pdf-find'),
+    controller: find,
+    focusNode: findFocus,
+    onChanged: (_) => scheduleFind(),
+    onSubmitted: (_) => runFind(),
+    textInputAction: TextInputAction.search,
+    decoration: const InputDecoration(
+      labelText: 'Find in PDF',
+      isDense: true,
+      border: InputBorder.none,
+      enabledBorder: InputBorder.none,
+      focusedBorder: InputBorder.none,
+      filled: false,
+      contentPadding: EdgeInsets.symmetric(horizontal: 4, vertical: 8),
+    ),
   );
+  void paintMatches(Canvas canvas, Rect pageRect, PdfPage pdfPage) {
+    if (activeQuery.isEmpty || activeQuery != find.text.trim()) return;
+    final native = searcher?.matches;
+    if (native == null) return;
+    final current = activeMatch >= 0 && activeMatch < matches.length
+        ? matches[activeMatch].nativeIndex
+        : null;
+    final range = searcher?.getMatchesRangeForPage(pdfPage.pageNumber);
+    if (range == null) return;
+    for (var index = range.start; index < range.end; index++) {
+      final match = native[index];
+      if (match.pageNumber != pdfPage.pageNumber) continue;
+      final rect = match.bounds
+          .toRect(page: pdfPage, scaledPageSize: pageRect.size)
+          .translate(pageRect.left, pageRect.top);
+      canvas.drawRect(
+        rect,
+        Paint()
+          ..color = index == current
+              ? const Color(0x99ffb347)
+              : const Color(0x66ffd966),
+      );
+    }
+  }
+
   PdfDocumentRefFile documentReference() {
     final path = widget.store.fileFor(item.fileId!).path;
     // A store refresh can rebuild this page while the native PDF engine starts.
@@ -897,6 +1085,10 @@ class _ReaderPageState extends State<ReaderPage>
         onInteractionStart: pdfStart,
         onInteractionUpdate: pdfUpdate,
         onInteractionEnd: pdfEnd,
+        onKey: (_, _, _) {
+          stopPdfMotion();
+          return null;
+        },
         onGeneralTap: (context, controller, details) {
           if (details.tapOn == PdfViewerPart.selectedText) return false;
           if (details.type == PdfViewerGeneralTapType.doubleTap) {
@@ -918,29 +1110,12 @@ class _ReaderPageState extends State<ReaderPage>
             return true;
           }
           if (details.type == PdfViewerGeneralTapType.tap && !showFind) {
+            stopPdfMotion();
             toggleChrome();
           }
           return false;
         },
-        viewerOverlayBuilder: (context, size, handleLinkTap) => [
-          PdfViewerScrollThumb(
-            controller: pdf,
-            orientation: horizontalPages
-                ? ScrollbarOrientation.bottom
-                : ScrollbarOrientation.right,
-            thumbSize: const Size(48, 44),
-            thumbBuilder: (context, size, number, controller) => Material(
-              color: Theme.of(context).colorScheme.surfaceContainerHighest,
-              borderRadius: BorderRadius.circular(12),
-              child: Center(
-                child: Text(
-                  '$number',
-                  style: Theme.of(context).textTheme.labelLarge,
-                ),
-              ),
-            ),
-          ),
-        ],
+        pageDropShadow: null,
         layoutPages: horizontalPages
             ? (pages, params) {
                 final height =
@@ -989,9 +1164,7 @@ class _ReaderPageState extends State<ReaderPage>
           debounce?.cancel();
           debounce = Timer(const Duration(milliseconds: 350), persistPage);
         },
-        pagePaintCallbacks: [
-          if (searcher != null) searcher!.pageTextMatchPaintCallback,
-        ],
+        pagePaintCallbacks: [paintMatches],
         onViewerReady: (document, controller) {
           if (!mounted || epoch != pdfEpoch) return;
           final target = page.clamp(1, document.pages.length);
@@ -1002,10 +1175,8 @@ class _ReaderPageState extends State<ReaderPage>
             );
           }
           searcher?.dispose();
-          searcher = PdfTextSearcher(controller)..addListener(repaint);
-          if (item.state == 'failed') {
-            widget.indexer.indexOpened(item, document);
-          }
+          searcher = PdfTextSearcher(controller)..addListener(searchUpdated);
+          _indexOpenedIfNeeded();
           if (find.text.isNotEmpty) runFind();
           if (mounted) setState(() => pdfReady = true);
         },
@@ -1030,29 +1201,27 @@ class _ReaderPageState extends State<ReaderPage>
               : FailureKind.corrupt;
           return EmptyState.failed(
             title: locked
-                ? 'This PDF is locked.'
+                ? 'PDF locked'
                 : gone
-                ? 'This PDF is gone.'
-                : 'This PDF could not open.',
+                ? 'PDF missing'
+                : 'PDF could not open',
             body: locked
-                ? passwordCancelled
-                      ? 'You closed the password prompt. Enter it to read this file.'
-                      : 'This file needs a password before it can be read here.'
+                ? 'Enter the password to open this PDF.'
                 : gone
-                ? 'The copy on this phone is no longer here. Choose the original file again.'
-                : 'The copy on this phone may be damaged. Choose the original file again.',
+                ? 'This copy is missing; choose the file again.'
+                : 'This copy may be damaged; choose the file again.',
             icon: Sketch.pdf,
             action: locked
                 ? PressScale(
                     child: FilledButton(
                       onPressed: retryPassword,
-                      child: const Text('Enter the password'),
+                      child: const Text('Enter password'),
                     ),
                   )
                 : PressScale(
                     child: FilledButton(
                       onPressed: relink,
-                      child: const Text('Choose this file again'),
+                      child: const Text('Choose file'),
                     ),
                   ),
           );
@@ -1074,58 +1243,12 @@ class _ReaderPageState extends State<ReaderPage>
     ],
   );
 
-  /// When the document failed to open, the dock stops promising a page
-  /// count and offers the two real ways forward (L4). An "Opening…" that
-  /// never resolves was a dead control.
-  Widget failureDock() {
-    final locked = failure == FailureKind.password;
-    final gone = failure == FailureKind.missing;
-    final headline = locked
-        ? 'This PDF is locked.'
-        : gone
-        ? 'This PDF is gone.'
-        : 'This PDF could not open.';
-    return Column(
-      mainAxisSize: MainAxisSize.min,
-      children: [
-        Padding(
-          padding: const EdgeInsets.only(top: 8),
-          child: Text(
-            headline,
-            textAlign: TextAlign.center,
-            style: const TextStyle(fontSize: 13),
-          ),
-        ),
-        Row(
-          mainAxisAlignment: MainAxisAlignment.center,
-          children: [
-            if (locked)
-              PressScale(
-                child: FilledButton(
-                  onPressed: retryPassword,
-                  child: const Text('Enter password'),
-                ),
-              ),
-            PressScale(
-              child: TextButton(
-                onPressed: relink,
-                child: Text(
-                  locked ? 'Choose file again' : 'Choose this file again',
-                ),
-              ),
-            ),
-          ],
-        ),
-      ],
-    );
-  }
-
   @override
   Widget build(BuildContext context) {
     if (item.type == 'note') {
       return NoteEditorPage(store: widget.store, item: item);
     }
-    final wide = MediaQuery.sizeOf(context).width >= 700;
+
     final toolbarHeight =
         (MediaQuery.textScalerOf(context).scale(15) * 2.7 + 12).clamp(
           56.0,
@@ -1143,16 +1266,22 @@ class _ReaderPageState extends State<ReaderPage>
         }
       },
       child: Scaffold(
+        resizeToAvoidBottomInset: item.type != 'pdf',
         body: Stack(
           fit: StackFit.expand,
           children: [
             AnimatedPadding(
               duration: Motion.time(context, Motion.chrome),
               curve: Curves.fastEaseInToSlowEaseOut,
-              padding: EdgeInsets.only(
-                top: chrome ? statusTop + toolbarHeight : 0,
-                bottom: chrome ? dockHeight : 0,
-              ),
+              padding: item.type == 'pdf' && !missing && !checking
+                  // Reserve the same reading bounds with controls visible or
+                  // hidden. Showing controls never covers a page's first line,
+                  // and a drag never triggers a viewport-resize animation.
+                  ? EdgeInsets.only(top: pdfTopInset, bottom: pdfBottomInset)
+                  : EdgeInsets.only(
+                      top: chrome ? statusTop + toolbarHeight : 0,
+                      bottom: chrome ? dockHeight : 0,
+                    ),
               child: Stack(
                 fit: StackFit.expand,
                 children: [
@@ -1167,28 +1296,32 @@ class _ReaderPageState extends State<ReaderPage>
                           children: [
                             EmptyState.failed(
                               title: 'This file is unavailable.',
-                              body:
-                                  'Studli can no longer open ${item.filename}. Your other subjects and materials are still here.',
+                              body: deleted
+                                  ? 'This material was removed; return to the library.'
+                                  : 'This copy is missing; choose the file again.',
                               icon: Sketch.pdf,
                               action: PressScale(
                                 child: FilledButton(
                                   onPressed: deleted ? back : relink,
                                   child: Text(
-                                    deleted
-                                        ? 'Back to library'
-                                        : 'Choose this file again',
+                                    deleted ? 'Back to library' : 'Choose file',
                                   ),
                                 ),
                               ),
                             ),
                             PressScale(
                               child: TextButton(
+                                // The file is already gone, so deleting the
+                                // record is the only action that makes sense
+                                // here. The confirmation stays, because it is
+                                // still destructive.
                                 onPressed: () => materialActions(
                                   context,
                                   widget.store,
                                   widget.indexer,
                                   item,
                                   onDeleted: back,
+                                  initialChoice: 'delete',
                                 ),
                                 child: const Text('Remove missing material'),
                               ),
@@ -1196,33 +1329,7 @@ class _ReaderPageState extends State<ReaderPage>
                           ],
                         )
                       : item.type == 'pdf'
-                      ? Row(
-                          children: [
-                            Expanded(
-                              child: Column(
-                                children: [
-                                  if (showFind && !wide)
-                                    SizedBox(
-                                      height: 220,
-                                      child: Padding(
-                                        padding: const EdgeInsets.all(16),
-                                        child: tools(),
-                                      ),
-                                    ),
-                                  Expanded(child: pdfSurface()),
-                                ],
-                              ),
-                            ),
-                            if (wide)
-                              SizedBox(
-                                width: 250,
-                                child: Padding(
-                                  padding: const EdgeInsets.all(20),
-                                  child: tools(),
-                                ),
-                              ),
-                          ],
-                        )
+                      ? pdfSurface()
                       : MotionImageViewer(
                           key: ValueKey(item.fileId),
                           store: widget.store,
@@ -1257,7 +1364,14 @@ class _ReaderPageState extends State<ReaderPage>
                   opacity: chrome ? 1 : 0,
                   duration: Motion.time(context, Motion.chrome),
                   curve: Curves.fastEaseInToSlowEaseOut,
-                  child: _ReaderFade(solid: statusTop + toolbarHeight),
+                  child: item.type == 'pdf'
+                      ? SizedBox(
+                          height: pdfTopInset,
+                          child: ColoredBox(
+                            color: Theme.of(context).colorScheme.surface,
+                          ),
+                        )
+                      : _ReaderFade(solid: statusTop + toolbarHeight),
                 ),
               ),
             ),
@@ -1275,283 +1389,210 @@ class _ReaderPageState extends State<ReaderPage>
                     label: 'Back',
                     onPressed: back,
                   ),
-                  title: Column(
-                    children: [
-                      Text(
-                        item.title,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: Theme.of(
-                          context,
-                        ).textTheme.titleMedium?.copyWith(fontSize: 15),
-                      ),
-                      Text(
-                        '${item.subjectName} · ${item.type == 'image'
-                            ? 'Image'
-                            : total == 0
-                            ? 'PDF'
-                            : '$total ${total == 1 ? 'page' : 'pages'}'}',
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: Theme.of(context).textTheme.bodyMedium,
-                      ),
-                    ],
-                  ),
+                  title: showFind && item.type == 'pdf'
+                      ? tools()
+                      : Text(
+                          item.title,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: Theme.of(context).textTheme.titleMedium,
+                        ),
                   actions: [
                     if (item.type == 'pdf')
-                      AppIconButton(
-                        icon: horizontalPages
-                            ? AppIcons.arrowsV
-                            : AppIcons.arrowsH,
-                        semanticLabel: horizontalPages
-                            ? 'Scroll pages vertically'
-                            : 'Flip pages horizontally',
-                        onPressed: () {
-                          pdfGestureEpoch++;
-                          setState(() => horizontalPages = !horizontalPages);
-                          pdf.invalidate();
-                          WidgetsBinding.instance.addPostFrameCallback((_) {
-                            if (!mounted || !pdf.isReady) return;
-                            final matrix = pdf.calcMatrixForFit(
-                              pageNumber: page,
-                            );
-                            if (matrix != null) {
-                              animateViewport(matrix, document: true);
-                            }
-                          });
-                        },
-                      ),
-                    if (item.type == 'pdf')
                       SketchButton(
-                        Sketch.search,
-                        label: 'Find in this PDF',
-                        onPressed: () => setState(() => showFind = !showFind),
+                        showFind ? Sketch.close : Sketch.search,
+                        label: showFind ? 'Close search' : 'Find in this PDF',
+                        onPressed: pdf.isReady ? toggleFind : null,
                       ),
-                    SketchButton(
-                      Sketch.heart,
-                      label: item.favorite
-                          ? 'Remove from favorites'
-                          : 'Add to favorites',
-                      filled: item.favorite,
-                      onPressed: () =>
-                          toggleFavoriteWithUndo(context, widget.store, item),
-                    ),
-                    SketchButton(
-                      Sketch.more,
-                      label: 'File actions',
-                      onPressed: () => materialActions(
-                        context,
-                        widget.store,
-                        widget.indexer,
-                        item,
-                        onDeleted: back,
-                        onChrome: toggleChrome,
-                        onZoom: item.type != 'pdf'
-                            ? null
-                            : () {
-                                if (!pdf.isReady) return;
-                                final fit = fitZoom(page);
-                                animateViewport(
-                                  pdf.currentZoom >
-                                          fit * (1 + Motion.fitTolerance)
-                                      ? pdf.calcMatrixForFit(pageNumber: page)!
-                                      : pdf.calcMatrixFor(
-                                          pdf.centerPosition,
-                                          zoom:
-                                              pdf.currentZoom <=
-                                                  fit *
-                                                      (1 + Motion.fitTolerance)
-                                              ? fit * 2
-                                              : fit,
-                                        ),
-                                  document: true,
-                                );
-                              },
+                    if (item.type != 'pdf')
+                      SketchButton(
+                        Sketch.heart,
+                        label: item.favorite
+                            ? 'Remove from favorites'
+                            : 'Add to favorites',
+                        filled: item.favorite,
+                        onPressed: () =>
+                            toggleFavoriteWithUndo(context, widget.store, item),
                       ),
-                    ),
+                    if (!showFind)
+                      SketchButton(
+                        Sketch.more,
+                        label: 'File actions',
+                        onPressed: () => materialActions(
+                          context,
+                          widget.store,
+                          widget.indexer,
+                          item,
+                          onDeleted: back,
+                          onPages: item.type == 'pdf' && pdf.isReady
+                              ? jump
+                              : null,
+                          onLayout: item.type == 'pdf' && pdf.isReady
+                              ? changeLayout
+                              : null,
+                          horizontalPages: horizontalPages,
+                          onZoom: item.type == 'pdf' && pdf.isReady
+                              ? fitPage
+                              : null,
+                        ),
+                      ),
                   ],
                 ),
               ),
             ),
-            Positioned(
-              left: 0,
-              right: 0,
-              bottom: 0,
-              child: ReaderChrome(
-                visible: chrome,
-                direction: 1,
-                child: SafeArea(
-                  key: dockKey,
-                  child: Padding(
-                    padding: const EdgeInsets.fromLTRB(20, 8, 20, 16),
-                    child: StudliFrost(
-                      radius: 32,
-                      child: Padding(
-                        padding: const EdgeInsets.symmetric(
-                          horizontal: 8,
-                          vertical: 4,
-                        ),
-                        child: item.type == 'pdf'
-                            ? failure != null
-                                  ? failureDock()
-                                  : MediaQuery.textScalerOf(context).scale(13) >
-                                        20
-                                  ? Column(
-                                      mainAxisSize: MainAxisSize.min,
-                                      children: [
-                                        Padding(
-                                          padding: const EdgeInsets.only(
-                                            top: 8,
-                                          ),
-                                          child: Text(
-                                            hasMatches
-                                                ? matchPosition
-                                                : 'Read at your pace',
-                                            textAlign: TextAlign.center,
-                                            style: const TextStyle(
-                                              fontSize: 13,
-                                            ),
-                                          ),
-                                        ),
-                                        Row(
-                                          children: [
-                                            SketchButton(
-                                              Sketch.back,
-                                              label: 'Previous match',
-                                              onPressed: !hasMatches
-                                                  ? null
-                                                  : () => nextMatch(-1),
-                                            ),
-                                            Expanded(
-                                              child: PressScale(
-                                                child: TextButton(
-                                                  onPressed: total == 0
-                                                      ? null
-                                                      : jump,
-                                                  child: Text(
-                                                    total == 0
-                                                        ? 'Opening…'
-                                                        : '$page / $total',
-                                                    textAlign: TextAlign.center,
-                                                  ),
-                                                ),
+            if (item.type != 'pdf' || failure == null && !missing)
+              Positioned(
+                left: 0,
+                right: 0,
+                bottom: item.type == 'pdf'
+                    ? MediaQuery.viewInsetsOf(context).bottom
+                    : 0,
+                child: ReaderChrome(
+                  visible: chrome,
+                  direction: 1,
+                  child: SafeArea(
+                    top: false,
+                    key: dockKey,
+                    child: Padding(
+                      padding: item.type == 'pdf'
+                          ? const EdgeInsets.fromLTRB(12, 8, 12, 12)
+                          : const EdgeInsets.fromLTRB(20, 8, 20, 16),
+                      child: StudliFrost(
+                        radius: 32,
+                        child: Padding(
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 4,
+                            vertical: 4,
+                          ),
+                          child: item.type == 'pdf'
+                              ? Column(
+                                  mainAxisSize: MainAxisSize.min,
+                                  children: [
+                                    if (showFind && find.text.isNotEmpty)
+                                      Row(
+                                        children: [
+                                          Expanded(
+                                            child: Semantics(
+                                              liveRegion: true,
+                                              child: Text(
+                                                matchPosition,
+                                                textAlign: TextAlign.center,
+                                                style: Theme.of(
+                                                  context,
+                                                ).textTheme.labelMedium,
                                               ),
                                             ),
-                                            SketchButton(
-                                              Sketch.arrow,
-                                              label: 'Next match',
-                                              onPressed: !hasMatches
-                                                  ? null
-                                                  : () => nextMatch(1),
-                                            ),
-                                          ],
-                                        ),
-                                      ],
-                                    )
-                                  : Row(
-                                      children: [
-                                        SketchButton(
-                                          Sketch.back,
-                                          label: 'Previous match',
-                                          onPressed: !hasMatches
-                                              ? null
-                                              : () => nextMatch(-1),
-                                        ),
-                                        Expanded(
-                                          child: Text(
-                                            hasMatches
-                                                ? matchPosition
-                                                : 'Read at your pace',
-                                            textAlign: TextAlign.center,
-                                            style: const TextStyle(
-                                              fontSize: 13,
-                                            ),
                                           ),
-                                        ),
-                                        SketchButton(
-                                          Sketch.arrow,
-                                          label: 'Next match',
-                                          onPressed: !hasMatches
-                                              ? null
-                                              : () => nextMatch(1),
-                                        ),
-                                        PressScale(
-                                          child: TextButton(
-                                            onPressed: total == 0 ? null : jump,
-                                            child: Text(
-                                              total == 0
-                                                  ? 'Opening…'
-                                                  : '$page / $total',
-                                            ),
+                                          SketchButton(
+                                            Sketch.previous,
+                                            label: 'Previous match',
+                                            onPressed: hasMatches
+                                                ? () => nextMatch(-1)
+                                                : null,
                                           ),
+                                          SketchButton(
+                                            Sketch.arrow,
+                                            label: 'Next match',
+                                            onPressed: hasMatches
+                                                ? () => nextMatch(1)
+                                                : null,
+                                          ),
+                                        ],
+                                      ),
+                                    if (!pdfReady && total == 0)
+                                      const SizedBox(
+                                        height: 48,
+                                        child: Center(
+                                          child: Text('Opening PDF…'),
                                         ),
-                                      ],
-                                    )
-                            : Wrap(
-                                alignment: WrapAlignment.center,
-                                crossAxisAlignment: WrapCrossAlignment.center,
-                                children: [
-                                  AppIconButton(
-                                    icon: AppIcons.minus,
-                                    semanticLabel: 'Zoom out',
-                                    onPressed: () => animateViewport(
-                                      Matrix4.diagonal3Values(
-                                        (imageTransform.value
-                                                    .getMaxScaleOnAxis() /
-                                                1.3)
-                                            .clamp(1, 6),
-                                        (imageTransform.value
-                                                    .getMaxScaleOnAxis() /
-                                                1.3)
-                                            .clamp(1, 6),
-                                        1,
+                                      )
+                                    else
+                                      PdfReaderToolbar(
+                                        page: page,
+                                        total: total,
+                                        enabled: pdf.isReady && total > 0,
+                                        bookmarked: bookmarks.contains(page),
+                                        onPage: goToPage,
+                                        onPrevious: pdf.isReady && page > 1
+                                            ? () => goToPage(page - 1)
+                                            : null,
+                                        onNext: pdf.isReady && page < total
+                                            ? () => goToPage(page + 1)
+                                            : null,
+                                        onFit: pdf.isReady ? fitPage : null,
+                                        onBookmark: pdf.isReady
+                                            ? bookmark
+                                            : null,
+                                      ),
+                                  ],
+                                )
+                              : Wrap(
+                                  alignment: WrapAlignment.center,
+                                  crossAxisAlignment: WrapCrossAlignment.center,
+                                  children: [
+                                    AppIconButton(
+                                      icon: AppIcons.minus,
+                                      semanticLabel: 'Zoom out',
+                                      onPressed: () => animateViewport(
+                                        Matrix4.diagonal3Values(
+                                          (imageTransform.value
+                                                      .getMaxScaleOnAxis() /
+                                                  1.3)
+                                              .clamp(1, 6),
+                                          (imageTransform.value
+                                                      .getMaxScaleOnAxis() /
+                                                  1.3)
+                                              .clamp(1, 6),
+                                          1,
+                                        ),
                                       ),
                                     ),
-                                  ),
-                                  ListenableBuilder(
-                                    listenable: imageTransform,
-                                    builder: (context, _) => Text(
-                                      '${(imageTransform.value.getMaxScaleOnAxis() * 100).round()}%',
-                                    ),
-                                  ),
-                                  AppIconButton(
-                                    icon: AppIcons.add,
-                                    semanticLabel: 'Zoom in',
-                                    onPressed: () => animateViewport(
-                                      Matrix4.diagonal3Values(
-                                        (imageTransform.value
-                                                    .getMaxScaleOnAxis() *
-                                                1.3)
-                                            .clamp(1, 6),
-                                        (imageTransform.value
-                                                    .getMaxScaleOnAxis() *
-                                                1.3)
-                                            .clamp(1, 6),
-                                        1,
+                                    ListenableBuilder(
+                                      listenable: imageTransform,
+                                      builder: (context, _) => Text(
+                                        '${(imageTransform.value.getMaxScaleOnAxis() * 100).round()}%',
                                       ),
                                     ),
-                                  ),
-                                  PressScale(
-                                    child: TextButton(
-                                      onPressed: () =>
-                                          animateViewport(Matrix4.identity()),
-                                      child: const Text('Fit'),
+                                    AppIconButton(
+                                      icon: AppIcons.add,
+                                      semanticLabel: 'Zoom in',
+                                      onPressed: () => animateViewport(
+                                        Matrix4.diagonal3Values(
+                                          (imageTransform.value
+                                                      .getMaxScaleOnAxis() *
+                                                  1.3)
+                                              .clamp(1, 6),
+                                          (imageTransform.value
+                                                      .getMaxScaleOnAxis() *
+                                                  1.3)
+                                              .clamp(1, 6),
+                                          1,
+                                        ),
+                                      ),
                                     ),
-                                  ),
-                                  PressScale(
-                                    child: TextButton(
-                                      onPressed: extracted,
-                                      child: const Text('View extracted text'),
+                                    PressScale(
+                                      child: TextButton(
+                                        onPressed: () =>
+                                            animateViewport(Matrix4.identity()),
+                                        child: const Text('Fit'),
+                                      ),
                                     ),
-                                  ),
-                                ],
-                              ),
+                                    PressScale(
+                                      child: TextButton(
+                                        onPressed: extracted,
+                                        child: const Text(
+                                          'View extracted text',
+                                        ),
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                        ),
                       ),
                     ),
                   ),
                 ),
               ),
-            ),
           ],
         ),
       ),
@@ -1632,8 +1673,10 @@ Future<void> materialActions(
   LibraryIndexer indexer,
   MaterialItem item, {
   VoidCallback? onDeleted,
-  VoidCallback? onChrome,
   VoidCallback? onZoom,
+  VoidCallback? onPages,
+  VoidCallback? onLayout,
+  bool horizontalPages = false,
   String? initialChoice,
 }) async {
   final messenger = ScaffoldMessenger.of(context);
@@ -1674,9 +1717,14 @@ Future<void> materialActions(
               ),
               const Divider(),
               for (final action in <(String, String, Sketch)>[
-                if (onChrome != null)
-                  ('controls', 'Hide reader controls', Sketch.more),
-                if (onZoom != null) ('zoom', 'Zoom / Fit page', Sketch.search),
+                if (onPages != null) ('pages', 'Pages & bookmarks', Sketch.pdf),
+                if (onLayout != null)
+                  (
+                    'layout',
+                    horizontalPages ? 'Scroll vertically' : 'Flip horizontally',
+                    Sketch.reorder,
+                  ),
+                if (onZoom != null) ('zoom', 'Fit page', Sketch.pdf),
                 (
                   'edit',
                   item.type == 'note' ? 'Edit note' : 'Edit title & details',
@@ -1709,8 +1757,10 @@ Future<void> materialActions(
   if (!context.mounted) return;
   try {
     switch (choice) {
-      case 'controls':
-        onChrome?.call();
+      case 'pages':
+        onPages?.call();
+      case 'layout':
+        onLayout?.call();
       case 'zoom':
         onZoom?.call();
       case 'favorite':

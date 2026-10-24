@@ -77,37 +77,40 @@ void main() {
       },
     );
 
-    test('material edits notify the relevant item, not the whole library', () async {
-      final id = await store.saveNote(
-        subjectId: subject,
-        title: 'Lecture',
-        body: 'alpha beta gamma',
-      );
-      final item = store.itemNotifier(id);
-      var items = 0, subjects = 0, general = 0;
-      item.addListener(() => items++);
-      store.subjectsNotifier.addListener(() => subjects++);
-      store.addListener(() => general++);
+    test(
+      'material edits notify the relevant item, not the whole library',
+      () async {
+        final id = await store.saveNote(
+          subjectId: subject,
+          title: 'Lecture',
+          body: 'alpha beta gamma',
+        );
+        final item = store.itemNotifier(id);
+        var items = 0, subjects = 0, general = 0;
+        item.addListener(() => items++);
+        store.subjectsNotifier.addListener(() => subjects++);
+        store.addListener(() => general++);
 
-      await store.updateItem(id, {'page': 4});
-      expect(items, 1);
-      expect(subjects, 0);
-      expect(general, 0);
+        await store.updateItem(id, {'page': 4});
+        expect(items, 1);
+        expect(subjects, 0);
+        expect(general, 0);
 
-      await store.updateItem(id, {'opened': 123});
-      expect(items, 2);
-      expect(subjects, 0);
-      expect(general, 0);
+        await store.updateItem(id, {'opened': 123});
+        expect(items, 2);
+        expect(subjects, 0);
+        expect(general, 0);
 
-      await store.updateItem(id, {'title': 'Renamed lecture'});
-      expect(items, 3);
-      expect(subjects, 1, reason: 'a real edit changes the library');
-      expect(general, 1);
+        await store.updateItem(id, {'title': 'Renamed lecture'});
+        expect(items, 3);
+        expect(subjects, 1, reason: 'a real edit changes the library');
+        expect(general, 1);
 
-      store.notifyItemChanged(id);
-      expect(items, 4);
-      expect(subjects, 1);
-    });
+        store.notifyItemChanged(id);
+        expect(items, 4);
+        expect(subjects, 1);
+      },
+    );
   });
 
   group('search state regressions', () {
@@ -136,7 +139,9 @@ void main() {
       await tester.pumpWidget(
         MaterialApp(
           theme: libraryTheme(Brightness.light),
-          home: Scaffold(body: SearchPage(store: store, indexer: indexer)),
+          home: Scaffold(
+            body: SearchPage(store: store, indexer: indexer),
+          ),
         ),
       );
       await _settle(tester);
@@ -178,11 +183,7 @@ void main() {
         MaterialApp(
           theme: libraryTheme(Brightness.light),
           home: Scaffold(
-            body: SearchPage(
-              store: store,
-              indexer: indexer,
-              subject: subject,
-            ),
+            body: SearchPage(store: store, indexer: indexer, subject: subject),
           ),
         ),
       );
@@ -230,7 +231,9 @@ void main() {
       await tester.pumpWidget(
         MaterialApp(
           theme: libraryTheme(Brightness.light),
-          home: Scaffold(body: SearchPage(store: store, indexer: indexer)),
+          home: Scaffold(
+            body: SearchPage(store: store, indexer: indexer),
+          ),
         ),
       );
       await _settle(tester);
@@ -241,9 +244,7 @@ void main() {
       final input = tester.getRect(find.byType(EditableText));
       final icon = tester.getRect(
         find
-            .byWidgetPredicate(
-              (w) => w is AppIcon && w.icon == AppIcons.search,
-            )
+            .byWidgetPredicate((w) => w is AppIcon && w.icon == AppIcons.search)
             .first,
       );
       expect(
@@ -306,14 +307,17 @@ void main() {
 
       final dynamic state = tester.state(find.byType(ReaderPage));
       final surface = find.byType(ListView);
-      expect(find.byType(StudliFrost), findsOneWidget);
-      final dockHeight = tester.getSize(find.byType(StudliFrost)).height + 24;
+      expect(
+        find.byType(StudliFrost),
+        findsNothing,
+        reason: 'a missing PDF has one recovery surface, not an opening dock',
+      );
       var rect = tester.getRect(surface);
       expect(rect.top, 56, reason: 'page clears the floating toolbar');
       expect(
         rect.bottom,
-        closeTo(844 - dockHeight, 1),
-        reason: 'page clears the measured dock, not a hardcoded height',
+        844,
+        reason: 'recovery has no duplicate dock taking its space',
       );
 
       state.toggleChrome();
@@ -342,7 +346,9 @@ void main() {
   });
 
   group('note editor regressions', () {
-    testWidgets('word count follows the note body while typing', (tester) async {
+    testWidgets('word count follows the note body while typing', (
+      tester,
+    ) async {
       late Directory directory;
       late LibraryStore store;
       late String subject;
@@ -375,8 +381,7 @@ void main() {
       await tester.enterText(
         find.byWidgetPredicate(
           (widget) =>
-              widget is TextField &&
-              widget.controller is NoteTextController,
+              widget is TextField && widget.controller is NoteTextController,
         ),
         'alpha beta gamma',
       );
@@ -401,15 +406,73 @@ void main() {
 
           final imgFile = File('${directory.path}/test_board.png');
           await imgFile.writeAsBytes(const [
-            0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a,
-            0x00, 0x00, 0x00, 0x0d, 0x49, 0x48, 0x44, 0x52,
-            0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x01,
-            0x08, 0x06, 0x00, 0x00, 0x00, 0x1f, 0x15, 0xc4,
-            0x89, 0x00, 0x00, 0x00, 0x0a, 0x49, 0x44, 0x41,
-            0x54, 0x78, 0x9c, 0x63, 0x00, 0x01, 0x00, 0x00,
-            0x05, 0x00, 0x01, 0x0d, 0x0a, 0x2d, 0xb4, 0x00,
-            0x00, 0x00, 0x00, 0x49, 0x45, 0x4e, 0x44, 0xae,
-            0x42, 0x60, 0x82,
+            0x89,
+            0x50,
+            0x4e,
+            0x47,
+            0x0d,
+            0x0a,
+            0x1a,
+            0x0a,
+            0x00,
+            0x00,
+            0x00,
+            0x0d,
+            0x49,
+            0x48,
+            0x44,
+            0x52,
+            0x00,
+            0x00,
+            0x00,
+            0x01,
+            0x00,
+            0x00,
+            0x00,
+            0x01,
+            0x08,
+            0x06,
+            0x00,
+            0x00,
+            0x00,
+            0x1f,
+            0x15,
+            0xc4,
+            0x89,
+            0x00,
+            0x00,
+            0x00,
+            0x0a,
+            0x49,
+            0x44,
+            0x41,
+            0x54,
+            0x78,
+            0x9c,
+            0x63,
+            0x00,
+            0x01,
+            0x00,
+            0x00,
+            0x05,
+            0x00,
+            0x01,
+            0x0d,
+            0x0a,
+            0x2d,
+            0xb4,
+            0x00,
+            0x00,
+            0x00,
+            0x00,
+            0x49,
+            0x45,
+            0x4e,
+            0x44,
+            0xae,
+            0x42,
+            0x60,
+            0x82,
           ]);
           final imgId = (await store.importFile(
             IncomingFile(

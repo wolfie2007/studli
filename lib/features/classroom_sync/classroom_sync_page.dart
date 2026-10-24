@@ -6,7 +6,7 @@ import '../../core/library_store.dart';
 import '../../core/models.dart';
 import '../../core/platform_bridge.dart';
 import '../../ui/design.dart';
-import '../../ui/library_shell.dart' show MaterialsList, addChoice;
+import '../../ui/library_shell.dart' show MaterialsList, addMenu;
 import '../../ui/reader_page.dart';
 import 'classroom_controller.dart';
 import 'classroom_models.dart';
@@ -264,7 +264,7 @@ class _ClassroomSyncPageState extends State<ClassroomSyncPage>
           PressScale(
             child: IconButton(
               tooltip: 'Google account',
-              icon: const Icon(Icons.account_circle_outlined),
+              icon: const SketchIcon(Sketch.person),
               onPressed: () => Navigator.push(
                 context,
                 MaterialPageRoute(
@@ -488,7 +488,7 @@ class _ClassroomSyncPageState extends State<ClassroomSyncPage>
               ].join('\n'),
             ),
           ),
-          trailing: const Icon(Icons.chevron_right_rounded),
+          trailing: const SketchIcon(Sketch.arrow),
           onTap: () => course(linked),
         ),
         const Divider(height: 1),
@@ -598,7 +598,7 @@ class _CourseSelectionState extends State<_CourseSelection> {
               onChanged: (value) => setState(() => query = value),
               decoration: const InputDecoration(
                 labelText: 'Find a course',
-                prefixIcon: Icon(Icons.search_rounded),
+                prefixIcon: SketchIcon(Sketch.search),
               ),
             ),
             SwitchListTile(
@@ -959,7 +959,7 @@ class _Destination extends StatelessWidget {
                 ? 'Choose a destination'
                 : 'Saves to ${subject.label}',
           ),
-          trailing: const Icon(Icons.chevron_right_rounded),
+          trailing: const SketchIcon(Sketch.arrow),
           onTap: !canChange || controller.busy
               ? null
               : () async {
@@ -973,7 +973,7 @@ class _Destination extends StatelessWidget {
                           ListTile(
                             title: Text(s.label),
                             trailing: s.id == course.subjectId
-                                ? const Icon(Icons.check_rounded)
+                                ? const SketchIcon(Sketch.check)
                                 : null,
                             onTap: () => Navigator.pop(context, s.id),
                           ),
@@ -1055,7 +1055,7 @@ class _CoursePageState extends State<_CoursePage> {
               store: c.store,
               indexer: widget.indexer,
               subject: subject,
-              onAdd: ({subjectId}) => addChoice(
+              onAdd: ({subjectId}) => addMenu(
                 context,
                 c.store,
                 widget.indexer,
@@ -1205,7 +1205,7 @@ class _CoursePageState extends State<_CoursePage> {
                 onChanged: (value) => setState(() => query = value),
                 decoration: const InputDecoration(
                   labelText: 'Find material',
-                  prefixIcon: Icon(Icons.search_rounded),
+                  prefixIcon: SketchIcon(Sketch.search),
                 ),
               ),
               const SizedBox(height: 12),
@@ -1309,10 +1309,10 @@ class _MaterialEntry extends StatelessWidget {
               style: const TextStyle(fontWeight: FontWeight.w700),
             ),
             subtitle: Text('${row['courseName'] ?? ''}\n${_outcome(row)}'),
-            trailing: Icon(
+            trailing: SketchIcon(
               row['localDocId'] != null && !restore
-                  ? Icons.chevron_right_rounded
-                  : Icons.open_in_new_rounded,
+                  ? Sketch.arrow
+                  : Sketch.external,
               size: 20,
             ),
             onTap: () => open(context),
@@ -1696,7 +1696,7 @@ class ClassroomLibraryShortcut extends StatelessWidget {
             alignment: Alignment.centerLeft,
             child: PressScale(
               child: TextButton.icon(
-                icon: const Icon(Icons.school_outlined, size: 18),
+                icon: const SketchIcon(Sketch.classroom, size: 20),
                 label: const Text('Classroom'),
                 onPressed: () => Navigator.push(
                   context,

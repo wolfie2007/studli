@@ -12,6 +12,15 @@ import 'library_store.dart';
 import 'models.dart';
 import 'extraction_engine.dart';
 
+class IndexingCancellation {
+  final Completer<void> _canceled = Completer<void>();
+  bool get isCanceled => _canceled.isCompleted;
+  Future<void> get whenCanceled => _canceled.future;
+  void cancel() {
+    if (!isCanceled) _canceled.complete();
+  }
+}
+
 class LibraryIndexer with WidgetsBindingObserver {
   final LibraryStore store;
   final ExtractionEngine Function(MaterialItem item, File file)?
@@ -20,6 +29,31 @@ class LibraryIndexer with WidgetsBindingObserver {
   bool startupDeferred;
   Future<void>? _runFuture;
   Future<void>? _shutdownFuture;
+  bool _extractionBusy = false;
+  Completer<void> _extractionChanged = Completer<void>();
+
+  void _wakeExtractionWaiters() {
+    _extractionChanged.complete();
+    _extractionChanged = Completer<void>();
+  }
+
+  // Queue and reader-assisted extraction share one native/OCR slot. Waiting
+  // uses signals rather than timers, and does not retain a reader document.
+  Future<bool> _acquireExtraction([IndexingCancellation? cancellation]) async {
+    while (true) {
+      if (closed || paused || (cancellation?.isCanceled ?? false)) return false;
+      if (!_extractionBusy) {
+        _extractionBusy = true;
+        return true;
+      }
+      final available = await Future.any<bool>([
+        _extractionChanged.future.then((_) => true),
+        if (cancellation != null) cancellation.whenCanceled.then((_) => false),
+      ]);
+      if (!available) return false;
+    }
+  }
+
   void releaseStartup() {
     startupDeferred = false;
     kick();
@@ -55,12 +89,15 @@ class LibraryIndexer with WidgetsBindingObserver {
     this.startupDeferred = false,
     this.extractionFactory,
   }) {
+    final lifecycle = WidgetsBinding.instance.lifecycleState;
+    paused = lifecycle != null && lifecycle != AppLifecycleState.resumed;
     WidgetsBinding.instance.addObserver(this);
     store.addListener(kick);
   }
   void close() {
     if (closed) return;
     closed = true;
+    _wakeExtractionWaiters();
     progressNotification?.cancel();
     progressNotifier.dispose();
     store.removeListener(kick);
@@ -83,6 +120,7 @@ class LibraryIndexer with WidgetsBindingObserver {
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
     paused = state != AppLifecycleState.resumed;
+    _wakeExtractionWaiters();
     if (!paused) kick();
   }
 
@@ -139,13 +177,20 @@ class LibraryIndexer with WidgetsBindingObserver {
         }
         jobs.add(item.id);
         final generation = store.generation.path;
+        var acquired = false;
         try {
+          acquired = await _acquireExtraction();
+          if (!acquired) break;
           await _index(item, generation);
         } on _Canceled {
           /* Deleted/replaced materials must not receive stale jobs. */
         } catch (_) {
           await _state(item, generation, {'state': 'failed'});
         } finally {
+          if (acquired) {
+            _extractionBusy = false;
+            _wakeExtractionWaiters();
+          }
           jobs.remove(item.id);
         }
       }
@@ -167,7 +212,8 @@ class LibraryIndexer with WidgetsBindingObserver {
     if (store.generation.path != generation ||
         current == null ||
         current.fileId != item.fileId ||
-        current.data['revision'] != item.data['revision']) {
+        current.hash != item.hash ||
+        current.data['deletedUntil'] != null) {
       return;
     }
     await store.db.update(
@@ -195,7 +241,8 @@ class LibraryIndexer with WidgetsBindingObserver {
     if (store.generation.path != generation ||
         current == null ||
         current.fileId != item.fileId ||
-        current.data['revision'] != item.data['revision']) {
+        current.hash != item.hash ||
+        current.data['deletedUntil'] != null) {
       throw _Canceled();
     }
     await store.db.transaction((tx) async {
@@ -213,7 +260,7 @@ class LibraryIndexer with WidgetsBindingObserver {
             ? 1
             : (previous.first['attempt'] as int) + 1,
         'source': source,
-        'revision': item.data['revision'],
+        'revision': current.data['revision'],
         'retryable': retryable ? 1 : 0,
         'indexVersion': 1,
       }, conflictAlgorithm: ConflictAlgorithm.replace);
@@ -253,17 +300,44 @@ class LibraryIndexer with WidgetsBindingObserver {
   });
   Future<String> _ocr(String path, TextRecognizer recognizer) async =>
       (await recognizer.processImage(InputImage.fromFilePath(path))).text;
-  Future<void> indexOpened(MaterialItem item, PdfDocument opened) async {
-    if (closed || jobs.contains(item.id)) return;
+  Future<void> indexOpened(
+    MaterialItem item,
+    PdfDocumentRef reference, {
+    IndexingCancellation? cancellation,
+  }) async {
+    if (closed ||
+        paused ||
+        jobs.contains(item.id) ||
+        (cancellation?.isCanceled ?? false)) {
+      return;
+    }
+    final generation = store.generation.path;
     jobs.add(item.id);
+    var acquired = false;
     try {
-      await _index(item, store.generation.path, opened: opened);
+      acquired = await _acquireExtraction(cancellation);
+      if (!acquired) return;
+      // Retain the reference until extraction finishes, including when the
+      // reader closes. A raw viewer document can otherwise be disposed mid-job.
+      await reference.resolveListenable().useDocument((document) async {
+        await _index(
+          item,
+          generation,
+          opened: document,
+          isCanceled: () => cancellation?.isCanceled ?? false,
+        );
+      }, ensureLoaded: false);
     } on _Canceled {
       /* Reading stopped or the copy changed. */
     } catch (_) {
-      await _state(item, store.generation.path, {'state': 'failed'});
+      await _state(item, generation, {'state': 'failed'});
     } finally {
+      if (acquired) {
+        _extractionBusy = false;
+        _wakeExtractionWaiters();
+      }
       jobs.remove(item.id);
+      kick();
     }
   }
 
@@ -271,8 +345,16 @@ class LibraryIndexer with WidgetsBindingObserver {
     MaterialItem item,
     String generation, {
     PdfDocument? opened,
+    bool Function()? isCanceled,
   }) async {
-    if (closed) throw _Canceled();
+    Future<void> ensureActive() async {
+      if (paused || closed || (isCanceled?.call() ?? false)) {
+        await _state(item, generation, {'state': 'queued'});
+        throw _Canceled();
+      }
+    }
+
+    await ensureActive();
     final file = store.fileFor(item.fileId!);
     if (!await file.exists()) {
       throw const FileSystemException('Missing original');
@@ -308,6 +390,7 @@ class LibraryIndexer with WidgetsBindingObserver {
         } finally {
           if (await temp.exists()) await temp.delete();
         }
+        await ensureActive();
         await _page(item, generation, 1, text);
         await _state(item, generation, {
           'state': text.trim().isEmpty ? 'unreadable' : 'complete',
@@ -330,10 +413,7 @@ class LibraryIndexer with WidgetsBindingObserver {
         }
         await _state(item, generation, {'total': total});
         for (var number = 1; number <= total; number++) {
-          if (paused || closed) {
-            await _state(item, generation, {'state': 'queued'});
-            throw _Canceled();
-          }
+          await ensureActive();
           if (store.generation.path != generation ||
               await store.item(item.id) == null) {
             throw _Canceled();
@@ -341,8 +421,10 @@ class LibraryIndexer with WidgetsBindingObserver {
           final existing = await store.db.query(
             'page_extractions',
             where:
-                "materialId=? AND page=? AND status='success' AND revision=? AND indexVersion=1",
-            whereArgs: [item.id, number, item.data['revision']],
+                "materialId=? AND page=? AND status='success' AND indexVersion=1",
+            // Extraction belongs to the file, not its favorite/title revision.
+            // Replacement clears these rows atomically with the new file ID.
+            whereArgs: [item.id, number],
           );
           if (existing.isNotEmpty) continue;
           PageExtractionResult result;
@@ -354,6 +436,7 @@ class LibraryIndexer with WidgetsBindingObserver {
               errorCode: error.runtimeType.toString(),
             );
           }
+          await ensureActive();
           await _page(
             item,
             generation,

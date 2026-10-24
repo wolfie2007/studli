@@ -114,7 +114,7 @@ void main() {
   setUp(() async {
     TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
         .setMockMethodCallHandler(
-          PlatformBridge.channel,
+          PlatformBridge.runtime,
           (call) async =>
               call.method == 'freeSpace' ? 1024 * 1024 * 1024 : null,
         );

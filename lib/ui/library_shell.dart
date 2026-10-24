@@ -377,7 +377,6 @@ class _LibraryShellState extends State<LibraryShell>
       store: widget.store,
       indexer: widget.indexer,
       onSelectTab: goToTab,
-      onOpenImport: add,
       onOpenSubject: openSubject,
     );
   }
@@ -459,6 +458,10 @@ class _LibraryShellState extends State<LibraryShell>
         widget.store,
         widget.indexer,
         subjectId: subjectId,
+        // The import can land in the subject it was started from, or one
+        // chosen inside the review page; either way the finished button
+        // opens that subject instead of dropping back to the shelf.
+        onOpenSubject: openSubject,
       );
     } finally {
       adding = false;
@@ -900,34 +903,81 @@ class _RestoredSubjectState extends State<_RestoredSubject> {
   );
 }
 
-/// The Library's add button offers the two things a person can start with:
-/// a file, or a home for files. Before this, adding a file meant finding a
-/// subject first, which made the most common first action the longest one
-/// (X1).
-Future<void> addChoice(
+/// The label on an add control, named for the type the list is showing.
+///
+/// A tab that already says "No notes yet." should not then ask which kind of
+/// material to add (X1).
+String addLabelFor(String? kind) => switch (kind) {
+  'pdf' => 'Add PDFs',
+  'note' => 'Write a note',
+  'image' => 'Add images',
+  _ => 'Add material',
+};
+
+/// The subject the person was last working in, if it still exists.
+///
+/// A note or an import started from the Library has no subject on screen, so
+/// it takes this one; the editor's subject chip still changes it.
+Future<String?> lastUsedSubject(LibraryStore store) async {
+  final id = store.settings['lastSubject'] as String?;
+  if (id == null) return null;
+  final subjects = await store.subjects();
+  return subjects.any((s) => s.id == id) ? id : null;
+}
+
+/// The four ways a material enters the library, in the order people reach for
+/// them.
+List<Widget> _materialChoices(BuildContext context) => [
+  for (final entry in [
+    ('pdf', Sketch.pdf, 'Import PDFs'),
+    ('image', Sketch.image, 'Photos & screenshots'),
+    ('note', Sketch.note, 'Write a note'),
+    ('folder', Sketch.folder, 'Import a folder'),
+  ])
+    StaggerIn(
+      index: const {'pdf': 0, 'image': 1, 'note': 2, 'folder': 3}[entry.$1]!,
+      child: PressScale(
+        child: ListTile(
+          contentPadding: const EdgeInsets.symmetric(
+            horizontal: 24,
+            vertical: 10,
+          ),
+          leading: SketchIcon(entry.$2),
+          title: Text(entry.$3),
+          trailing: const SketchIcon(Sketch.arrow, size: 20),
+          onTap: () => Navigator.pop(context, entry.$1),
+        ),
+      ),
+    ),
+];
+
+/// One menu for everything that can enter the library.
+///
+/// Adding used to take two sheets - "Add to your library", then "Add
+/// material" - to reach the same four types (X1).
+Future<void> addMenu(
   BuildContext context,
   LibraryStore store,
   LibraryIndexer indexer, {
   String? subjectId,
+  void Function(String subjectId)? onOpenSubject,
 }) async {
+  final subjects = await store.subjects();
+  if (!context.mounted) return;
+  final destination = subjects.where((s) => s.id == subjectId).firstOrNull;
   final choice = await sheet<String>(
     context,
     Column(
       mainAxisSize: MainAxisSize.min,
       children: [
-        sheetHeader(context, 'Add to your library'),
-        PressScale(
-          child: ListTile(
-            contentPadding: const EdgeInsets.symmetric(
-              horizontal: 24,
-              vertical: 10,
-            ),
-            leading: const SketchIcon(Sketch.pdf),
-            title: const Text('Add material'),
-            trailing: const SketchIcon(Sketch.arrow, size: 20),
-            onTap: () => Navigator.pop(context, 'material'),
-          ),
+        sheetHeader(
+          context,
+          destination == null
+              ? 'Add to your library'
+              : 'Add to ${destination.name}',
         ),
+        ..._materialChoices(context),
+        const Divider(),
         PressScale(
           child: ListTile(
             contentPadding: const EdgeInsets.symmetric(
@@ -949,104 +999,113 @@ Future<void> addChoice(
     await editSubject(context, store);
     return;
   }
-  await addMaterial(context, store, indexer, subjectId: subjectId);
+  await importKind(
+    context,
+    store,
+    indexer,
+    choice,
+    subjectId: subjectId,
+    onOpenSubject: onOpenSubject,
+  );
 }
 
+/// Adds material of one kind, asking which kind only when none is implied.
+///
+/// A null [kind] is the "All" tab and the long-press menu: the four choices
+/// stay the escape hatch for every type.
 Future<void> addMaterial(
   BuildContext context,
   LibraryStore store,
   LibraryIndexer indexer, {
   String? subjectId,
+  String? kind,
+  void Function(String subjectId)? onOpenSubject,
 }) async {
-  final subjects = await store.subjects();
-  if (!context.mounted) return;
-  final destination = subjects.where((s) => s.id == subjectId).firstOrNull;
-  final choice = await sheet<String>(
-    context,
-    Column(
-      mainAxisSize: MainAxisSize.min,
-      children: [
-        sheetHeader(
-          context,
-          destination == null ? 'Add material' : 'Add to ${destination.name}',
-        ),
-        for (final entry in [
-          ('pdf', Sketch.pdf, 'Import PDFs'),
-          ('image', Sketch.image, 'Photos & screenshots'),
-          ('note', Sketch.note, 'Write a note'),
-          ('folder', Sketch.folder, 'Import a folder'),
-        ])
-          StaggerIn(
-            index: const {
-              'pdf': 0,
-              'image': 1,
-              'note': 2,
-              'folder': 3,
-            }[entry.$1]!,
-            child: Builder(
-              builder: (rowContext) => PressScale(
-                child: ListTile(
-                  contentPadding: const EdgeInsets.symmetric(
-                    horizontal: 24,
-                    vertical: 10,
-                  ),
-                  leading: SketchIcon(entry.$2),
-                  title: Text(entry.$3),
-                  trailing: const SketchIcon(Sketch.arrow, size: 20),
-                  onTap: () {
-                    if (entry.$1 == 'note') {
-                      Navigator.of(rowContext).pushReplacement(
-                        MaterialPageRoute(
-                          builder: (_) => NoteEditorPage(
-                            store: store,
-                            subjectId: subjectId,
-                          ),
-                        ),
-                      );
-                    } else {
-                      Navigator.pop(rowContext, entry.$1);
-                    }
-                  },
-                ),
-              ),
-            ),
+  var choice = kind;
+  if (choice == null) {
+    final subjects = await store.subjects();
+    if (!context.mounted) return;
+    final destination = subjects.where((s) => s.id == subjectId).firstOrNull;
+    choice = await sheet<String>(
+      context,
+      Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          sheetHeader(
+            context,
+            destination == null ? 'Add material' : 'Add to ${destination.name}',
           ),
-        const SizedBox(height: 24),
-      ],
-    ),
-  );
+          ..._materialChoices(context),
+          const SizedBox(height: 24),
+        ],
+      ),
+    );
+  }
   if (choice == null || !context.mounted) return;
-  if (choice == 'note') {
+  await importKind(
+    context,
+    store,
+    indexer,
+    choice,
+    subjectId: subjectId,
+    onOpenSubject: onOpenSubject,
+  );
+}
+
+/// Runs the one action a material kind names: the note editor, or the picker
+/// that matches it, then the import review.
+Future<void> importKind(
+  BuildContext context,
+  LibraryStore store,
+  LibraryIndexer indexer,
+  String kind, {
+  String? subjectId,
+  void Function(String subjectId)? onOpenSubject,
+}) async {
+  if (kind == 'note') {
+    final target = subjectId ?? await lastUsedSubject(store);
+    if (!context.mounted) return;
     await Navigator.push(
       context,
       MaterialPageRoute(
-        builder: (_) => NoteEditorPage(store: store, subjectId: subjectId),
+        builder: (_) => NoteEditorPage(store: store, subjectId: target),
       ),
     );
     return;
   }
   try {
-    final files = choice == 'folder'
+    final files = kind == 'folder'
         ? await PlatformBridge.pickFolder()
-        : await PlatformBridge.pick(images: choice == 'image');
-    if (files.isNotEmpty && context.mounted) {
-      await Navigator.push(
-        context,
-        MaterialPageRoute(
-          builder: (_) => ImportPage(
-            store: store,
-            files: files,
-            subjectId: subjectId,
-            onSaved: indexer.kick,
-            indexer: indexer,
-          ),
+        : kind == 'pdf'
+        ? await PlatformBridge.pick(pdfOnly: true)
+        : await PlatformBridge.pick(images: true);
+    if (files.isEmpty || !context.mounted) return;
+    await Navigator.push(
+      context,
+      MaterialPageRoute(
+        builder: (_) => ImportPage(
+          store: store,
+          files: files,
+          subjectId: subjectId,
+          onSaved: indexer.kick,
+          indexer: indexer,
+          onOpenSubject: onOpenSubject,
         ),
-      );
-    }
+      ),
+    );
   } catch (e) {
     if (context.mounted) feedback(context, readableError(e));
   }
 }
+
+/// "Add files", from the home-screen widget and studli://app/import: the
+/// words already name files, so the document picker opens without a menu
+/// (X1).
+Future<void> addFiles(
+  BuildContext context,
+  LibraryStore store,
+  LibraryIndexer indexer,
+) => addMaterial(context, store, indexer, kind: 'pdf');
 
 class LibraryHome extends StatefulWidget {
   final LibraryStore store;
@@ -1411,6 +1470,9 @@ class _LibraryHomeState extends State<LibraryHome>
     if (openingSubject || !mounted) return;
     openingSubject = true;
     FocusManager.instance.primaryFocus?.unfocus();
+    // The subject on screen is the context for anything started from the
+    // Library, so a note or import begun without one uses this.
+    unawaited(store.setSetting('lastSubject', s.id, notify: false));
     try {
       await Navigator.push(
         context,
@@ -1538,7 +1600,7 @@ class _LibraryHomeState extends State<LibraryHome>
               trailing: SketchButton(
                 Sketch.add,
                 label: 'Add to your library',
-                onPressed: () => addChoice(context, store, indexer),
+                onPressed: () => addMenu(context, store, indexer),
               ),
             ),
             SearchEntry('Search your library', onTap: () => onNavigate?.call(1)),
@@ -1676,45 +1738,6 @@ class _LibraryHomeState extends State<LibraryHome>
       );
     },
   );
-  Future<void> bookActions(BuildContext context, Subject subject) async {
-    final action = await sheet<String>(
-      context,
-      Column(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          Padding(
-            padding: const EdgeInsets.all(24),
-            child: SubjectBook(subject: subject),
-          ),
-          for (final e in [
-            ('open', Sketch.book, 'Open subject'),
-            ('rename', Sketch.edit, 'Rename'),
-            ('add', Sketch.add, 'Add material'),
-            ('manage', Sketch.trash, 'Delete subject'),
-          ])
-            PressScale(
-              child: ListTile(
-                leading: SketchIcon(e.$2),
-                title: Text(e.$3),
-                onTap: () => Navigator.pop(context, e.$1),
-              ),
-            ),
-          const SizedBox(height: 24),
-        ],
-      ),
-    );
-    if (!context.mounted) return;
-    switch (action) {
-      case 'open':
-        open(context, subject);
-      case 'rename':
-        await editSubject(context, store, subject: subject);
-      case 'add':
-        await onAdd(subjectId: subject.id);
-      case 'manage':
-        await manageSubject(context, store, subject);
-    }
-  }
 }
 
 class AllSubjectsPage extends StatefulWidget {
@@ -1769,7 +1792,7 @@ class _AllSubjectsPageState extends State<AllSubjectsPage> {
           SketchButton(
             Sketch.add,
             label: 'Add to your library',
-            onPressed: () => addChoice(context, widget.store, widget.indexer),
+            onPressed: () => addMenu(context, widget.store, widget.indexer),
           ),
           const SizedBox(width: 12),
         ],
@@ -1967,7 +1990,7 @@ class _SubjectEmptyState extends StatelessWidget {
             child: PressScale(
               child: FilledButton(
                 onPressed: onAdd,
-                child: const Text('Add material'),
+                child: Text(addLabelFor(type)),
               ),
             ),
           ),
@@ -2171,6 +2194,9 @@ class _MaterialsListState extends State<MaterialsList> {
   final removingFavorites = <String>{};
   late Subject? currentSubject = widget.subject;
   String? type;
+
+  /// Owns the add action before its picker can yield to a second tap (M2).
+  bool adding = false;
   late String sort =
       widget.store.settings['sort:${widget.subject?.id}'] as String? ?? 'added';
   int limit = 60;
@@ -2269,50 +2295,65 @@ class _MaterialsListState extends State<MaterialsList> {
     }
   }
 
+  /// Adds material from this list.
+  ///
+  /// A visible type tab already states the intent, so that type goes straight
+  /// to its own picker or to the note editor. With no tab chosen, the four
+  /// choices stay available (X1).
+  Future<void> add() async {
+    if (adding) return;
+    adding = true;
+    try {
+      final subject = widget.subject;
+      if (subject == null) {
+        await widget.onAdd();
+        return;
+      }
+      await addMaterial(
+        context,
+        widget.store,
+        widget.indexer,
+        subjectId: subject.id,
+        kind: type,
+      );
+    } finally {
+      adding = false;
+    }
+  }
+
   Future<void> sorting() async {
-    await sheet(
+    // Choosing a sort is a reversible view change, so it applies on tap. An
+    // Apply button asked people to confirm what they had just chosen.
+    final chosen = await sheet<String>(
       context,
-      StatefulBuilder(
-        builder: (context, set) => Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            sheetHeader(context, 'Sort and filter'),
-            for (final e in [
-              ('added', 'Recently added'),
-              ('title', 'Name A to Z'),
-              ('size', 'File size'),
-              ('type', 'File type'),
-            ])
-              PressScale(
-                child: ListTile(
-                  title: Text(e.$2),
-                  trailing: sort == e.$1
-                      ? const SketchIcon(Sketch.check)
-                      : null,
-                  onTap: () => set(() => sort = e.$1),
-                ),
-              ),
-            TypeFilters(value: type, onChanged: (v) => set(() => type = v)),
-            Padding(
-              padding: const EdgeInsets.all(24),
-              child: PressScale(
-                child: FilledButton(
-                  onPressed: () => Navigator.pop(context),
-                  child: const Text('Apply'),
-                ),
+      Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          sheetHeader(context, 'Sort'),
+          for (final e in [
+            ('added', 'Recently added'),
+            ('title', 'Name A to Z'),
+            ('size', 'File size'),
+            ('type', 'File type'),
+          ])
+            PressScale(
+              child: ListTile(
+                title: Text(e.$2),
+                trailing: sort == e.$1 ? const SketchIcon(Sketch.check) : null,
+                onTap: () => Navigator.pop(context, e.$1),
               ),
             ),
-          ],
-        ),
+          const SizedBox(height: 24),
+        ],
       ),
     );
-    await widget.store.setSetting('sort:${widget.subject?.id}', sort);
-    if (mounted) {
-      setState(() {
-        limit = 60;
-        materialsFuture = loadMaterials();
-      });
-    }
+    if (chosen == null || !mounted || chosen == sort) return;
+    setState(() {
+      sort = chosen;
+      limit = 60;
+      materialsFuture = loadMaterials();
+    });
+    await widget.store.setSetting('sort:${widget.subject?.id}', chosen);
   }
 
   Future<void> bulk(String action) async {
@@ -2644,8 +2685,7 @@ class _MaterialsListState extends State<MaterialsList> {
                     : _SubjectEmptyState(
                         key: const ValueKey('materials-empty'),
                         type: type,
-                        onAdd: () =>
-                            widget.onAdd(subjectId: widget.subject?.id),
+                        onAdd: add,
                       ),
             ],
             if (hasMore)
@@ -2715,7 +2755,7 @@ class _MaterialsListState extends State<MaterialsList> {
               : [
                   SketchButton(
                     Sketch.reorder,
-                    label: 'Sort and filter',
+                    label: 'Sort',
                     onPressed: sorting,
                   ),
                   SketchButton(
@@ -2726,9 +2766,8 @@ class _MaterialsListState extends State<MaterialsList> {
                   ),
                   SketchButton(
                     Sketch.add,
-                    label: 'Add material',
-                    onPressed: () =>
-                        widget.onAdd(subjectId: currentSubject!.id),
+                    label: addLabelFor(type),
+                    onPressed: add,
                   ),
                 ],
         ),

@@ -28,7 +28,7 @@ void main() {
   setUp(() async {
     TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
         .setMockMethodCallHandler(
-          PlatformBridge.channel,
+          PlatformBridge.runtime,
           (call) async =>
               call.method == 'freeSpace' ? 1024 * 1024 * 1024 : null,
         );
@@ -100,7 +100,7 @@ void main() {
   test('low storage result reaches the controller immediately', () async {
     TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
         .setMockMethodCallHandler(
-          PlatformBridge.channel,
+          PlatformBridge.runtime,
           (call) async => call.method == 'freeSpace' ? 1 : null,
         );
     final controller = ClassroomSyncController(
@@ -383,7 +383,7 @@ void main() {
       final target = await store.saveSubject('New destination');
       TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
           .setMockMethodCallHandler(
-            PlatformBridge.channel,
+            PlatformBridge.runtime,
             (call) async => call.method == 'freeSpace' ? 1 : null,
           );
       final controller = ClassroomSyncController(

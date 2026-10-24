@@ -9,6 +9,7 @@ import 'package:path/path.dart' as p;
 import '../../core/library_store.dart';
 import '../../core/models.dart';
 import '../../core/platform_bridge.dart';
+import '../../core/storage_retention.dart';
 import 'classroom_models.dart';
 import 'drive_failures.dart';
 import 'google_classroom_clients.dart';
@@ -30,6 +31,79 @@ class ClassroomSyncService {
   SyncProgress _lastProgress = const SyncProgress(
     ClassroomSyncPhase.notConnected,
   );
+
+  DateTime? _backgroundDeadline;
+  Timer? _budgetTimer;
+  bool _budgetExpired = false;
+  int backgroundBatchSize = 3;
+  Map<String, Object?>? _backgroundState;
+  bool get backgroundYielded => _budgetExpired;
+
+  void enableBackground({required Duration budget, int batchSize = 3}) {
+    if (batchSize < 1 || budget <= Duration.zero) {
+      throw ArgumentError('Background budget and batch size must be positive.');
+    }
+    backgroundBatchSize = batchSize;
+    if (classroom is GoogleClassroomGateway) {
+      (classroom as GoogleClassroomGateway).fetchTeacherNames = false;
+    }
+    _backgroundDeadline = DateTime.now().add(budget);
+    _budgetTimer = Timer(budget, () {
+      _budgetExpired = true;
+      cancel();
+    });
+  }
+
+  bool _shouldYield() =>
+      _budgetExpired ||
+      (_backgroundDeadline != null &&
+          !DateTime.now().isBefore(_backgroundDeadline!));
+
+  Future<List<RemoteAttachment>> _backgroundInventory(String courseId) async {
+    final state = await repository.backgroundCheckpoint(courseId);
+    _backgroundState = state;
+    final enumeration = Map<String, Object?>.from(
+      state['enumeration'] as Map? ?? {},
+    );
+    final basic = classroom is ResumableClassroomGateway
+        ? await (classroom as ResumableClassroomGateway).resumeAttachments(
+            courseId,
+            checkpoint: enumeration,
+            shouldYield: _shouldYield,
+            save: (page) async {
+              state['enumeration'] = page;
+              await repository.saveBackgroundCheckpoint(courseId, state);
+            },
+          )
+        : await retryPolicy.run(
+            () => classroom.listAttachments(courseId),
+            canceled: () => _canceled,
+          );
+    // Persist complete enumeration before any hydration or imports. A stopped
+    // worker resumes its page and batch instead of starting at the first file.
+    state['enumeration'] = {
+      'phase': 4,
+      'items': basic.map((item) => item.toMap()).toList(),
+    };
+    await repository.saveBackgroundCheckpoint(courseId, state);
+    return basic;
+  }
+
+  Future<void> _finishBackgroundBatch(String courseId, int count) async {
+    final state = _backgroundState;
+    if (state == null) return;
+    final offset = (state['offset'] as num?)?.toInt() ?? 0;
+    final total = (state['enumeration'] as Map)['items'] as List;
+    if (offset + count >=
+        total.map((value) => (value as Map)['remoteFileId']).toSet().length) {
+      await repository.clearBackgroundCheckpoint(courseId);
+    } else {
+      state['offset'] = offset + count;
+      state.remove('metadata');
+      state.remove('ready');
+      await repository.saveBackgroundCheckpoint(courseId, state);
+    }
+  }
 
   Future<T> _track<T>(Future<T> Function() action) {
     if (_canceled) return Future.error(const SyncCanceled());
@@ -109,12 +183,25 @@ class ClassroomSyncService {
     if (_canceled) throw const SyncCanceled();
   }
 
-  Future<List<ClassroomCourse>> listCourses() => _track(
-    () => retryPolicy.run(
+  Future<List<ClassroomCourse>> listCourses() => _track(() async {
+    if (_backgroundDeadline != null && classroom is GoogleClassroomGateway) {
+      final gateway = classroom as GoogleClassroomGateway;
+      gateway.courseCheckpoint = await repository.backgroundCheckpoint(
+        '_courses',
+      );
+      gateway.saveCoursePage = (state) =>
+          repository.saveBackgroundCheckpoint('_courses', state);
+      gateway.shouldYieldCourses = _shouldYield;
+    }
+    final courses = await retryPolicy.run(
       classroom.listActiveStudentCourses,
       canceled: () => _canceled,
-    ),
-  );
+    );
+    if (_backgroundDeadline != null) {
+      await repository.clearBackgroundCheckpoint('_courses');
+    }
+    return courses;
+  });
 
   Future<SyncPlan> previewCourse(String courseId) => _track(() async {
     final owner = await repository.acquireLease(courseId);
@@ -147,18 +234,38 @@ class ClassroomSyncService {
   Future<SyncPlan> _previewCourse(String courseId) async {
     _checkCanceled();
     _emit(const SyncProgress(ClassroomSyncPhase.enumerating));
-    final basic = await retryPolicy.run(
-      () => classroom.listAttachments(courseId),
-      canceled: () => _canceled,
-    );
+    final basic = _backgroundDeadline == null
+        ? await retryPolicy.run(
+            () => classroom.listAttachments(courseId),
+            canceled: () => _canceled,
+          )
+        : await _backgroundInventory(courseId);
     final hydrated = <RemoteAttachment>[];
     final hydrationFailures = <HydrationFailure>[];
-    final metadata = <String, RemoteAttachment>{};
+    final metadata = <String, RemoteAttachment>{
+      for (final entry in Map<String, Object?>.from(
+        _backgroundState?['allMetadata'] as Map? ?? {},
+      ).entries)
+        entry.key: RemoteAttachment.fromMap(
+          Map<String, Object?>.from(entry.value as Map),
+        ),
+    };
     final unique = {for (final item in basic) item.remoteFileId: item};
-    await _pool(unique.values.toList(), 3, (item) async {
+    final candidates = unique.values
+        .skip((_backgroundState?['offset'] as num?)?.toInt() ?? 0)
+        .take(_backgroundDeadline == null ? unique.length : backgroundBatchSize)
+        .toList();
+    final cached = Map<String, Object?>.from(
+      _backgroundState?['metadata'] as Map? ?? {},
+    );
+    await _pool(candidates, 3, (item) async {
       _checkCanceled();
       try {
-        final value = item.isFile
+        final value = cached[item.remoteFileId] != null
+            ? RemoteAttachment.fromMap(
+                Map<String, Object?>.from(cached[item.remoteFileId] as Map),
+              )
+            : item.isFile
             ? await retryPolicy.run(
                 () => drive.hydrate(item),
                 canceled: () => _canceled,
@@ -166,6 +273,18 @@ class ClassroomSyncService {
             : item;
         metadata[item.remoteFileId] = value;
         hydrated.add(value);
+        if (_backgroundState != null) {
+          cached[item.remoteFileId] = value.toMap();
+          _backgroundState!['metadata'] = cached;
+          _backgroundState!['allMetadata'] = {
+            for (final entry in metadata.entries)
+              entry.key: entry.value.toMap(),
+          };
+          await repository.saveBackgroundCheckpoint(
+            courseId,
+            _backgroundState!,
+          );
+        }
       } on SyncCanceled {
         rethrow;
       } catch (error) {
@@ -190,6 +309,10 @@ class ClassroomSyncService {
               downloadable: value.downloadable,
             );
     }).toList();
+    if (_backgroundState != null) {
+      _backgroundState!['ready'] = true;
+      await repository.saveBackgroundCheckpoint(courseId, _backgroundState!);
+    }
     await repository.rememberInventory(courseId, inventory);
     final stored = await repository.remoteItems(courseId);
     final localHashes = await repository.localDocumentsByMd5(
@@ -284,13 +407,23 @@ class ClassroomSyncService {
           'The files changed since your review. Review the updated list before saving.',
         );
       }
-      return await _syncCourse(
+      final result = await _syncCourse(
         latest,
         plan: fresh,
         confirmFirstSync: confirmFirstSync,
         onlyIds: onlyIds,
       );
+      if (_backgroundDeadline != null &&
+          result.phase != ClassroomSyncPhase.storageLow) {
+        await _finishBackgroundBatch(course.course.id, backgroundBatchSize);
+      }
+      return result;
     } on SyncCanceled {
+      // Once metadata is complete, a very slow file must not monopolise the
+      // first batch on every run. Pending files are retried next inventory cycle.
+      if (_budgetExpired && _backgroundState?['ready'] == true) {
+        await _finishBackgroundBatch(course.course.id, backgroundBatchSize);
+      }
       try {
         await repository.setCourseState(
           course.course.id,
@@ -464,6 +597,7 @@ class ClassroomSyncService {
         // three different problems with three different answers (CS4).
         final kind = classifyDriveFailure(error);
         final permanent =
+            error is SyncFileTooLarge ||
             kind == DriveFailureKind.exportTooLarge ||
             kind == DriveFailureKind.adminBlocked ||
             kind == DriveFailureKind.noPermission ||
@@ -579,7 +713,7 @@ class ClassroomSyncService {
     final folder = Directory(
       p.join(store.root.path, 'temporary', 'classroom-${uuid.v4()}'),
     );
-    await folder.create(recursive: true);
+    await store.lock.synchronized(() => StorageLease.ownJob(folder));
     final part = File(
       p.join(
         folder.path,
@@ -675,6 +809,8 @@ class ClassroomSyncService {
     } finally {
       if (await part.exists()) await part.delete();
       if (await ready.exists()) await ready.delete();
+      final owner = File(p.join(folder.path, 'owner.json'));
+      if (await owner.exists()) await owner.delete();
       if (await folder.exists()) await folder.delete();
     }
   }
@@ -691,6 +827,7 @@ class ClassroomSyncService {
         ),
       );
     }
+    _budgetTimer?.cancel();
     await _progress.close();
   }
 }

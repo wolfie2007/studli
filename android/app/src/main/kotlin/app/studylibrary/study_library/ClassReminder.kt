@@ -28,14 +28,8 @@ class ClassReminder : BroadcastReceiver() {
         when (intent.action) {
             ACTION_SNOOZE -> {
                 val id = intent.getStringExtra("id") ?: return
-                val start = intent.getLongExtra("start", 0L)
-                val title = intent.getStringExtra("title") ?: return
-                val room = intent.getStringExtra("room").orEmpty()
                 NotificationManagerCompat.from(context).cancel(id.hashCode())
-                cancelAlarm(context, id)
-                if (start > System.currentTimeMillis()) {
-                    schedule(context, Reminder(id, start, start, title, room, 0))
-                }
+                snooze(context, id)
             }
             ACTION_SKIP -> {
                 val id = intent.getStringExtra("id") ?: return
@@ -44,7 +38,8 @@ class ClassReminder : BroadcastReceiver() {
             Intent.ACTION_BOOT_COMPLETED,
             Intent.ACTION_MY_PACKAGE_REPLACED,
             Intent.ACTION_TIME_CHANGED,
-            Intent.ACTION_TIMEZONE_CHANGED -> restore(context)
+            Intent.ACTION_TIMEZONE_CHANGED,
+            AlarmManager.ACTION_SCHEDULE_EXACT_ALARM_PERMISSION_STATE_CHANGED -> restore(context)
             else -> show(context, intent)
         }
     }
@@ -63,13 +58,18 @@ class ClassReminder : BroadcastReceiver() {
          */
         val day: Long = -1L,
         val startMin: Int = -1,
+        val end: Long = start + 5 * 60_000L,
+        val endMin: Int = -1,
+        val snoozed: Boolean = false,
     ) {
         /** The same local time, resolved in the phone's current timezone. */
         fun rebased(): Reminder {
             if (day < 0L || startMin < 0) return this
             val millis = wallClockMillis(day, startMin)
             if (millis <= 0L) return this
-            return copy(at = millis - lead * 60_000L, start = millis)
+            val endMillis = if (endMin >= 0) wallClockMillis(day, endMin) else millis + (end - start)
+            return copy(at = if (snoozed) millis else millis - lead * 60_000L,
+                start = millis, end = endMillis)
         }
     }
 
@@ -81,12 +81,46 @@ class ClassReminder : BroadcastReceiver() {
         private const val PREFS = "studli-classes"
         private const val TEST_ID = 9001
 
+        fun fromMap(item: Map<String, Any>): Reminder? {
+            val id = item["id"] as? String ?: return null
+            val start = (item["start"] as? Number)?.toLong() ?: return null
+            return Reminder(id, (item["at"] as? Number)?.toLong() ?: start, start,
+                item["title"] as? String ?: "Class", item["room"] as? String ?: "",
+                (item["lead"] as? Number)?.toInt() ?: 15,
+                (item["day"] as? Number)?.toLong() ?: -1L,
+                (item["startMin"] as? Number)?.toInt() ?: -1,
+                (item["end"] as? Number)?.toLong() ?: start + 5 * 60_000L,
+                (item["endMin"] as? Number)?.toInt() ?: -1)
+        }
+
+        /** Pure reconciliation shared by foreground/headless scheduling. */
+        fun reconcile(old: List<Reminder>, incoming: List<Reminder>, now: Long): List<Reminder> =
+            incoming.filter { it.end > now }.map { next ->
+                val snooze = old.firstOrNull { it.id == next.id && it.snoozed &&
+                    it.start == next.start && it.start > now }
+                if (snooze != null) next.copy(at = next.start, lead = 0, snoozed = true) else next
+            }
+
+        @Synchronized
+        private fun snooze(context: Context, id: String) {
+            val prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+            if (!prefs.getBoolean("enabled", false)) return
+            val plan = parse(prefs.getString("reminders", "[]") ?: "[]")
+            val original = plan.firstOrNull { it.id == id } ?: return
+            if (original.start <= System.currentTimeMillis()) return
+            val updated = original.copy(at = original.start, lead = 0, snoozed = true)
+            prefs.edit(commit = true) { putString("reminders", encode(plan.map { if (it.id == id) updated else it })) }
+            cancelAlarm(context, id)
+            schedule(context, updated)
+        }
+
         /** Replaces every planned reminder with [reminders]. */
         @Synchronized
         fun sync(context: Context, enabled: Boolean, lead: Int, reminders: List<Reminder>) {
             val prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
             val oldReminders = parse(prefs.getString("reminders", "[]") ?: "[]")
-            val newIds = reminders.map { it.id }.toSet()
+            val plan = if (enabled) reconcile(oldReminders, reminders, System.currentTimeMillis()) else emptyList()
+            val newIds = plan.map { it.id }.toSet()
             if (!enabled) {
                 oldReminders.forEach {
                     cancelAlarm(context, it.id)
@@ -96,15 +130,15 @@ class ClassReminder : BroadcastReceiver() {
                 // Cancel pending alarms for removed classes without clearing active status bar notifications.
                 oldReminders.filter { it.id !in newIds }.forEach { cancelAlarm(context, it.id) }
             }
-            prefs.edit {
+            prefs.edit(commit = true) {
                 putBoolean("enabled", enabled)
                 putInt("lead", lead)
-                putString("reminders", encode(reminders))
+                putString("reminders", encode(plan))
             }
             if (!enabled) return
             channel(context)
             val now = System.currentTimeMillis()
-            reminders.filter { it.at > now }.forEach { schedule(context, it) }
+            plan.filter { it.at > now }.forEach { schedule(context, it) }
         }
 
         /**
@@ -114,18 +148,22 @@ class ClassReminder : BroadcastReceiver() {
          * at the same local time instead of keeping the old absolute instant
          * (TR1).
          */
+        @Synchronized
         private fun restore(context: Context) {
             val prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
             if (!prefs.getBoolean("enabled", false)) return
             val reminders = parse(prefs.getString("reminders", "[]") ?: "[]")
             val now = System.currentTimeMillis()
-            reminders.map { it.rebased() }.filter { it.at > now }.forEach { schedule(context, it) }
+            reminders.forEach { cancelAlarm(context, it.id) }
+            val rebased = reminders.map { it.rebased() }.filter { it.end > now }
+            prefs.edit(commit = true) { putString("reminders", encode(rebased)) }
+            rebased.filter { it.at > now }.forEach { schedule(context, it) }
         }
 
         /** The epoch for a calendar day and minute in the phone's current timezone. */
         private fun wallClockMillis(day: Long, startMin: Int): Long = try {
             val local = java.time.LocalDate.ofEpochDay(day)
-                .atTime(startMin / 60, startMin % 60)
+                .atStartOfDay().plusMinutes(startMin.toLong())
             local.atZone(java.time.ZoneId.systemDefault()).toInstant().toEpochMilli()
         } catch (_: Exception) {
             0L
@@ -133,7 +171,7 @@ class ClassReminder : BroadcastReceiver() {
 
         /** Plays the reminder chime and heads-up once so the owner can check it. Returns true if delivered. */
         fun test(context: Context): Boolean {
-            if (!NotificationManagerCompat.from(context).areNotificationsEnabled()) return false
+            if (!notificationsEnabled(context)) return false
             channel(context)
             val open = PendingIntent.getActivity(
                 context, TEST_ID, Intent(context, MainActivity::class.java),
@@ -141,9 +179,7 @@ class ClassReminder : BroadcastReceiver() {
             )
             val build = NotificationCompat.Builder(context, CHANNEL)
                 .setSmallIcon(R.drawable.studli_notification)
-                .setContentTitle("Class reminders are on")
-                .setContentText("You'll hear this chime a few minutes before each class.")
-                .setStyle(NotificationCompat.BigTextStyle().bigText("You'll hear this chime a few minutes before each class."))
+                .setContentTitle("Test reminder")
                 .setPriority(NotificationCompat.PRIORITY_HIGH)
                 .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
                 .setCategory(NotificationCompat.CATEGORY_EVENT)
@@ -157,6 +193,21 @@ class ClassReminder : BroadcastReceiver() {
             } catch (_: Exception) {
                 false
             }
+        }
+
+        fun notificationsEnabled(context: Context): Boolean {
+            channel(context)
+            val manager = context.getSystemService(NotificationManager::class.java) ?: return false
+            return NotificationManagerCompat.from(context).areNotificationsEnabled() &&
+                manager.getNotificationChannel(CHANNEL)?.importance != NotificationManager.IMPORTANCE_NONE
+        }
+
+        fun timingText(start: Long, end: Long, now: Long): String? {
+            if (now >= end || start <= 0L) return null
+            val remaining = start - now
+            return if (remaining > 0) "Starts in ${(remaining + 59_999L) / 60_000L} min"
+                else if (-remaining < 60_000L) "Starting now"
+                else "Started ${-remaining / 60_000L} min ago"
         }
 
         private fun schedule(context: Context, reminder: Reminder) {
@@ -188,15 +239,16 @@ class ClassReminder : BroadcastReceiver() {
 
         private fun show(context: Context, intent: Intent) {
             val id = intent.getStringExtra("id") ?: return
-            if (!NotificationManagerCompat.from(context).areNotificationsEnabled()) return
+            if (!notificationsEnabled(context)) return
             val prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
-            if (!prefs.getBoolean("enabled", false) || parse(prefs.getString("reminders", "[]") ?: "[]").none { it.id == id }) return
-            val title = intent.getStringExtra("title") ?: "Class"
-            val room = intent.getStringExtra("room").orEmpty()
-            val lead = intent.getIntExtra("lead", 0)
-            val start = intent.getLongExtra("start", 0L)
+            if (!prefs.getBoolean("enabled", false)) return
+            val reminder = parse(prefs.getString("reminders", "[]") ?: "[]").firstOrNull { it.id == id } ?: return
+            val now = System.currentTimeMillis()
+            val title = reminder.title
+            val room = reminder.room
+            val start = reminder.start
             channel(context)
-            val whenText = if (lead > 0) "Starts in $lead min" else "Starting now"
+            val whenText = timingText(start, reminder.end, now) ?: return
             val text = if (room.isBlank()) whenText else "$whenText · $room"
             val open = PendingIntent.getActivity(
                 context, id.hashCode() + 3, Intent(context, MainActivity::class.java),
@@ -223,9 +275,9 @@ class ClassReminder : BroadcastReceiver() {
                 .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
                 .setCategory(NotificationCompat.CATEGORY_EVENT)
                 .setContentIntent(open)
-                .addAction(0, "Remind at start", snooze)
                 .addAction(0, "Skip", skip)
                 .setAutoCancel(true)
+            if (start > now) build.addAction(0, "Remind at start", snooze)
             try {
                 NotificationManagerCompat.from(context).notify(id.hashCode(), build.build())
             } catch (_: SecurityException) {
@@ -281,6 +333,9 @@ class ClassReminder : BroadcastReceiver() {
                         .put("start", reminder.start)
                         .put("day", reminder.day)
                         .put("startMin", reminder.startMin)
+                        .put("end", reminder.end)
+                        .put("endMin", reminder.endMin)
+                        .put("snoozed", reminder.snoozed)
                         .put("title", reminder.title)
                         .put("room", reminder.room)
                         .put("lead", reminder.lead),
@@ -304,6 +359,9 @@ class ClassReminder : BroadcastReceiver() {
                     lead = item.optInt("lead"),
                     day = item.optLong("day", -1L),
                     startMin = item.optInt("startMin", -1),
+                    end = item.optLong("end", item.optLong("start") + 5 * 60_000L),
+                    endMin = item.optInt("endMin", -1),
+                    snoozed = item.optBoolean("snoozed", false),
                 )
             }
         } catch (_: Exception) {

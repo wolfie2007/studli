@@ -65,7 +65,7 @@ class ClassroomDiffEngine {
         }
       } else if (!item.supported) {
         unsupported.add(item);
-      } else if (!item.downloadable) {
+      } else if (!item.downloadable || item.exceedsSizeLimit) {
         unavailable.add(item);
       } else if (item.md5Checksum != null &&
           localDocumentsByMd5.containsKey(item.md5Checksum)) {
@@ -134,4 +134,14 @@ class RetryPolicy {
     }
     throw last!;
   }
+}
+
+/// Optional inventory paging contract used only by bounded background passes.
+abstract interface class ResumableClassroomGateway {
+  Future<List<RemoteAttachment>> resumeAttachments(
+    String courseId, {
+    required Map<String, Object?> checkpoint,
+    required Future<void> Function(Map<String, Object?> state) save,
+    required bool Function() shouldYield,
+  });
 }

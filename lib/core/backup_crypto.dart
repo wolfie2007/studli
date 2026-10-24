@@ -7,7 +7,9 @@
 library;
 
 import 'dart:convert';
+import 'dart:async';
 import 'dart:io';
+import 'dart:isolate';
 import 'dart:math';
 import 'dart:typed_data';
 
@@ -165,6 +167,23 @@ Future<void> encryptBackup(
   String scope = 'library',
   void Function(int done, int total)? onProgress,
   bool Function()? isCanceled,
+}) => _runCryptoInWorker(
+  source,
+  target,
+  passphrase,
+  encrypt: true,
+  scope: scope,
+  onProgress: onProgress,
+  isCanceled: isCanceled,
+);
+
+Future<void> _encryptBackup(
+  File source,
+  File target,
+  String passphrase, {
+  String scope = 'library',
+  void Function(int done, int total)? onProgress,
+  bool Function()? isCanceled,
 }) async {
   void checkCanceled() {
     if (isCanceled?.call() == true) {
@@ -251,6 +270,21 @@ Future<void> encryptBackup(
 /// The target is the plain zip archive, so the rest of the restore path does
 /// not know that the file was ever encrypted.
 Future<void> decryptBackup(
+  File source,
+  File target,
+  String passphrase, {
+  void Function(int done, int total)? onProgress,
+  bool Function()? isCanceled,
+}) => _runCryptoInWorker(
+  source,
+  target,
+  passphrase,
+  encrypt: false,
+  onProgress: onProgress,
+  isCanceled: isCanceled,
+);
+
+Future<void> _decryptBackup(
   File source,
   File target,
   String passphrase, {
@@ -431,6 +465,173 @@ List<int> _chunkNonce(List<int> baseNonce, int index) => <int>[
 List<int> _randomBytes(int length) {
   final random = Random.secure();
   return List<int>.generate(length, (_) => random.nextInt(256));
+}
+
+/// Only paths, options and messages cross isolates. UI callbacks and their
+/// captured widgets stay in the caller; AES/PBKDF2 never execute on its loop.
+Future<void> _runCryptoInWorker(
+  File source,
+  File target,
+  String passphrase, {
+  required bool encrypt,
+  String scope = 'library',
+  void Function(int done, int total)? onProgress,
+  bool Function()? isCanceled,
+}) async {
+  if (isCanceled?.call() == true) {
+    throw const FormatException('Backup operation canceled.');
+  }
+  final events = ReceivePort();
+  final finished = Completer<void>();
+  SendPort? commands;
+  Object? callbackError;
+  StackTrace? callbackStack;
+  var canceled = false;
+  void cancel() {
+    canceled = true;
+    commands?.send('cancel');
+  }
+
+  final subscription = events.listen((message) {
+    if (finished.isCompleted) return;
+    if (message is Map) {
+      switch (message['event']) {
+        case 'ready':
+          commands = message['port'] as SendPort;
+          if (canceled) commands!.send('cancel');
+        case 'progress':
+          if (callbackError == null) {
+            try {
+              onProgress?.call(message['done'] as int, message['total'] as int);
+              if (isCanceled?.call() == true) cancel();
+            } catch (error, stack) {
+              callbackError = error;
+              callbackStack = stack;
+              cancel();
+            }
+          }
+        case 'done':
+          if (callbackError != null) {
+            finished.completeError(callbackError!, callbackStack);
+          } else {
+            finished.complete();
+          }
+        case 'error':
+          final text = message['message'] as String;
+          final error = switch (message['type']) {
+            'unlock' => BackupUnlockError(text),
+            'format' => FormatException(text),
+            'file' => FileSystemException(text),
+            _ => RemoteError(text, message['stack'] as String),
+          };
+          finished.completeError(
+            callbackError ?? error,
+            callbackStack ?? StackTrace.fromString(message['stack'] as String),
+          );
+      }
+    } else if (message is List) {
+      finished.completeError(RemoteError('${message[0]}', '${message[1]}'));
+    } else if (message == null) {
+      finished.completeError(
+        StateError('Backup worker exited before completion.'),
+      );
+    }
+  });
+  Timer? poll;
+  Isolate? worker;
+  try {
+    worker = await Isolate.spawn(
+      _cryptoWorker,
+      {
+        'port': events.sendPort,
+        'source': source.path,
+        'target': target.path,
+        'passphrase': passphrase,
+        'encrypt': encrypt,
+        'scope': scope,
+      },
+      onError: events.sendPort,
+      onExit: events.sendPort,
+    );
+    if (isCanceled != null) {
+      poll = Timer.periodic(const Duration(milliseconds: 50), (_) {
+        if (canceled) return;
+        try {
+          if (isCanceled()) cancel();
+        } catch (error, stack) {
+          callbackError = error;
+          callbackStack = stack;
+          cancel();
+        }
+      });
+    }
+    try {
+      await finished.future;
+    } catch (_) {
+      // A callback can fail after the worker has already closed a successful
+      // output. Preserve the same failed-operation cleanup contract.
+      if (callbackError != null && await target.exists()) await target.delete();
+      rethrow;
+    }
+    if (canceled) {
+      if (await target.exists()) await target.delete();
+      throw const FormatException('Backup operation canceled.');
+    }
+  } finally {
+    poll?.cancel();
+    worker?.kill(priority: Isolate.immediate);
+    await subscription.cancel();
+    events.close();
+  }
+}
+
+void _cryptoWorker(Map<String, Object?> arguments) async {
+  final events = arguments['port'] as SendPort;
+  final commands = ReceivePort();
+  var canceled = false;
+  commands.listen((_) => canceled = true);
+  events.send({'event': 'ready', 'port': commands.sendPort});
+  try {
+    void progress(int done, int total) =>
+        events.send({'event': 'progress', 'done': done, 'total': total});
+    final source = File(arguments['source'] as String);
+    final target = File(arguments['target'] as String);
+    final passphrase = arguments['passphrase'] as String;
+    if (arguments['encrypt'] == true) {
+      await _encryptBackup(
+        source,
+        target,
+        passphrase,
+        scope: arguments['scope'] as String,
+        onProgress: progress,
+        isCanceled: () => canceled,
+      );
+    } else {
+      await _decryptBackup(
+        source,
+        target,
+        passphrase,
+        onProgress: progress,
+        isCanceled: () => canceled,
+      );
+    }
+    events.send({'event': 'done'});
+  } catch (error, stack) {
+    events.send({
+      'event': 'error',
+      'type': error is BackupUnlockError
+          ? 'unlock'
+          : error is FormatException
+          ? 'format'
+          : error is FileSystemException
+          ? 'file'
+          : 'other',
+      'message': error is FormatException ? error.message : error.toString(),
+      'stack': stack.toString(),
+    });
+  } finally {
+    commands.close();
+  }
 }
 
 /// Fills [buffer] as far as the file allows and returns how many bytes were

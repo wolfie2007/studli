@@ -316,13 +316,14 @@ class _TimetablePageState extends State<TimetablePage> {
         mainAxisSize: MainAxisSize.min,
         children: [
           sheetHeader(context, item.title),
+          // The row itself opens the editor and "Add class" lives on the
+          // timetable, so repeating both here made the menu longer without
+          // offering anything the screen did not (X1).
           for (final entry in <(String, String, Sketch)>[
-            ('edit', 'Edit this class', Sketch.edit),
-            ('add', 'Add another class', Sketch.add),
             if (occursToday && override == null)
               ('cancel', 'Cancel just today', Sketch.close),
             if (occursToday && override != null)
-              ('undo', "Undo today's change", Sketch.refresh),
+              ('undo', "Undo today's change", Sketch.undo),
           ])
             PressScale(
               child: ListTile(
@@ -345,15 +346,6 @@ class _TimetablePageState extends State<TimetablePage> {
     if (action == null || !context.mounted) return;
     try {
       switch (action) {
-        case 'edit':
-          await editTimetableClass(
-            context,
-            store,
-            termId: item.termId,
-            existing: item,
-          );
-        case 'add':
-          await editTimetableClass(context, store, termId: item.termId);
         case 'cancel':
           await repo.setOverride(
             classId: item.id,
@@ -896,9 +888,9 @@ Future<void> editTimetableClass(
                   ),
                   child: Row(
                     children: [
-                      const Icon(
-                        Icons.info_outline_rounded,
-                        size: 16,
+                      const AppIcon(
+                        AppIcons.about,
+                        size: 20,
                         color: Colors.amber,
                       ),
                       const SizedBox(width: 8),
@@ -959,11 +951,11 @@ Future<void> editTimetableClass(
                   child: Row(
                     mainAxisSize: MainAxisSize.min,
                     children: [
-                      Icon(
+                      AppIcon(
                         showAdvancedWeeks
-                            ? Icons.keyboard_arrow_up_rounded
-                            : Icons.keyboard_arrow_down_rounded,
-                        size: 18,
+                            ? AppIcons.chevronUp
+                            : AppIcons.chevronDown,
+                        size: 20,
                         color: theme.colorScheme.onSurface.withValues(
                           alpha: 0.6,
                         ),
@@ -1031,9 +1023,9 @@ Future<void> editTimetableClass(
                   ),
                   child: Row(
                     children: [
-                      Icon(
-                        Icons.check_circle_outline_rounded,
-                        size: 16,
+                      AppIcon(
+                        AppIcons.checkCircle,
+                        size: 20,
                         color: theme.colorScheme.primary,
                       ),
                       const SizedBox(width: 8),
@@ -1542,16 +1534,19 @@ Future<void> showTimetableReminders(
                 onPressed: () async {
                   final sent = await PlatformBridge.timetableTest();
                   if (!sent && context.mounted) {
-                    final granted = await PlatformBridge.notificationPermission(
+                    await PlatformBridge.notificationPermission(
                       request: true,
                     );
+                    final status = await PlatformBridge.timetablePermission();
+                    final granted = status['notifications'] == true;
+                    if (!context.mounted) return;
                     set(() => allowed = granted);
                     if (!granted && context.mounted) {
                       feedback(
                         context,
                         'Notifications are off in Android settings.',
                       );
-                      await PlatformBridge.notificationSettings();
+                      await PlatformBridge.notificationSettings(channelId: 'classes-v2');
                     } else if (granted) {
                       final retry = await PlatformBridge.timetableTest();
                       if (retry && context.mounted) {
@@ -1579,7 +1574,7 @@ Future<void> showTimetableReminders(
                 onPressed: () async {
                   await PlatformBridge.batteryOptimizationSettings();
                 },
-                icon: const SketchIcon(Sketch.settings, size: 18),
+                icon: const SketchIcon(Sketch.settings, size: 20),
                 label: const Text('Allow unrestricted background activity'),
                 style: TextButton.styleFrom(
                   padding: EdgeInsets.zero,
@@ -1725,7 +1720,7 @@ class _TimetableImportPageState extends State<TimetableImportPage> {
         child: PressScale(
           child: FilledButton.icon(
             onPressed: _copyPrompt,
-            icon: const SketchIcon(Sketch.text, size: 20),
+            icon: const SketchIcon(Sketch.copy, size: 20),
             label: const Text('Copy the question'),
           ),
         ),

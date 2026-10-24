@@ -11,6 +11,7 @@ import 'search_page.dart';
 import 'widgets_page.dart';
 import 'note_editor.dart';
 import 'subject_forms.dart';
+import 'opening.dart';
 import '../features/classroom_sync/classroom_sync_page.dart';
 import '../features/timetable/timetable_pages.dart';
 
@@ -197,7 +198,7 @@ class _SettingsPageState extends State<SettingsPage> {
                     ? 'Reconnect'
                     : 'Connected'
               : 'Not connected',
-          Sketch.folder,
+          Sketch.classroom,
           () => openClassroom(context),
         ),
         const SectionLabel('Search'),
@@ -245,7 +246,7 @@ class _SettingsPageState extends State<SettingsPage> {
           context,
           'Motion',
           store.motion,
-          Sketch.marker,
+          Sketch.motion,
           () => choose(
             context,
             'Motion',
@@ -257,7 +258,7 @@ class _SettingsPageState extends State<SettingsPage> {
         PressScale(
           child: SwitchListTile(
             contentPadding: const EdgeInsets.symmetric(horizontal: 24),
-            secondary: const SketchIcon(Sketch.check),
+            secondary: const SketchIcon(Sketch.haptics),
             title: const Text('Haptics'),
             value: store.settings['haptics'] != false,
             onChanged: (v) => store.setSetting('haptics', v),
@@ -266,7 +267,7 @@ class _SettingsPageState extends State<SettingsPage> {
         PressScale(
           child: SwitchListTile(
             contentPadding: const EdgeInsets.symmetric(horizontal: 24),
-            secondary: const SketchIcon(Sketch.marker),
+            secondary: const SketchIcon(Sketch.effects),
             title: const Text('Lighter effects'),
             value: store.settings['motionTier'] == 'lite',
             onChanged: (v) =>
@@ -277,7 +278,7 @@ class _SettingsPageState extends State<SettingsPage> {
           context,
           'Your name',
           store.profile['name'] as String? ?? '',
-          Sketch.text,
+          Sketch.person,
           () => profile(context),
         ),
         row(
@@ -294,7 +295,7 @@ class _SettingsPageState extends State<SettingsPage> {
           context,
           'Offline library',
           '',
-          Sketch.private,
+          Sketch.offline,
           () => Navigator.push(
             context,
             MaterialPageRoute(
@@ -321,9 +322,10 @@ class _SettingsPageState extends State<SettingsPage> {
             onTap: tap,
             child: ConstrainedBox(
               constraints: const BoxConstraints(minHeight: 56),
-              child: Builder(
-                builder: (context) {
+              child: LayoutBuilder(
+                builder: (context, constraints) {
                   final stacked =
+                      constraints.maxWidth < 320 ||
                       MediaQuery.textScalerOf(context).scale(15) > 21;
                   final theme = Theme.of(context);
                   final titleText = Text(
@@ -336,7 +338,7 @@ class _SettingsPageState extends State<SettingsPage> {
                   );
                   final valueText = Text(
                     value,
-                    textAlign: TextAlign.right,
+                    textAlign: stacked ? TextAlign.start : TextAlign.end,
                     style: theme.textTheme.bodyMedium?.copyWith(
                       color: theme.colorScheme.onSurfaceVariant,
                     ),
@@ -887,7 +889,7 @@ class AboutPage extends StatelessWidget {
     body: ListView(
       children: [
         const PageHeading('Studli', subtitle: 'Version 1.0.0'),
-        const Center(child: StoryArt('screen-01-0', height: 100)),
+        const Center(child: StudliMark(size: 100)),
         const SizedBox(height: 20),
         PressScale(
           child: ListTile(

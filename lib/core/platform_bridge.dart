@@ -4,6 +4,7 @@ import 'models.dart';
 
 class PlatformBridge {
   static const channel = MethodChannel('study_library/platform');
+  static const runtime = MethodChannel('studli/runtime');
   static Future<Map<String, dynamic>?> consumeNotice() async {
     final result = await channel.invokeMapMethod<String, dynamic>(
       'consumeNotice',
@@ -11,13 +12,19 @@ class PlatformBridge {
     return result == null ? null : Map<String, dynamic>.from(result);
   }
 
+  /// Opens the document picker.
+  ///
+  /// [pdfOnly] narrows it to PDFs, so an action that says "Add PDFs" cannot
+  /// quietly import a screenshot instead.
   static Future<List<IncomingFile>> pick({
     bool images = false,
     bool backup = false,
+    bool pdfOnly = false,
   }) async {
     final files = await channel.invokeListMethod<dynamic>('pick', {
       'images': images,
       'backup': backup,
+      'pdfOnly': pdfOnly,
     });
     return (files ?? []).map((e) => IncomingFile.fromMap(e as Map)).toList();
   }
@@ -32,8 +39,8 @@ class PlatformBridge {
       false;
   static Future<void> reminder(String rhythm) =>
       channel.invokeMethod('reminder', {'rhythm': rhythm});
-  static Future<void> notificationSettings() =>
-      channel.invokeMethod('notificationSettings');
+  static Future<void> notificationSettings({String? channelId}) =>
+      channel.invokeMethod('notificationSettings', {'channelId': channelId});
   static Future<bool> consumeBackupReminder() async =>
       await channel.invokeMethod<bool>('consumeBackupReminder') ?? false;
   static Future<String?> consumeInitialDeepLink() async {
@@ -48,7 +55,7 @@ class PlatformBridge {
     required bool enabled,
     required int leadMinutes,
     required List<Map<String, Object?>> reminders,
-  }) => channel.invokeMethod('timetableReminders', {
+  }) => runtime.invokeMethod('timetableReminders', {
     'enabled': enabled,
     'lead': leadMinutes,
     'reminders': reminders,
@@ -100,7 +107,7 @@ class PlatformBridge {
       await channel.invokeMethod<bool>('save', {'path': path, 'name': name}) ??
       false;
   static Future<int> freeSpace(String path) async =>
-      await channel.invokeMethod<int>('freeSpace', {'path': path}) ?? 0;
+      await runtime.invokeMethod<int>('freeSpace', {'path': path}) ?? 0;
 
   /// Mirrors the in-app appearance into the native launch window.
   ///

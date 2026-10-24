@@ -8,6 +8,7 @@ import 'package:study_library/features/classroom_sync/classroom_models.dart';
 class NativeAuthorization extends GoogleSignInPlatform {
   final requests = <AuthorizationRequestDetails>[];
   int authenticationCalls = 0, disconnectCalls = 0;
+  bool consentRequired = false;
   @override
   Future<void> init(InitParameters params) async {}
   @override
@@ -35,6 +36,11 @@ class NativeAuthorization extends GoogleSignInPlatform {
     ClientAuthorizationTokensForScopesParameters params,
   ) async {
     requests.add(params.request);
+    if (consentRequired) {
+      throw const GoogleSignInException(
+        code: GoogleSignInExceptionCode.uiUnavailable,
+      );
+    }
     return const ClientAuthorizationTokenData(accessToken: 'fixture-token');
   }
 
@@ -81,9 +87,26 @@ void main() {
       expect(client, isNotNull);
       expect(platform.authenticationCalls, 0);
       expect(platform.requests.single.promptIfUnauthorized, isFalse);
+      expect(
+        platform.requests.single.scopes,
+        contains('https://www.googleapis.com/auth/classroom.topics.readonly'),
+      );
       expect(platform.requests.single.userId, 'owner');
       expect(platform.requests.single.email, 'student@example.edu');
       client!.close();
+    },
+  );
+  test(
+    'scope upgrade requiring consent returns reconnect without showing UI',
+    () async {
+      platform.consentRequired = true;
+      final session = GoogleClassroomSession(
+        accountId: 'owner',
+        accountEmail: 'student@example.edu',
+      );
+      expect(await session.silentClient(), isNull);
+      expect(platform.authenticationCalls, 0);
+      expect(platform.requests.single.promptIfUnauthorized, false);
     },
   );
   test(

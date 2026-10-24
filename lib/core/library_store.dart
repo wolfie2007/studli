@@ -11,6 +11,7 @@ import 'package:path/path.dart' as p;
 import 'package:path_provider/path_provider.dart';
 import 'package:sqflite/sqflite.dart';
 import 'storage_coordinator.dart';
+import 'storage_retention.dart';
 import 'persistence_inventory.dart';
 import 'settings_repository.dart';
 import 'material_queries.dart';
@@ -88,6 +89,7 @@ class LibraryStore extends ChangeNotifier {
     factory: factory,
   );
   String? _generationId;
+  final Map<String, StorageLease> _generationLeases = {};
   late Database db;
   late Directory generation;
   DataRow profile = {};
@@ -235,14 +237,23 @@ class LibraryStore extends ChangeNotifier {
     profile = Map<String, Object?>.from(await value('profile') as Map? ?? {});
     settings = Map<String, Object?>.from(await value('settings') as Map? ?? {});
     if (!await pointer.exists()) await publishPointer(id);
-    if (background) return;
+    if (background) {
+      await retainGeneration(generation);
+      return;
+    }
     await db.update('materials', {
       'state': 'queued',
     }, where: "state='indexing'");
     await _purgeDeleted();
-    // Recovery generations and job temporaries are retained. Age alone does
-    // not prove abandonment when another engine may still own a job.
     await Directory(p.join(root.path, 'temporary')).create(recursive: true);
+    try {
+      await StorageRetention(root).collect(active: id, db: db);
+    } on FileSystemException {
+      // Reclamation is maintenance; an unavailable file must not prevent
+      // opening the verified current library.
+      debugPrint('Storage reclamation deferred until the next launch.');
+    }
+    await retainGeneration(generation);
   });
 
   Future<Database> openDatabaseAt(Directory directory) => factory.openDatabase(
@@ -333,6 +344,15 @@ class LibraryStore extends ChangeNotifier {
   );
 
   Future<void> publishPointer(String id) async {
+    final current = File(p.join(root.path, 'active'));
+    if (await current.exists()) {
+      final previous = (await current.readAsString()).trim();
+      if (previous != id && RegExp(r'^[a-f0-9-]{36}$').hasMatch(previous)) {
+        final rollback = File(p.join(root.path, 'rollback.next'));
+        await rollback.writeAsString(previous, flush: true);
+        await rollback.rename(p.join(root.path, 'rollback'));
+      }
+    }
     final temp = File(p.join(root.path, 'active.next'));
     await temp.writeAsString(id, flush: true);
     await temp.rename(p.join(root.path, 'active'));
@@ -347,7 +367,24 @@ class LibraryStore extends ChangeNotifier {
   /// A store owns its connection; background shutdown never closes the UI's.
   Future<void> close() async {
     await lock.drain();
-    await db.close();
+    try {
+      await db.close();
+    } finally {
+      for (final lease in _generationLeases.values) {
+        await lease.release();
+      }
+      _generationLeases.clear();
+    }
+  }
+
+  /// File paths may outlive a database generation (PDF/image readers and
+  /// extraction workers). Pin every exposed generation until its store closes.
+  /// The next foreground launch reclaims generations whose processes exited.
+  Future<void> retainGeneration(Directory directory) async {
+    final id = p.basename(directory.path);
+    if (!_generationLeases.containsKey(id)) {
+      _generationLeases[id] = await StorageLease.generation(root, id);
+    }
   }
 
   Future<MaterialItem?> materialWithHash(String hash, {String? type}) async {
@@ -411,6 +448,7 @@ class LibraryStore extends ChangeNotifier {
         }
         final next = Directory(p.join(root.path, 'generations', active));
         final connection = await openDatabaseAt(next);
+        await retainGeneration(next);
         final old = db;
         db = connection;
         generation = next;

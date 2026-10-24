@@ -1003,7 +1003,7 @@ class _StrokePainter extends CustomPainter {
       Paint()
         ..color = color
         ..style = PaintingStyle.stroke
-        ..strokeWidth = 2
+        ..strokeWidth = 2.4
         ..strokeCap = StrokeCap.round
         ..strokeJoin = StrokeJoin.round,
     );
@@ -1017,9 +1017,10 @@ class _StrokePainter extends CustomPainter {
 class SuccessCheck extends StatelessWidget {
   const SuccessCheck({super.key});
   static final inkPath = Path()
-    ..moveTo(5, 16)
-    ..quadraticBezierTo(9, 20, 13, 24)
-    ..quadraticBezierTo(20, 16, 27, 7);
+    ..moveTo(6.13, 16.93)
+    ..lineTo(11.36, 22.03)
+    ..quadraticBezierTo(12.4, 23.07, 13.44, 21.97)
+    ..lineTo(25.87, 8.93);
   @override
   Widget build(BuildContext context) => Semantics(
     label: 'Complete',

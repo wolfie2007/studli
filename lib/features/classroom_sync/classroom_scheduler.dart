@@ -49,6 +49,8 @@ Future<bool> runClassroomBackgroundSync(
   ClassroomSession? session,
   ClassroomSyncService Function(LibraryStore store, AuthClient client)?
   serviceFactory,
+  Duration budget = const Duration(minutes: 6),
+  int batchSize = 3,
 }) async {
   if (store.settings['classroomConnected'] != true) return true;
   session ??= GoogleClassroomSession(
@@ -77,19 +79,38 @@ Future<bool> runClassroomBackgroundSync(
     service =
         serviceFactory?.call(store, client) ??
         ClassroomSyncService.google(store, client);
+    service.enableBackground(budget: budget, batchSize: batchSize);
     final remote = await service.listCourses();
     await service.repository.rememberCourses(remote);
     await store.setSetting('classroomNeedsReconnect', false, notify: false);
     final courses = await service.repository.courses();
-    for (final course in courses.where(
-      (course) =>
-          course.enabled &&
-          course.autoSave &&
-          course.firstSyncConfirmed &&
-          course.course.courseState == 'ACTIVE',
-    )) {
+    final eligible = courses
+        .where(
+          (course) =>
+              course.enabled &&
+              course.autoSave &&
+              course.firstSyncConfirmed &&
+              course.course.courseState == 'ACTIVE',
+        )
+        .toList();
+    final previous = store.settings['classroomBackgroundLastCourse'];
+    final lastIndex = eligible.indexWhere((c) => c.course.id == previous);
+    final ordered = [
+      ...eligible.skip(lastIndex + 1),
+      ...eligible.take(lastIndex + 1),
+    ];
+    var continuation = false;
+    for (final course in ordered) {
+      await store.setSetting(
+        'classroomBackgroundLastCourse',
+        course.course.id,
+        notify: false,
+      );
       try {
         final result = await service.syncCourse(course);
+        continuation |= (await service.repository.backgroundCheckpoint(
+          course.course.id,
+        )).isNotEmpty;
         if (result.phase == ClassroomSyncPhase.partialFailure) {
           final rows = await service.repository.details(
             courseId: course.course.id,
@@ -97,13 +118,20 @@ Future<bool> runClassroomBackgroundSync(
           transientFailure |= rows.any((row) => row['status'] == 'failed');
         }
       } catch (error) {
+        if (error is SyncYielded || service.backgroundYielded) return false;
         if (isAuthFailure(error)) rethrow;
         transientFailure |=
             const RetryPolicy().retryable(error) || error is! SyncUnavailable;
       }
     }
+    // Progress continuation is not a failed attempt. Keep advancing saved
+    // batches even after the normal transient-error retry budget is exhausted.
+    if (continuation) return false;
     return await _backgroundResult(store, retry: transientFailure);
   } catch (error) {
+    if (error is SyncYielded || service?.backgroundYielded == true) {
+      return false;
+    }
     if (isAuthFailure(error)) {
       await store.setSetting('classroomNeedsReconnect', true, notify: false);
       if (session is RenewingClassroomSession) {

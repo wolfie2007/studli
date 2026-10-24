@@ -25,7 +25,7 @@ void main() {
                   borderRadius: BorderRadius.circular(34),
                 ),
                 child: Padding(
-                  padding: const EdgeInsets.all(28),
+                  padding: const EdgeInsets.all(14),
                   child: Stack(
                     children: [
                       SvgPicture.asset('assets/studli/logo-book.svg'),

@@ -134,17 +134,26 @@ class GoogleClassroomSession
     // Authorization for an explicitly bound account works without an Activity.
     // Never invoke CredentialManager authentication from a headless worker.
     if (accountId == null || accountEmail == null) return null;
-    final authorization = await native.GoogleSignInPlatform.instance
-        .clientAuthorizationTokensForScopes(
-          native.ClientAuthorizationTokensForScopesParameters(
-            request: native.AuthorizationRequestDetails(
-              scopes: ClassroomConfig.scopes,
-              userId: accountId,
-              email: accountEmail,
-              promptIfUnauthorized: false,
+    final native.ClientAuthorizationTokenData? authorization;
+    try {
+      authorization = await native.GoogleSignInPlatform.instance
+          .clientAuthorizationTokensForScopes(
+            native.ClientAuthorizationTokensForScopesParameters(
+              request: native.AuthorizationRequestDetails(
+                scopes: ClassroomConfig.scopes,
+                userId: accountId,
+                email: accountEmail,
+                promptIfUnauthorized: false,
+              ),
             ),
-          ),
-        );
+          );
+    } on GoogleSignInException catch (error) {
+      if (error.code == GoogleSignInExceptionCode.uiUnavailable ||
+          error.code == GoogleSignInExceptionCode.userMismatch) {
+        return null; // New scopes need explicit foreground consent.
+      }
+      rethrow;
+    }
     if (authorization == null) return null;
     final client = _ownedClient(authorization.accessToken);
     try {
@@ -194,14 +203,28 @@ class GoogleClassroomSession
   }
 }
 
-class GoogleClassroomGateway implements ClassroomGateway {
+class GoogleClassroomGateway
+    implements ClassroomGateway, ResumableClassroomGateway {
   final classroom.ClassroomApi api;
-  const GoogleClassroomGateway(this.api);
+  bool fetchTeacherNames = true;
+  Map<String, Object?> courseCheckpoint = {};
+  Future<void> Function(Map<String, Object?>)? saveCoursePage;
+  bool Function()? shouldYieldCourses;
+  GoogleClassroomGateway(this.api);
 
   @override
   Future<List<ClassroomCourse>> listActiveStudentCourses() async {
-    final result = <ClassroomCourse>[];
-    String? token;
+    final result = [
+      for (final row in courseCheckpoint['courses'] as List? ?? const [])
+        ClassroomCourse(
+          id: (row as Map)['id'] as String,
+          name: row['name'] as String,
+          section: row['section'] as String,
+          courseState: row['courseState'] as String,
+        ),
+    ];
+    String? token = courseCheckpoint['token'] as String?;
+    if (courseCheckpoint['complete'] == true) return result;
     do {
       final page = await _request(
         () => api.courses.list(
@@ -219,20 +242,22 @@ class GoogleClassroomGateway implements ClassroomGateway {
         final fetched = await Future.wait(
           rawCourses.skip(start).take(4).map((course) async {
             String teacherName = '';
-            try {
-              final teacherRes = await _request(
-                () => api.courses.teachers.list(
-                  course.id!,
-                  pageSize: 1,
-                  $fields: 'teachers(profile(name(fullName)))',
-                ),
-              );
-              final teachers = teacherRes.teachers;
-              if (teachers != null && teachers.isNotEmpty) {
-                teacherName =
-                    teachers.first.profile?.name?.fullName?.trim() ?? '';
-              }
-            } catch (_) {}
+            if (fetchTeacherNames) {
+              try {
+                final teacherRes = await _request(
+                  () => api.courses.teachers.list(
+                    course.id!,
+                    pageSize: 1,
+                    $fields: 'teachers(profile(name(fullName)))',
+                  ),
+                );
+                final teachers = teacherRes.teachers;
+                if (teachers != null && teachers.isNotEmpty) {
+                  teacherName =
+                      teachers.first.profile?.name?.fullName?.trim() ?? '';
+                }
+              } catch (_) {}
+            }
             return ClassroomCourse(
               id: course.id!,
               name: (course.name ?? 'Untitled course').trim(),
@@ -247,130 +272,188 @@ class GoogleClassroomGateway implements ClassroomGateway {
         result.addAll(fetched);
       }
       token = page.nextPageToken;
+      await saveCoursePage?.call({
+        'courses': [
+          for (final course in result)
+            {
+              'id': course.id,
+              'name': course.name,
+              'section': course.section,
+              'courseState': course.courseState,
+            },
+        ],
+        'token': token,
+        'complete': token == null || token.isEmpty,
+      });
+      if (shouldYieldCourses?.call() == true) throw const SyncYielded();
     } while (token != null && token.isNotEmpty);
     return result;
   }
 
   @override
-  Future<List<RemoteAttachment>> listAttachments(String courseId) async {
-    final result = <RemoteAttachment>[];
-    final topics = <String, String>{};
-    String? topicToken;
-    try {
+  Future<List<RemoteAttachment>> listAttachments(String courseId) =>
+      resumeAttachments(
+        courseId,
+        checkpoint: {},
+        save: (_) async {},
+        shouldYield: () => false,
+      );
+
+  @override
+  Future<List<RemoteAttachment>> resumeAttachments(
+    String courseId, {
+    required Map<String, Object?> checkpoint,
+    required Future<void> Function(Map<String, Object?> state) save,
+    required bool Function() shouldYield,
+  }) async {
+    final result = [
+      for (final value in checkpoint['items'] as List? ?? const [])
+        RemoteAttachment.fromMap(Map<String, Object?>.from(value as Map)),
+    ];
+    final topics = Map<String, String>.from(checkpoint['topics'] as Map? ?? {});
+    var phase = (checkpoint['phase'] as num?)?.toInt() ?? 0;
+    String? token = checkpoint['token'] as String?;
+    Future<void> commit(int nextPhase, String? nextToken) async {
+      phase = nextPhase;
+      token = nextToken;
+      await save({
+        'phase': phase,
+        'token': token,
+        'topics': topics,
+        'items': result.map((item) => item.toMap()).toList(),
+      });
+      if (shouldYield()) throw const SyncYielded();
+    }
+
+    String? topicToken = phase == 0 ? token : null;
+    if (phase == 0) {
+      try {
+        do {
+          final page = await _request(
+            () => api.courses.topics.list(
+              courseId,
+              pageSize: 100,
+              pageToken: topicToken,
+              $fields: 'topic(topicId,name),nextPageToken',
+            ),
+          );
+          for (final topic in page.topic ?? const <classroom.Topic>[]) {
+            if (topic.topicId != null && topic.name != null) {
+              topics[topic.topicId!] = topic.name!;
+            }
+          }
+          topicToken = page.nextPageToken;
+          await commit(
+            topicToken == null || topicToken.isEmpty ? 1 : 0,
+            topicToken,
+          );
+        } while (topicToken != null && topicToken.isNotEmpty);
+      } catch (error) {
+        if (error is SyncYielded || isAuthFailure(error)) rethrow;
+        // A missing topic label must not hide otherwise readable materials.
+        await commit(1, null);
+      }
+    }
+    if (phase == 1) {
       do {
         final page = await _request(
-          () => api.courses.topics.list(
+          () => api.courses.courseWorkMaterials.list(
             courseId,
+            courseWorkMaterialStates: const ['PUBLISHED'],
             pageSize: 100,
-            pageToken: topicToken,
-            $fields: 'topic(topicId,name),nextPageToken',
+            pageToken: token,
+            $fields:
+                'courseWorkMaterial(id,title,description,alternateLink,creationTime,topicId,updateTime,materials),nextPageToken',
           ),
         );
-        for (final topic in page.topic ?? const <classroom.Topic>[]) {
-          if (topic.topicId != null && topic.name != null) {
-            topics[topic.topicId!] = topic.name!;
-          }
+        for (final post in page.courseWorkMaterial ?? const []) {
+          result.addAll(
+            _attachments(
+              courseId,
+              post.id,
+              post.title,
+              post.updateTime,
+              'Material',
+              post.materials,
+              body: post.description,
+              postUrl: post.alternateLink,
+              published: post.creationTime,
+              topic: topics[post.topicId],
+            ),
+          );
         }
-        topicToken = page.nextPageToken;
-      } while (topicToken != null && topicToken.isNotEmpty);
-    } catch (error) {
-      if (isAuthFailure(error)) rethrow;
-      // A missing topic label must not hide otherwise readable materials.
+        final next = page.nextPageToken;
+        await commit(next == null || next.isEmpty ? 2 : 1, next);
+      } while (phase == 1);
     }
-    String? token;
-    do {
-      final page = await _request(
-        () => api.courses.courseWorkMaterials.list(
-          courseId,
-          courseWorkMaterialStates: const ['PUBLISHED'],
-          pageSize: 100,
-          pageToken: token,
-          $fields:
-              'courseWorkMaterial(id,title,description,alternateLink,creationTime,topicId,updateTime,materials),nextPageToken',
-        ),
-      );
-      for (final post in page.courseWorkMaterial ?? const []) {
-        result.addAll(
-          _attachments(
-            courseId,
-            post.id,
-            post.title,
-            post.updateTime,
-            'Material',
-            post.materials,
-            body: post.description,
-            postUrl: post.alternateLink,
-            published: post.creationTime,
-            topic: topics[post.topicId],
-          ),
-        );
-      }
-      token = page.nextPageToken;
-    } while (token != null && token.isNotEmpty);
 
-    token = null;
-    do {
-      final page = await _request(
-        () => api.courses.courseWork.list(
-          courseId,
-          courseWorkStates: const ['PUBLISHED'],
-          pageSize: 100,
-          pageToken: token,
-          $fields:
-              'courseWork(id,title,description,alternateLink,creationTime,topicId,dueDate,updateTime,materials),nextPageToken',
-        ),
-      );
-      for (final post in page.courseWork ?? const []) {
-        result.addAll(
-          _attachments(
+    if (phase == 2) {
+      do {
+        final page = await _request(
+          () => api.courses.courseWork.list(
             courseId,
-            post.id,
-            post.title,
-            post.updateTime,
-            'Classwork',
-            post.materials,
-            body: post.description,
-            postUrl: post.alternateLink,
-            published: post.creationTime,
-            topic: topics[post.topicId],
-            dueDate: post.dueDate == null
-                ? null
-                : '${post.dueDate!.year}-${post.dueDate!.month.toString().padLeft(2, '0')}-${post.dueDate!.day.toString().padLeft(2, '0')}',
+            courseWorkStates: const ['PUBLISHED'],
+            pageSize: 100,
+            pageToken: token,
+            $fields:
+                'courseWork(id,title,description,alternateLink,creationTime,topicId,dueDate,updateTime,materials),nextPageToken',
           ),
         );
-      }
-      token = page.nextPageToken;
-    } while (token != null && token.isNotEmpty);
+        for (final post in page.courseWork ?? const []) {
+          result.addAll(
+            _attachments(
+              courseId,
+              post.id,
+              post.title,
+              post.updateTime,
+              'Classwork',
+              post.materials,
+              body: post.description,
+              postUrl: post.alternateLink,
+              published: post.creationTime,
+              topic: topics[post.topicId],
+              dueDate: post.dueDate == null
+                  ? null
+                  : '${post.dueDate!.year}-${post.dueDate!.month.toString().padLeft(2, '0')}-${post.dueDate!.day.toString().padLeft(2, '0')}',
+            ),
+          );
+        }
+        final next = page.nextPageToken;
+        await commit(next == null || next.isEmpty ? 3 : 2, next);
+      } while (phase == 2);
+    }
 
-    token = null;
-    do {
-      final page = await _request(
-        () => api.courses.announcements.list(
-          courseId,
-          announcementStates: const ['PUBLISHED'],
-          pageSize: 100,
-          pageToken: token,
-          $fields:
-              'announcements(id,text,alternateLink,creationTime,updateTime,materials),nextPageToken',
-        ),
-      );
-      for (final post in page.announcements ?? const []) {
-        result.addAll(
-          _attachments(
+    if (phase == 3) {
+      do {
+        final page = await _request(
+          () => api.courses.announcements.list(
             courseId,
-            post.id,
-            null,
-            post.updateTime,
-            'Announcement',
-            post.materials,
-            body: post.text,
-            postUrl: post.alternateLink,
-            published: post.creationTime,
+            announcementStates: const ['PUBLISHED'],
+            pageSize: 100,
+            pageToken: token,
+            $fields:
+                'announcements(id,text,alternateLink,creationTime,updateTime,materials),nextPageToken',
           ),
         );
-      }
-      token = page.nextPageToken;
-    } while (token != null && token.isNotEmpty);
+        for (final post in page.announcements ?? const []) {
+          result.addAll(
+            _attachments(
+              courseId,
+              post.id,
+              null,
+              post.updateTime,
+              'Announcement',
+              post.materials,
+              body: post.text,
+              postUrl: post.alternateLink,
+              published: post.creationTime,
+            ),
+          );
+        }
+        final next = page.nextPageToken;
+        await commit(next == null || next.isEmpty ? 4 : 3, next);
+      } while (phase == 3);
+    }
     return result;
   }
 
@@ -507,6 +590,7 @@ class GoogleDriveGateway implements DriveGateway, CancelableDriveGateway {
     RemoteAttachment attachment,
     String destinationPath,
   ) async {
+    if (attachment.exceedsSizeLimit) throw const SyncFileTooLarge();
     final uri = attachment.isGoogleDocument
         ? Uri.https(
             'www.googleapis.com',
@@ -544,10 +628,8 @@ class GoogleDriveGateway implements DriveGateway, CancelableDriveGateway {
         await sink.addStream(
           response.stream.timeout(const Duration(seconds: 30)).map((chunk) {
             bytes += chunk.length;
-            if (bytes > 250 * 1024 * 1024) {
-              throw const SyncUnavailable(
-                'This file exceeds the 250 MB library limit.',
-              );
+            if (bytes > ClassroomConfig.maxFileBytes) {
+              throw const SyncFileTooLarge();
             }
             onProgress?.call(attachment, bytes);
             return chunk;

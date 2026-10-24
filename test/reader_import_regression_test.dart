@@ -96,6 +96,8 @@ void main() {
   tearDown(() async {
     TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
         .setMockMethodCallHandler(PlatformBridge.channel, null);
+    TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+        .setMockMethodCallHandler(PlatformBridge.runtime, null);
     await store.close();
     await directory.delete(recursive: true);
   });
@@ -106,7 +108,7 @@ void main() {
     final space = Completer<int>();
     var checks = 0;
     TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
-        .setMockMethodCallHandler(PlatformBridge.channel, (call) async {
+        .setMockMethodCallHandler(PlatformBridge.runtime, (call) async {
           if (call.method == 'freeSpace') {
             checks++;
             return space.future;
@@ -165,8 +167,12 @@ void main() {
       final space = Completer<int>();
       var cleared = false;
       TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
-          .setMockMethodCallHandler(PlatformBridge.channel, (call) async {
+          .setMockMethodCallHandler(PlatformBridge.runtime, (call) async {
             if (call.method == 'freeSpace') return space.future;
+            return null;
+          });
+      TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+          .setMockMethodCallHandler(PlatformBridge.channel, (call) async {
             if (call.method == 'clearIncoming') cleared = true;
             return null;
           });

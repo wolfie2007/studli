@@ -18,6 +18,12 @@ import 'package:study_library/ui/reader_page.dart';
 import 'package:study_library/ui/motion_image_viewer.dart';
 import 'locked_fixture.dart';
 
+bool readerAtPage(WidgetTester tester, int page) {
+  final field = find.byKey(const ValueKey('pdf-page-number'));
+  return field.evaluate().isNotEmpty &&
+      tester.widget<TextField>(field).controller!.text == page.toString();
+}
+
 List<int> pdfFixture() {
   final objects = <String>[
     '<< /Type /Catalog /Pages 2 0 R >>',
@@ -170,7 +176,7 @@ void main() {
       await Future<void>.delayed(const Duration(milliseconds: 100));
     }
     expect(find.byType(PdfViewer), findsOneWidget);
-    expect(find.text('2 / 2'), findsOneWidget);
+    expect(readerAtPage(tester, 2), isTrue);
     expect(tester.takeException(), isNull);
     await binding.convertFlutterSurfaceToImage();
     await tester.pumpAndSettle();
@@ -182,14 +188,14 @@ void main() {
     await binding.takeScreenshot('android-pdf-large');
     tester.platformDispatcher.clearTextScaleFactorTestValue();
     await tester.pumpAndSettle();
-    await tester.tap(find.text('2 / 2'));
-    await tester.pumpAndSettle();
-    expect(find.byType(PdfPageView), findsNWidgets(2));
-    await tester.tap(find.text('Page 1').first);
+    final pageField = find.byKey(const ValueKey('pdf-page-number'));
+    await tester.tap(pageField);
+    await tester.enterText(pageField, '1');
+    await tester.testTextInput.receiveAction(TextInputAction.go);
     await tester.pumpAndSettle();
     await Future<void>.delayed(const Duration(milliseconds: 500));
     await tester.pumpAndSettle();
-    expect(find.text('1 / 2'), findsOneWidget);
+    expect(readerAtPage(tester, 1), isTrue);
     // A missing-file reader must recover from the committed replacement even
     // while indexing is paused; no later index notification should be needed.
     indexer.paused = true;
@@ -210,10 +216,10 @@ void main() {
     for (var i = 0; i < 30; i++) {
       await tester.pump(const Duration(milliseconds: 100));
       await Future<void>.delayed(const Duration(milliseconds: 50));
-      if (find.text('1 / 2').evaluate().isNotEmpty) break;
+      if (readerAtPage(tester, 1)) break;
     }
     expect(find.text('This file is unavailable.'), findsNothing);
-    expect(find.text('1 / 2'), findsOneWidget);
+    expect(readerAtPage(tester, 1), isTrue);
     expect(tester.takeException(), isNull);
     await store.toggleFavorite((await store.item(id))!);
     await indexer.shutdown();
@@ -242,7 +248,7 @@ void main() {
     }
     expect(find.byType(PdfViewer), findsOneWidget);
     expect(find.byType(ReaderPage), findsOneWidget);
-    expect(find.text('2 / 2'), findsOneWidget);
+    expect(readerAtPage(tester, 2), isTrue);
     await binding.takeScreenshot('android-warm-resume');
     expect(await PlatformBridge.freeSpace(root.path), greaterThan(0));
     // Portable backups carry files and notes, then rebuild derived search text.
@@ -311,25 +317,26 @@ void main() {
     );
     for (
       var i = 0;
-      i < 20 && find.text('This PDF needs a password.').evaluate().isEmpty;
+      i < 20 && find.text('PDF password').evaluate().isEmpty;
       i++
     ) {
       await tester.pump(const Duration(milliseconds: 200));
       await Future<void>.delayed(const Duration(milliseconds: 200));
     }
-    expect(find.text('This PDF needs a password.'), findsOneWidget);
+    // The title and the field label share one name, so count prompts rather
+    // than that string.
+    expect(find.byType(AlertDialog), findsOneWidget);
     await tester.enterText(find.byType(TextField).first, 'incorrect');
     await tester.tap(find.text('Open PDF'));
     for (
       var i = 0;
-      i < 20 &&
-          find.textContaining('That password did not open').evaluate().isEmpty;
+      i < 20 && find.textContaining('Incorrect password').evaluate().isEmpty;
       i++
     ) {
       await tester.pump(const Duration(milliseconds: 200));
       await Future<void>.delayed(const Duration(milliseconds: 200));
     }
-    expect(find.textContaining('That password did not open'), findsOneWidget);
+    expect(find.textContaining('Incorrect password'), findsOneWidget);
     await tester.enterText(find.byType(TextField).first, 'studli-test');
     await tester.tap(find.text('Open PDF'));
     for (var i = 0; i < 30; i++) {
@@ -337,7 +344,7 @@ void main() {
       await Future<void>.delayed(const Duration(milliseconds: 100));
       if ((await store.item(lockedId))!.state == 'complete') break;
     }
-    expect(find.text('1 / 1'), findsOneWidget);
+    expect(readerAtPage(tester, 1), isTrue);
     expect((await store.item(lockedId))!.state, 'complete');
     expect(jsonEncode(store.settings), isNot(contains('studli-test')));
     expect(tester.takeException(), isNull);

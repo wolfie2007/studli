@@ -667,6 +667,17 @@ Wed,10:00,11:00,Algorithms,Lab 3,,lab,all
         DateTime(2026, 1, 5, 8, 30),
       );
       expect((plan[1]['at'] as int) > (first['at'] as int), isTrue);
+      final afterLead = await repository.reminderPayload(
+        now: DateTime(2026, 1, 5, 8, 20), days: 0,
+      );
+      expect(afterLead.single['id'], first['id'],
+        reason: 'Keep the live occurrence so a start-time snooze survives refresh');
+      expect(afterLead.single['endMin'], 590);
+      expect(DateTime.fromMillisecondsSinceEpoch(afterLead.single['end'] as int),
+        DateTime(2026, 1, 5, 9, 50));
+      expect(await repository.reminderPayload(
+        now: DateTime(2026, 1, 5, 9, 50), days: 0,
+      ), isEmpty);
       expect(
         await repository.reminderPayload(now: now, limit: 1),
         hasLength(1),

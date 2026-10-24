@@ -240,7 +240,7 @@ class MainActivity : FlutterActivity() {
                 }
                 "timetablePermission" -> result.success(
                     mapOf(
-                        "notifications" to NotificationManagerCompat.from(this).areNotificationsEnabled(),
+                        "notifications" to ClassReminder.notificationsEnabled(this),
                         "exactAlarm" to (Build.VERSION.SDK_INT < 31 || (getSystemService(AlarmManager::class.java)).canScheduleExactAlarms()),
                     )
                 )
@@ -255,7 +255,12 @@ class MainActivity : FlutterActivity() {
                     } else result.success(true)
                 }
                 "notificationSettings" -> {
-                    startActivity(Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).putExtra(Settings.EXTRA_APP_PACKAGE, packageName))
+                    val channelId = call.argument<String>("channelId")
+                    val settings = Intent(if (channelId == null) Settings.ACTION_APP_NOTIFICATION_SETTINGS
+                        else Settings.ACTION_CHANNEL_NOTIFICATION_SETTINGS)
+                        .putExtra(Settings.EXTRA_APP_PACKAGE, packageName)
+                    if (channelId != null) settings.putExtra(Settings.EXTRA_CHANNEL_ID, channelId)
+                    startActivity(settings)
                     result.success(null)
                 }
                 "batteryOptimizationSettings" -> {
@@ -287,18 +292,21 @@ class MainActivity : FlutterActivity() {
                     pending = result
                     backupPicker = call.argument<Boolean>("backup") == true
                     val images = call.argument<Boolean>("images") == true
+                    // "Add PDFs" promises documents, so the picker only offers
+                    // PDFs instead of every file its importer can read.
+                    val pdfOnly = call.argument<Boolean>("pdfOnly") == true
                     val picker = Intent(if (images && Build.VERSION.SDK_INT >= 33) android.provider.MediaStore.ACTION_PICK_IMAGES else Intent.ACTION_OPEN_DOCUMENT).apply {
                         if (!(images && Build.VERSION.SDK_INT >= 33)) addCategory(Intent.CATEGORY_OPENABLE)
                         // A restore pick is only ever a Studli archive. Offering
                         // every file type meant a photo could be chosen and
                         // then rejected after a copy (L6).
-                        type = if (images) "image/*" else if (backupPicker) "application/zip" else "*/*"
+                        type = if (images) "image/*" else if (backupPicker) "application/zip" else if (pdfOnly) "application/pdf" else "*/*"
                         putExtra(Intent.EXTRA_ALLOW_MULTIPLE, !backupPicker)
                         if (images && Build.VERSION.SDK_INT >= 33) putExtra(android.provider.MediaStore.EXTRA_PICK_IMAGES_MAX, minOf(100, android.provider.MediaStore.getPickImagesMaxLimit()))
                         if (backupPicker) putExtra(
                             Intent.EXTRA_MIME_TYPES,
                             arrayOf("application/zip", "application/x-zip-compressed", "application/octet-stream"),
-                        ) else if (!images) putExtra(Intent.EXTRA_MIME_TYPES, arrayOf("application/pdf", "image/png", "image/jpeg", "image/webp"))
+                        ) else if (pdfOnly) putExtra(Intent.EXTRA_MIME_TYPES, arrayOf("application/pdf")) else if (!images) putExtra(Intent.EXTRA_MIME_TYPES, arrayOf("application/pdf", "image/png", "image/jpeg", "image/webp"))
                         addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION)
                     }
                     try { startActivityForResult(picker, 601) }
@@ -472,7 +480,11 @@ class MainActivity : FlutterActivity() {
 
     private fun stage(uris: List<Uri>, backup: Boolean): List<Map<String, Any>> {
         var batchBytes = 0L
-        File(filesDir, "incoming").listFiles()?.filter { System.currentTimeMillis() - it.lastModified() > 7L * 86400000 }?.forEach { it.delete() }
+        val queued = JSONArray(preferences.getString("files", "[]"))
+        val pinned = (0 until queued.length()).mapNotNull {
+            queued.optJSONObject(it)?.optString("path")?.takeIf(String::isNotEmpty)
+        }.toSet()
+        IncomingRetention.clean(File(filesDir, "incoming"), pinned, System.currentTimeMillis())
         return uris.mapIndexed { index, uri ->
             var name = "Shared material"; var target: File? = null
             try {

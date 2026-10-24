@@ -173,6 +173,7 @@ class _MaterialRowState extends State<MaterialRow> {
                         children: [
                           SketchButton(
                             Sketch.heart,
+                            size: 20,
                             label: item.favorite
                                 ? 'Remove ${item.title} from favorites'
                                 : 'Add ${item.title} to favorites',

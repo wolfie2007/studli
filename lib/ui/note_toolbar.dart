@@ -219,7 +219,7 @@ class NoteFormatBar extends StatelessWidget {
                       ),
                       _FormatButton(
                         label: 'Bullets',
-                        text: '•',
+                        icon: Sketch.bullets,
                         glyphStyle: const TextStyle(
                           fontSize: 20,
                           fontWeight: FontWeight.w800,
@@ -230,7 +230,7 @@ class NoteFormatBar extends StatelessWidget {
                       ),
                       _FormatButton(
                         label: 'Numbers',
-                        text: '1.',
+                        icon: Sketch.numbers,
                         glyphStyle: const TextStyle(
                           fontSize: 15,
                           fontWeight: FontWeight.w700,

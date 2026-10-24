@@ -29,9 +29,11 @@ class SearchPage extends StatefulWidget {
   State<SearchPage> createState() => SearchPageState();
 }
 
-class SearchPageState extends State<SearchPage> {
+class SearchPageState extends State<SearchPage> with WidgetsBindingObserver {
   final query = TextEditingController(), focus = FocusNode();
   Timer? debounce;
+  Future<void> _searchWork = Future<void>.value();
+  bool _foreground = true;
   late String? subjectId = widget.subject?.id, type = widget.initialType;
   bool favorites = false, loading = false, exact = false;
   bool refreshNeeded = false, openingReader = false;
@@ -45,6 +47,9 @@ class SearchPageState extends State<SearchPage> {
   @override
   void initState() {
     super.initState();
+    final lifecycle = WidgetsBinding.instance.lifecycleState;
+    _foreground = lifecycle == null || lifecycle == AppLifecycleState.resumed;
+    WidgetsBinding.instance.addObserver(this);
     widget.store.addListener(changed);
     widget.indexer.progressNotifier.addListener(indexingUpdate);
     // Prewarmed (inactive) tabs must not spend launch frames on recents or
@@ -77,12 +82,29 @@ class SearchPageState extends State<SearchPage> {
 
   @override
   void dispose() {
+    epoch++;
+    WidgetsBinding.instance.removeObserver(this);
     widget.store.removeListener(changed);
     widget.indexer.progressNotifier.removeListener(indexingUpdate);
     query.dispose();
     focus.dispose();
     debounce?.cancel();
     super.dispose();
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    _foreground = state == AppLifecycleState.resumed;
+    if (!_foreground) {
+      debounce?.cancel();
+      epoch++;
+      loading = false;
+      refreshNeeded = true;
+    } else if (widget.active && refreshNeeded) {
+      refreshNeeded = false;
+      if (query.text.trim().isNotEmpty) unawaited(run());
+      unawaited(loadRecent());
+    }
   }
 
   void focusSearch() {
@@ -92,7 +114,7 @@ class SearchPageState extends State<SearchPage> {
   }
 
   void changed() {
-    if (!widget.active) {
+    if (!widget.active || !_foreground || openingReader) {
       refreshNeeded = true;
       return;
     }
@@ -109,7 +131,7 @@ class SearchPageState extends State<SearchPage> {
   // indexer settles, so background indexing never restarts search per file.
   void indexingUpdate() {
     if (!mounted) return;
-    if (!widget.active) {
+    if (!widget.active || !_foreground || openingReader) {
       refreshNeeded = true;
       return;
     }
@@ -175,9 +197,26 @@ class SearchPageState extends State<SearchPage> {
     }
   }
 
-  Future<void> run() async {
-    if (!mounted) return;
+  Future<void> run() {
+    if (!mounted || !widget.active || !_foreground || openingReader) {
+      return Future<void>.value();
+    }
     final token = ++epoch;
+    // One database search at a time. New requests invalidate running work and
+    // queued requests check their token before touching the database.
+    return _searchWork = _searchWork.then((_) async {
+      if (!mounted ||
+          token != epoch ||
+          !widget.active ||
+          !_foreground ||
+          openingReader) {
+        return;
+      }
+      await _runSearch(token);
+    });
+  }
+
+  Future<void> _runSearch(int token) async {
     if (query.text.trim().isEmpty) {
       setState(() {
         results = const SearchResults([]);
@@ -192,6 +231,12 @@ class SearchPageState extends State<SearchPage> {
         query.text,
         limit: limit,
         typoTolerance: exact ? false : null,
+        isCanceled: () =>
+            !mounted ||
+            token != epoch ||
+            !widget.active ||
+            !_foreground ||
+            openingReader,
         filter: SearchFilter(
           subjectId: subjectId,
           type: type,
@@ -208,6 +253,13 @@ class SearchPageState extends State<SearchPage> {
               .millisecondsSinceEpoch,
         ),
       );
+      if (!mounted ||
+          token != epoch ||
+          !widget.active ||
+          !_foreground ||
+          openingReader) {
+        return;
+      }
       final status = await widget.store.indexStatus();
       if (mounted && token == epoch) {
         setState(() {
@@ -217,6 +269,8 @@ class SearchPageState extends State<SearchPage> {
           error = null;
         });
       }
+    } on SearchCanceled {
+      // A newer query or lifecycle transition owns the next visible state.
     } catch (e) {
       if (mounted && token == epoch) {
         setState(() {
@@ -230,6 +284,10 @@ class SearchPageState extends State<SearchPage> {
   Future<void> open(MaterialItem item, {int? page}) async {
     if (!mounted || openingReader) return;
     openingReader = true;
+    epoch++;
+    debounce?.cancel();
+    loading = false;
+    refreshNeeded = true;
     final hit = results.hits.where((h) => h.item.id == item.id).firstOrNull;
     final readerQuery =
         hit != null &&
@@ -255,6 +313,10 @@ class SearchPageState extends State<SearchPage> {
       );
     } finally {
       openingReader = false;
+      if (mounted && widget.active && _foreground && refreshNeeded) {
+        refreshNeeded = false;
+        unawaited(run());
+      }
     }
   }
 
@@ -301,7 +363,6 @@ class SearchPageState extends State<SearchPage> {
                 ),
               ),
             ),
-            TypeFilters(value: type, onChanged: (v) => set(() => type = v)),
             PressScale(
               child: SwitchListTile(
                 title: const Text('Favorites only'),

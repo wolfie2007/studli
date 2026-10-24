@@ -275,12 +275,9 @@ class SubjectSelector extends StatelessWidget {
         child: InputDecorator(
           decoration: const InputDecoration(
             labelText: 'Subject',
-            suffixIcon: RotatedBox(
-              quarterTurns: 1,
-              child: Padding(
-                padding: EdgeInsets.all(12),
-                child: SketchIcon(Sketch.arrow, size: 20),
-              ),
+            suffixIcon: Padding(
+              padding: EdgeInsets.all(12),
+              child: SketchIcon(Sketch.down, size: 20),
             ),
           ),
           child: Text(
@@ -397,10 +394,7 @@ Future<void> deleteSubjectFlow(
                 ),
                 if (!deleteMaterials)
                   DropdownButton<String>(
-                    icon: const RotatedBox(
-                      quarterTurns: 1,
-                      child: SketchIcon(Sketch.arrow, size: 20),
-                    ),
+                    icon: const SketchIcon(Sketch.down, size: 20),
                     value: moveTo,
                     isExpanded: true,
                     hint: Text(

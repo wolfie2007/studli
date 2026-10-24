@@ -61,7 +61,9 @@ void main() {
       }
       final pdf = tester.widget<PdfViewer>(viewer).controller!;
       expect(pdf.isReady, isTrue);
-      await tester.tap(find.byTooltip('Flip pages horizontally'));
+      await tester.tap(find.byTooltip('File actions'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Flip horizontally'));
       await tester.pumpAndSettle();
       final fit = pdf.calcMatrixForFit(pageNumber: 1)!.getMaxScaleOnAxis();
       expect(pdf.currentZoom, closeTo(fit, .02));

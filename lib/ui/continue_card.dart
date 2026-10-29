@@ -29,6 +29,7 @@ class ContinueCard extends StatefulWidget {
 class _ContinueCardState extends State<ContinueCard> {
   MaterialItem? item;
   bool loading = true;
+  int _loadRevision = 0;
 
   @override
   void initState() {
@@ -44,6 +45,7 @@ class _ContinueCardState extends State<ContinueCard> {
   }
 
   Future<void> load() async {
+    final revision = ++_loadRevision;
     final id = widget.store.settings['continueItem'] as String?;
     if (id == null) {
       if (mounted) {
@@ -55,11 +57,11 @@ class _ContinueCardState extends State<ContinueCard> {
       return;
     }
     final found = await widget.store.item(id);
-    if (!mounted) return;
+    if (!mounted || revision != _loadRevision) return;
     if (found == null) {
       // The material is gone; the pointer should not outlive it.
       await widget.store.setSetting('continueItem', null);
-      if (!mounted) return;
+      if (!mounted || revision != _loadRevision) return;
     }
     setState(() {
       item = found;
@@ -105,7 +107,7 @@ class _ContinueCardState extends State<ContinueCard> {
     final where = _where;
     final scheme = Theme.of(context).colorScheme;
     return Padding(
-      padding: const EdgeInsets.fromLTRB(24, 16, 24, 0),
+      padding: const EdgeInsets.fromLTRB(24, 8, 24, 0),
       child: Material(
         color: scheme.surfaceContainerHighest,
         borderRadius: BorderRadius.circular(18),
@@ -114,7 +116,7 @@ class _ContinueCardState extends State<ContinueCard> {
             onTap: open,
             borderRadius: BorderRadius.circular(18),
             child: Padding(
-              padding: const EdgeInsets.fromLTRB(16, 6, 6, 6),
+              padding: const EdgeInsets.fromLTRB(12, 0, 0, 0),
               child: Row(
                 children: [
                   SketchIcon(switch (current.type) {
@@ -125,16 +127,12 @@ class _ContinueCardState extends State<ContinueCard> {
                   const SizedBox(width: 12),
                   Expanded(
                     child: Text(
-                      'Continue · ${current.title}',
+                      'Continue · ${current.title}${where.isEmpty ? '' : ' · $where'}',
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
                       style: Theme.of(context).textTheme.bodyLarge,
                     ),
                   ),
-                  if (where.isNotEmpty) ...[
-                    const SizedBox(width: 8),
-                    Text(where, style: Theme.of(context).textTheme.bodyMedium),
-                  ],
                   PressScale(
                     child: IconButton(
                       onPressed: dismiss,

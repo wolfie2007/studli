@@ -1474,6 +1474,7 @@ Future<void> showTimetableReminders(
                         label: Text('$choice min'),
                         selected: lead == choice,
                         onSelected: (_) async {
+                          if (lead != choice) Haptics.select(context);
                           set(() => lead = choice);
                           await repo.setLeadMinutes(choice);
                           await syncTimetableReminders(store);

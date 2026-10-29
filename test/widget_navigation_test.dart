@@ -10,6 +10,7 @@ import 'package:study_library/features/timetable/timetable_pages.dart';
 import 'package:study_library/services/deep_link_router.dart';
 import 'package:study_library/ui/design.dart';
 import 'package:study_library/ui/note_editor.dart';
+import 'package:study_library/ui/search_page.dart';
 
 class _Shell {
   final LibraryStore store;
@@ -114,8 +115,8 @@ void main() {
 
   for (final target in {
     'library': 0,
-    'search': 1,
-    'favorites': 2,
+    'favorites': 1,
+    'tools': 2,
     'settings': 3,
   }.entries) {
     testWidgets('${target.key} widget clears stacked ordinary routes', (
@@ -138,6 +139,44 @@ void main() {
       expect(tester.takeException(), isNull);
     });
   }
+
+  testWidgets('legacy search link opens existing search above Library', (
+    tester,
+  ) async {
+    final shell = await _mount(tester);
+    shell.push(const Scaffold(body: Text('Old detail')));
+    await tester.pumpAndSettle();
+    await _follow(tester, shell, 'studli://app/search');
+    expect(shell.selectedTabs, [0]);
+    expect(find.byType(SearchPage), findsOneWidget);
+    expect(shell.navigator.currentState!.canPop(), isTrue);
+    await shell.navigator.currentState!.maybePop();
+    await tester.pumpAndSettle();
+    expect(find.text('Shell tab 0'), findsOneWidget);
+    expect(find.text('Old detail'), findsNothing);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets(
+    'guarded search link is consumed without hidden tab changes or replay',
+    (tester) async {
+      final shell = await _mount(tester);
+      shell.push(
+        PopScope<void>(
+          canPop: false,
+          child: const Scaffold(body: Text('Busy work')),
+        ),
+      );
+      await tester.pumpAndSettle();
+      await _follow(tester, shell, 'studli://app/search');
+      expect(shell.selectedTabs, isEmpty);
+      expect(find.byType(SearchPage), findsNothing);
+      shell.navigator.currentState!.pop();
+      await tester.pumpAndSettle();
+      expect(shell.tab, 3);
+      expect(find.byType(SearchPage), findsNothing);
+    },
+  );
 
   testWidgets('protected unfinished form vetoes once without changing tab', (
     tester,

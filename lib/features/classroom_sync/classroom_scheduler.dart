@@ -78,7 +78,12 @@ Future<bool> runClassroomBackgroundSync(
     }
     service =
         serviceFactory?.call(store, client) ??
-        ClassroomSyncService.google(store, client);
+        ClassroomSyncService.google(
+          store,
+          client,
+          authorizeConversion: () =>
+              authorizeOfficeConversion(session!, interactive: false),
+        );
     service.enableBackground(budget: budget, batchSize: batchSize);
     final remote = await service.listCourses();
     await service.repository.rememberCourses(remote);

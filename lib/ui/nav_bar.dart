@@ -229,8 +229,8 @@ class StudliSelectionActions {
 
 const _tabs = [
   (icon: AppIcons.library, active: AppIcons.libraryActive, label: 'Library'),
-  (icon: AppIcons.search, active: AppIcons.searchActive, label: 'Search'),
-  (icon: AppIcons.star, active: AppIcons.starFilled, label: 'Favorites'),
+  (icon: AppIcons.star, active: AppIcons.starFilled, label: 'Favourites'),
+  (icon: AppIcons.tools, active: AppIcons.toolsActive, label: 'Tools'),
   (icon: AppIcons.settings, active: AppIcons.settingsActive, label: 'Settings'),
 ];
 
@@ -463,7 +463,11 @@ class _StudliNavState extends State<StudliNav>
     if (!_drag && widget.progress == null) {
       alive = _pos.step(dt, _rest, Motion.smooth) || alive;
       _vIndex = _pos.velocity;
-    } else if (!_drag) {
+    } else if (_drag) {
+      // Movement events stop when the finger holds still; let the lens
+      // return to rest instead of preserving the last measured speed.
+      _vIndex *= math.exp(-dt * 16);
+    } else {
       final progress = widget.progress;
       _vIndex = progress is AnimationController && progress.isAnimating
           ? progress.velocity
@@ -789,7 +793,7 @@ class _StudliNavState extends State<StudliNav>
                   button: true,
                   selected: i == widget.selected,
                   label: _tabs[i].label,
-                  value: i == 1
+                  value: i == 0
                       ? widget.searchHasFailures
                             ? 'Some files need text extraction retry'
                             : widget.searchBadge
@@ -844,9 +848,9 @@ class _StudliNavState extends State<StudliNav>
   ]) {
     final f = (1 - (pos - i).abs()).clamp(0.0, 1.0);
     return Transform.scale(
-      scale: reduced ? 1.0 : 1 + .06 * f + pulse - .07 * sink,
+      scale: reduced ? 1.0 : 1 + .06 * f + pulse * f - .07 * sink,
       child: _NavBadge(
-        badge: i == 1 && (widget.searchBadge || widget.searchHasFailures),
+        badge: i == 0 && (widget.searchBadge || widget.searchHasFailures),
         error: widget.searchHasFailures,
         child: Stack(
           alignment: Alignment.center,
@@ -1019,7 +1023,13 @@ class _IndicatorPainter extends CustomPainter {
     // Concentric circular ends preserve at least the resting clearance even
     // while the lens changes height or reaches either travel boundary.
     final clearance = size.height / 2 - height / 2;
-    final width = math.min(baseWidth + extra, size.width - 2 * clearance);
+    // Beyond an end tab the outer boundary stays fixed, while the lens
+    // compresses inward to make the resistance visible.
+    final edgePull = logical < 0 ? -logical : math.max(0.0, logical - 3);
+    final width = math.min(
+      (baseWidth + extra) * (1 - .18 * (edgePull / .6).clamp(0.0, 1.0)),
+      size.width - 2 * clearance,
+    );
     final shift = d * extra * .42;
 
     // Never bleed past the frosted capsule's clipped edge (this is what made

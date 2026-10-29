@@ -1082,6 +1082,53 @@ class _ReaderPageState extends State<ReaderPage>
       controller: pdf,
       initialPageNumber: page.clamp(1, item.total > 0 ? item.total : 1000000),
       params: PdfViewerParams(
+        // pdfrx's default fling stops sooner than a normal Flutter scroll.
+        scrollPhysics: const ClampingScrollPhysics(),
+        viewerOverlayBuilder: (context, size, handleLinkTap) => [
+          if (!horizontalPages && total > 1)
+            PdfViewerScrollThumb(
+              controller: pdf,
+              orientation: ScrollbarOrientation.right,
+              thumbSize: const Size(40, 48),
+              margin: 4,
+              thumbBuilder: (context, size, number, controller) => Listener(
+                onPointerDown: (_) {
+                  pdfGestureEpoch++;
+                  viewport.stop();
+                  if (pdf.isReady) pdf.stopInteractiveViewerAnimation();
+                },
+                child: Semantics(
+                  label: 'Page ${number ?? page} of $total',
+                  onIncrease: () => goToPage((number ?? page) + 1),
+                  onDecrease: () => goToPage((number ?? page) - 1),
+                  child: Center(
+                    child: Container(
+                      width: 32,
+                      height: 40,
+                      alignment: Alignment.center,
+                      decoration: BoxDecoration(
+                        color: Theme.of(
+                          context,
+                        ).colorScheme.surfaceContainerHighest,
+                        borderRadius: BorderRadius.circular(16),
+                        border: Border.all(
+                          color: Theme.of(context).dividerColor,
+                        ),
+                      ),
+                      child: FittedBox(
+                        fit: BoxFit.scaleDown,
+                        child: Text(
+                          '${number ?? page}',
+                          maxLines: 1,
+                          style: Theme.of(context).textTheme.labelSmall,
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+            ),
+        ],
         onInteractionStart: pdfStart,
         onInteractionUpdate: pdfUpdate,
         onInteractionEnd: pdfEnd,

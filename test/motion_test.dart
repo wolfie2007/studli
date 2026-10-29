@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:study_library/ui/design.dart';
 
@@ -185,7 +186,7 @@ void main() {
       );
       await tester.pumpAndSettle();
       expect(key.currentState!.selected, 1);
-      expect(find.bySemanticsLabel('Search'), findsWidgets);
+      expect(find.bySemanticsLabel('Favourites'), findsWidgets);
       await tester.pumpWidget(const SizedBox.shrink());
     },
   );
@@ -423,6 +424,117 @@ void main() {
     expect(tester.takeException(), isNull);
     await tester.pumpWidget(const SizedBox.shrink());
   });
+  testWidgets('predictive back slides the current page right and cancels', (
+    tester,
+  ) async {
+    late MaterialPageRoute<void> route;
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: libraryTheme(Brightness.light),
+        home: Builder(
+          builder: (context) => Scaffold(
+            body: TextButton(
+              onPressed: () {
+                route = MaterialPageRoute<void>(
+                  builder: (_) => const Scaffold(
+                    body: Align(
+                      alignment: Alignment.topLeft,
+                      child: Text('Front page'),
+                    ),
+                  ),
+                );
+                Navigator.push(context, route);
+              },
+              child: const Text('Previous page'),
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.tap(find.text('Previous page'));
+    await tester.pumpAndSettle();
+    final before = tester.getTopLeft(find.text('Front page'));
+    route.handleStartBackGesture(progress: 1);
+    route.handleUpdateBackGestureProgress(progress: .6);
+    await tester.pump();
+    final during = tester.getTopLeft(find.text('Front page'));
+    expect(during.dx, greaterThan(before.dx + 10));
+    expect(during.dy, closeTo(before.dy, .1));
+    route.handleCancelBackGesture();
+    await tester.pumpAndSettle();
+    expect(
+      tester.getTopLeft(find.text('Front page')).dx,
+      closeTo(before.dx, .1),
+    );
+  });
+
+  testWidgets('Android back gesture tracks, cancels and commits', (
+    tester,
+  ) async {
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: libraryTheme(Brightness.light),
+        home: Builder(
+          builder: (context) => Scaffold(
+            body: TextButton(
+              onPressed: () => Navigator.push(
+                context,
+                MaterialPageRoute<void>(
+                  builder: (_) => const Scaffold(
+                    body: Align(
+                      alignment: Alignment.topLeft,
+                      child: Text('Front'),
+                    ),
+                  ),
+                ),
+              ),
+              child: const Text('Behind'),
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.tap(find.text('Behind'));
+    await tester.pumpAndSettle();
+    Future<void> event(String method, [Map<String, Object>? args]) async {
+      await tester.binding.defaultBinaryMessenger.handlePlatformMessage(
+        'flutter/backgesture',
+        const StandardMethodCodec().encodeMethodCall(MethodCall(method, args)),
+        (_) {},
+      );
+      await tester.pump();
+    }
+
+    final initial = tester.getTopLeft(find.text('Front'));
+    final start = <String, Object>{
+      'touchOffset': <double>[5, 300],
+      'progress': 0.0,
+      'swipeEdge': 0,
+    };
+    final update = <String, Object>{
+      'x': 100.0,
+      'y': 300.0,
+      'progress': 0.4,
+      'swipeEdge': 0,
+    };
+    await event('startBackGesture', start);
+    await event('updateBackGestureProgress', update);
+    expect(
+      tester.getTopLeft(find.text('Front')).dx,
+      greaterThan(initial.dx + 10),
+    );
+    expect(find.text('Behind'), findsOneWidget);
+    await event('cancelBackGesture');
+    await tester.pumpAndSettle();
+    expect(tester.getTopLeft(find.text('Front')).dx, closeTo(initial.dx, .1));
+    await event('startBackGesture', start);
+    await event('updateBackGestureProgress', update);
+    await event('commitBackGesture');
+    await tester.pumpAndSettle();
+    expect(find.text('Front'), findsNothing);
+    expect(find.text('Behind'), findsOneWidget);
+  });
+
   testWidgets(
     'predictive Back can repeatedly cancel then commit with the shared dock',
     (tester) async {

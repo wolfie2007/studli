@@ -85,7 +85,7 @@ void main() {
         Motion.reduced(tester.element(find.byKey(const ValueKey('nav-0')))),
         isTrue,
       );
-      await activate(find.bySemanticsLabel('Favorites'));
+      await activate(find.bySemanticsLabel('Favourites'));
       expect(find.text('No favorites yet.'), findsOneWidget);
       await SystemChrome.setPreferredOrientations([
         DeviceOrientation.landscapeLeft,

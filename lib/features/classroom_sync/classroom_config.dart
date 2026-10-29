@@ -24,6 +24,14 @@ class ClassroomConfig {
     'https://www.googleapis.com/auth/drive.readonly',
   ];
 
+  // Copying arbitrary teacher-owned files needs Drive authorization for the
+  // source, not just drive.file authorization for the new copy. Request this
+  // incrementally on the first Office save; ordinary sync keeps scopes above.
+  static const conversionScopes = <String>[
+    ...scopes,
+    'https://www.googleapis.com/auth/drive',
+  ];
+
   static const periodicTaskName = 'studliClassroomSync';
   static const periodicTaskUniqueName = 'studli.classroom.sync.periodic';
 }

@@ -9,6 +9,8 @@ import 'package:googleapis/classroom/v1.dart' as classroom;
 import 'package:googleapis/drive/v3.dart' as drive;
 import 'package:googleapis_auth/googleapis_auth.dart';
 import 'package:http/http.dart' as http;
+import 'package:flutter/foundation.dart';
+import 'package:uuid/uuid.dart';
 
 import 'classroom_config.dart';
 import 'classroom_models.dart';
@@ -33,18 +35,38 @@ abstract interface class IdentifiedClassroomSession {
   String? get accountEmail;
 }
 
+abstract interface class OfficeConversionSession {
+  Future<AuthClient?> conversionClient({required bool interactive});
+}
+
+Future<AuthClient> authorizeOfficeConversion(
+  ClassroomSession session, {
+  required bool interactive,
+}) async {
+  final client = session is OfficeConversionSession
+      ? await (session as OfficeConversionSession).conversionClient(
+          interactive: interactive,
+        )
+      : null;
+  if (client == null) {
+    throw const OfficeConversionConsentRequired();
+  }
+  return client;
+}
+
 /// Native authorization owns token renewal; each operation obtains a new client.
 /// The returned wrapper exclusively owns and closes its HTTP transport.
 class GoogleClassroomSession
     implements
         ClassroomSession,
         RenewingClassroomSession,
-        IdentifiedClassroomSession {
+        IdentifiedClassroomSession,
+        OfficeConversionSession {
   static bool _initialized = false;
   final GoogleSignIn signIn;
   final http.Client Function() transportFactory;
   GoogleSignInAccount? _account;
-  String? _accessToken;
+  final _accessTokens = <String>{};
   String? _boundId;
   String? _boundEmail;
   @override
@@ -52,8 +74,8 @@ class GoogleClassroomSession
   @override
   String? get accountEmail => _account?.email ?? _boundEmail;
 
-  AuthClient _ownedClient(String token) {
-    _accessToken = token;
+  AuthClient _ownedClient(String token, {List<String>? scopes}) {
+    _accessTokens.add(token);
     return authenticatedClient(
       transportFactory(),
       AccessCredentials(
@@ -65,7 +87,7 @@ class GoogleClassroomSession
           DateTime.now().toUtc().add(const Duration(hours: 1)),
         ),
         null,
-        ClassroomConfig.scopes,
+        scopes ?? ClassroomConfig.scopes,
       ),
       closeUnderlyingClient: true,
     );
@@ -73,13 +95,15 @@ class GoogleClassroomSession
 
   @override
   Future<void> invalidateAuthorization() async {
-    final token = _accessToken;
-    if (token != null) {
-      await native.GoogleSignInPlatform.instance.clearAuthorizationToken(
-        native.ClearAuthorizationTokenParams(accessToken: token),
-      );
-      _accessToken = null;
-    }
+    // Read-only and conversion clients can coexist with different tokens.
+    await Future.wait(
+      _accessTokens.toList().map((token) async {
+        await native.GoogleSignInPlatform.instance.clearAuthorizationToken(
+          native.ClearAuthorizationTokenParams(accessToken: token),
+        );
+        _accessTokens.remove(token);
+      }),
+    );
   }
 
   GoogleClassroomSession({
@@ -129,7 +153,16 @@ class GoogleClassroomSession
   }
 
   @override
-  Future<AuthClient?> silentClient() async {
+  Future<AuthClient?> silentClient() => _boundClient(ClassroomConfig.scopes);
+
+  @override
+  Future<AuthClient?> conversionClient({required bool interactive}) =>
+      _boundClient(ClassroomConfig.conversionScopes, interactive: interactive);
+
+  Future<AuthClient?> _boundClient(
+    List<String> scopes, {
+    bool interactive = false,
+  }) async {
     await initialize();
     // Authorization for an explicitly bound account works without an Activity.
     // Never invoke CredentialManager authentication from a headless worker.
@@ -140,14 +173,17 @@ class GoogleClassroomSession
           .clientAuthorizationTokensForScopes(
             native.ClientAuthorizationTokensForScopesParameters(
               request: native.AuthorizationRequestDetails(
-                scopes: ClassroomConfig.scopes,
+                scopes: scopes,
                 userId: accountId,
                 email: accountEmail,
-                promptIfUnauthorized: false,
+                promptIfUnauthorized: interactive,
               ),
             ),
           );
     } on GoogleSignInException catch (error) {
+      if (error.code == GoogleSignInExceptionCode.canceled) {
+        throw const SyncCanceled();
+      }
       if (error.code == GoogleSignInExceptionCode.uiUnavailable ||
           error.code == GoogleSignInExceptionCode.userMismatch) {
         return null; // New scopes need explicit foreground consent.
@@ -155,7 +191,7 @@ class GoogleClassroomSession
       rethrow;
     }
     if (authorization == null) return null;
-    final client = _ownedClient(authorization.accessToken);
+    final client = _ownedClient(authorization.accessToken, scopes: scopes);
     try {
       final profile = await _request(
         () => classroom.ClassroomApi(
@@ -197,7 +233,7 @@ class GoogleClassroomSession
       await signIn.disconnect();
     }
     _account = null;
-    _accessToken = null;
+    _accessTokens.clear();
     _boundId = null;
     _boundEmail = null;
   }
@@ -553,9 +589,15 @@ class GoogleClassroomGateway
 class GoogleDriveGateway implements DriveGateway, CancelableDriveGateway {
   final AuthClient client;
   final drive.DriveApi api;
-  GoogleDriveGateway(this.client) : api = drive.DriveApi(client);
+  final Future<AuthClient> Function()? authorizeConversion;
+  Future<AuthClient>? _conversionClient;
+  GoogleDriveGateway(this.client, {this.authorizeConversion})
+    : api = drive.DriveApi(client);
   final _aborts = <Completer<void>>{};
+  Future<void>? _conversionCleanup;
+  static const _conversionMarker = 'studliOfficeConversion';
   void Function(RemoteAttachment, int)? onProgress;
+  Future<void> Function()? validateConversion;
   @override
   void cancel() {
     for (final abort in _aborts.toList()) {
@@ -571,7 +613,7 @@ class GoogleDriveGateway implements DriveGateway, CancelableDriveGateway {
                 attachment.remoteFileId,
                 supportsAllDrives: true,
                 $fields:
-                    'id,name,mimeType,size,md5Checksum,modifiedTime,capabilities(canDownload)',
+                    'id,name,mimeType,size,md5Checksum,modifiedTime,capabilities(canDownload,canCopy)',
               )
               as drive.File,
     );
@@ -581,8 +623,128 @@ class GoogleDriveGateway implements DriveGateway, CancelableDriveGateway {
       modifiedTime: metadata.modifiedTime ?? attachment.modifiedTime,
       md5Checksum: metadata.md5Checksum,
       size: int.tryParse(metadata.size ?? ''),
-      downloadable: metadata.capabilities?.canDownload != false,
+      downloadable:
+          metadata.capabilities?.canDownload != false &&
+          (attachment
+                  .withMetadata(
+                    title: metadata.name ?? attachment.title,
+                    mimeType: metadata.mimeType ?? '',
+                  )
+                  .isOfficeDocument
+              ? metadata.capabilities?.canCopy != false
+              : true),
     );
+  }
+
+  /// A tagged copy is created in My Drive, never alongside the teacher's file.
+  /// v3 converts on copy when the body specifies the target Google MIME type.
+  /// https://developers.google.com/workspace/drive/api/guides/v2-to-v3-reference
+  Future<drive.File> _copyOffice(
+    RemoteAttachment attachment,
+    drive.DriveApi conversionApi,
+    Completer<void> abort,
+  ) async {
+    await (_conversionCleanup ??= _cleanAbandonedConversions(
+      conversionApi,
+      abort,
+    ));
+    await validateConversion?.call();
+    if (abort.isCompleted) throw const SyncCanceled();
+    final nonce = const Uuid().v4();
+    return _request(
+      () => conversionApi.files.copy(
+        drive.File(
+          name: 'Studli conversion $nonce',
+          mimeType: attachment.officeImportMimeType,
+          parents: ['root'],
+          appProperties: {
+            _conversionMarker: 'v1',
+            'studliConversionSource': attachment.remoteFileId,
+            'studliConversionNonce': nonce,
+          },
+        ),
+        attachment.remoteFileId,
+        ignoreDefaultVisibility: true,
+        supportsAllDrives: true,
+        $fields: 'id,mimeType',
+      ),
+    );
+  }
+
+  Future<void> _deleteConversion(
+    String id,
+    drive.DriveApi conversionApi,
+  ) async {
+    try {
+      await _request(() => conversionApi.files.delete(id));
+    } catch (_) {
+      // The private marker is written atomically with the copy, so a later
+      // session can recover even after process death or a lost copy response.
+      debugPrint('Studli conversion cleanup deferred.');
+    }
+  }
+
+  Future<void> _cleanAbandonedConversions(
+    drive.DriveApi conversionApi,
+    Completer<void> abort,
+  ) async {
+    final cutoff = DateTime.now().toUtc().subtract(const Duration(days: 1));
+    try {
+      String? page;
+      var pages = 0;
+      do {
+        if (abort.isCompleted) return;
+        final result = await _request(
+          () => conversionApi.files.list(
+            q:
+                "trashed=false and 'me' in owners and createdTime < '${cutoff.toIso8601String()}' "
+                "and appProperties has { key='$_conversionMarker' and value='v1' }",
+            pageSize: 20,
+            pageToken: page,
+            $fields:
+                'nextPageToken,files(id,name,mimeType,createdTime,ownedByMe,appProperties)',
+          ),
+        );
+        for (final file in result.files ?? <drive.File>[]) {
+          if (abort.isCompleted) return;
+          final properties = file.appProperties ?? <String, String>{};
+          final source = properties['studliConversionSource'];
+          final nonce = properties['studliConversionNonce'];
+          if (file.id != null &&
+              source != null &&
+              file.id != source &&
+              nonce != null &&
+              file.name == 'Studli conversion $nonce' &&
+              properties[_conversionMarker] == 'v1' &&
+              file.createdTime != null &&
+              file.createdTime!.isBefore(cutoff) &&
+              file.ownedByMe == true &&
+              const {
+                'application/vnd.google-apps.document',
+                'application/vnd.google-apps.presentation',
+              }.contains(file.mimeType)) {
+            await _deleteConversion(file.id!, conversionApi);
+          }
+        }
+        page = result.nextPageToken;
+      } while (page != null && ++pages < 2);
+    } catch (_) {
+      // Cleanup must not prevent saving this file; tagged copies remain
+      // discoverable next session. Recent copies may belong to another worker.
+      debugPrint('Studli abandoned conversion cleanup deferred.');
+    }
+  }
+
+  Future<void> close() async {
+    cancel();
+    final pending = _conversionClient;
+    if (pending == null) return;
+    try {
+      final owned = await pending;
+      if (!identical(owned, client)) owned.close();
+    } catch (_) {
+      /* An authorization failure created no owned client. */
+    }
   }
 
   @override
@@ -591,22 +753,48 @@ class GoogleDriveGateway implements DriveGateway, CancelableDriveGateway {
     String destinationPath,
   ) async {
     if (attachment.exceedsSizeLimit) throw const SyncFileTooLarge();
-    final uri = attachment.isGoogleDocument
-        ? Uri.https(
-            'www.googleapis.com',
-            '/drive/v3/files/${Uri.encodeComponent(attachment.remoteFileId)}/export',
-            {'mimeType': 'application/pdf'},
-          )
-        : Uri.https(
-            'www.googleapis.com',
-            '/drive/v3/files/${Uri.encodeComponent(attachment.remoteFileId)}',
-            {'alt': 'media', 'supportsAllDrives': 'true'},
-          );
     final abort = Completer<void>();
     _aborts.add(abort);
+    String? convertedId;
+    var transferClient = client;
+    var conversionApi = api;
     try {
+      var exportId = attachment.remoteFileId;
+      if (attachment.isOfficeDocument) {
+        final authorize = authorizeConversion;
+        if (authorize != null) {
+          transferClient = await (_conversionClient ??= authorize());
+          if (abort.isCompleted) throw const SyncCanceled();
+          conversionApi = drive.DriveApi(transferClient);
+        }
+        final converted = await _copyOffice(attachment, conversionApi, abort);
+        if (converted.id == null || converted.id == attachment.remoteFileId) {
+          throw const FormatException(
+            'Google could not create a PDF copy. Try saving again.',
+          );
+        }
+        convertedId = converted.id;
+        if (converted.mimeType != attachment.officeImportMimeType) {
+          throw const FormatException(
+            'Google could not convert this file. Open the original in Drive.',
+          );
+        }
+        exportId = convertedId!;
+      }
+      if (abort.isCompleted) throw const SyncCanceled();
+      final uri = attachment.exportsPdf
+          ? Uri.https(
+              'www.googleapis.com',
+              '/drive/v3/files/${Uri.encodeComponent(exportId)}/export',
+              {'mimeType': 'application/pdf'},
+            )
+          : Uri.https(
+              'www.googleapis.com',
+              '/drive/v3/files/${Uri.encodeComponent(attachment.remoteFileId)}',
+              {'alt': 'media', 'supportsAllDrives': 'true'},
+            );
       final response = await _request(
-        () => client.send(
+        () => transferClient.send(
           http.AbortableRequest('GET', uri, abortTrigger: abort.future),
         ),
       );
@@ -642,6 +830,9 @@ class GoogleDriveGateway implements DriveGateway, CancelableDriveGateway {
     } finally {
       if (!abort.isCompleted) abort.complete();
       _aborts.remove(abort);
+      if (convertedId != null) {
+        await _deleteConversion(convertedId, conversionApi);
+      }
     }
   }
 }

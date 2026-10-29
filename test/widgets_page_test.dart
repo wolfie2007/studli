@@ -1,6 +1,7 @@
 import 'dart:io';
 
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:sqflite_common_ffi/sqflite_ffi.dart';
 import 'package:study_library/core/library_store.dart';
@@ -147,8 +148,50 @@ void main() {
     ]) {
       expect(find.text(name), findsOneWidget);
     }
+    expect(find.text('Add'), findsNWidgets(5));
+  });
+
+  testWidgets('each widget requests its matching provider', (tester) async {
+    const channel = MethodChannel('study_library/platform');
+    final calls = <String>[];
+    TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+        .setMockMethodCallHandler(channel, (call) async {
+          expect(call.method, 'pinWidget');
+          calls.add(call.arguments['widget'] as String);
+          return true;
+        });
+    addTearDown(
+      () => TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+          .setMockMethodCallHandler(channel, null),
+    );
+    await tester.pumpWidget(const MaterialApp(home: WidgetsPage()));
+    for (final name in [
+      'Exam countdown',
+      'Next class',
+      'Continue reading',
+      'Search & quick add',
+      'Favorites shelf',
+    ]) {
+      await tester.ensureVisible(find.text(name));
+      await tester.tap(find.text(name));
+      await tester.pump();
+    }
+    expect(calls, ['exam', 'class', 'reading', 'search', 'favorites']);
+  });
+
+  testWidgets('shows a fallback when pinning is unavailable', (tester) async {
+    const channel = MethodChannel('study_library/platform');
+    TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+        .setMockMethodCallHandler(channel, (_) async => false);
+    addTearDown(
+      () => TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+          .setMockMethodCallHandler(channel, null),
+    );
+    await tester.pumpWidget(const MaterialApp(home: WidgetsPage()));
+    await tester.tap(find.text('Exam countdown'));
+    await tester.pump();
     expect(
-      find.text('Long-press your home screen, then choose Widgets.'),
+      find.textContaining('Could not open the add prompt'),
       findsOneWidget,
     );
   });

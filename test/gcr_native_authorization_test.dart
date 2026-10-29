@@ -9,6 +9,15 @@ class NativeAuthorization extends GoogleSignInPlatform {
   final requests = <AuthorizationRequestDetails>[];
   int authenticationCalls = 0, disconnectCalls = 0;
   bool consentRequired = false;
+  bool distinctTokens = false;
+  final clearedTokens = <String>[];
+  @override
+  Future<void> clearAuthorizationToken(
+    ClearAuthorizationTokenParams params,
+  ) async {
+    clearedTokens.add(params.accessToken);
+  }
+
   @override
   Future<void> init(InitParameters params) async {}
   @override
@@ -41,7 +50,15 @@ class NativeAuthorization extends GoogleSignInPlatform {
         code: GoogleSignInExceptionCode.uiUnavailable,
       );
     }
-    return const ClientAuthorizationTokenData(accessToken: 'fixture-token');
+    return ClientAuthorizationTokenData(
+      accessToken: distinctTokens
+          ? params.request.scopes.contains(
+                  'https://www.googleapis.com/auth/drive',
+                )
+                ? 'conversion-token'
+                : 'base-token'
+          : 'fixture-token',
+    );
   }
 
   @override
@@ -89,6 +106,10 @@ void main() {
       expect(platform.requests.single.promptIfUnauthorized, isFalse);
       expect(
         platform.requests.single.scopes,
+        isNot(contains('https://www.googleapis.com/auth/drive')),
+      );
+      expect(
+        platform.requests.single.scopes,
         contains('https://www.googleapis.com/auth/classroom.topics.readonly'),
       );
       expect(platform.requests.single.userId, 'owner');
@@ -110,12 +131,78 @@ void main() {
     },
   );
   test(
+    'Office save requests broader scope only through bound foreground consent',
+    () async {
+      final session = GoogleClassroomSession(
+        accountId: 'owner',
+        accountEmail: 'student@example.edu',
+        transportFactory: () => MockClient(
+          (_) async => http.Response(
+            '{"id":"owner"}',
+            200,
+            headers: {'content-type': 'application/json'},
+          ),
+        ),
+      );
+      final client = await session.conversionClient(interactive: true);
+      expect(platform.authenticationCalls, 0);
+      expect(platform.requests.single.promptIfUnauthorized, true);
+      expect(platform.requests.single.userId, 'owner');
+      expect(platform.requests.single.email, 'student@example.edu');
+      expect(
+        platform.requests.single.scopes,
+        contains('https://www.googleapis.com/auth/drive'),
+      );
+      client!.close();
+    },
+  );
+  test('Office background authorization never opens consent UI', () async {
+    platform.consentRequired = true;
+    final session = GoogleClassroomSession(
+      accountId: 'owner',
+      accountEmail: 'student@example.edu',
+    );
+    expect(await session.conversionClient(interactive: false), isNull);
+    expect(platform.requests.single.promptIfUnauthorized, false);
+    expect(
+      platform.requests.single.scopes,
+      contains('https://www.googleapis.com/auth/drive'),
+    );
+    expect(platform.authenticationCalls, 0);
+  });
+  test(
     'unknown legacy ownership never chooses an arbitrary background account',
     () async {
       final session = GoogleClassroomSession();
       expect(await session.silentClient(), isNull);
       expect(platform.authenticationCalls, 0);
       expect(platform.requests, isEmpty);
+    },
+  );
+  test(
+    'a token failure invalidates both read-only and conversion credentials',
+    () async {
+      platform.distinctTokens = true;
+      final session = GoogleClassroomSession(
+        accountId: 'owner',
+        accountEmail: 'student@example.edu',
+        transportFactory: () => MockClient(
+          (_) async => http.Response(
+            '{"id":"owner"}',
+            200,
+            headers: {'content-type': 'application/json'},
+          ),
+        ),
+      );
+      final base = await session.silentClient();
+      final conversion = await session.conversionClient(interactive: true);
+      await session.invalidateAuthorization();
+      expect(
+        platform.clearedTokens,
+        unorderedEquals(['base-token', 'conversion-token']),
+      );
+      base!.close();
+      conversion!.close();
     },
   );
   test(

@@ -753,7 +753,12 @@ class SearchPageState extends State<SearchPage> with WidgetsBindingObserver {
             ),
           ),
       ],
-      SizedBox(height: listBottomPadding(context)),
+      SizedBox(
+        height: listBottomPadding(
+          context,
+          chrome: widget.childRoute ? 24 : 100,
+        ),
+      ),
     ];
     final body = ListView.builder(
       controller: widget.scrollController,
@@ -767,7 +772,7 @@ class SearchPageState extends State<SearchPage> with WidgetsBindingObserver {
             appBar: AppBar(
               leading: SketchButton(
                 Sketch.back,
-                label: 'Back to subject',
+                label: 'Back',
                 onPressed: () => Navigator.pop(context),
               ),
               title: const Text('Search'),

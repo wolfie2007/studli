@@ -1,0 +1,15 @@
+name: studli_runtime
+description: Studli application-context Android bridge for every Flutter engine.
+version: 1.0.0
+publish_to: none
+environment:
+  sdk: '>=3.10.0 <4.0.0'
+dependencies:
+  flutter:
+    sdk: flutter
+flutter:
+  plugin:
+    platforms:
+      android:
+        package: app.studli.runtime
+        pluginClass: StudliRuntimePlugin

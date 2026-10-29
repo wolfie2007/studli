@@ -270,7 +270,12 @@ class ClassroomSyncController extends ChangeNotifier {
     if (client == null) return;
     _service =
         serviceFactory?.call(store, client) ??
-        ClassroomSyncService.google(store, client);
+        ClassroomSyncService.google(
+          store,
+          client,
+          authorizeConversion: () =>
+              authorizeOfficeConversion(session, interactive: true),
+        );
     _progressSubscription?.cancel();
     _progressSubscription = _service!.progress.listen((value) {
       progress = value;

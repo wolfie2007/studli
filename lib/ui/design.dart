@@ -1,5 +1,6 @@
 import 'dart:math' as math;
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'dart:io';
 import 'package:flutter_svg/flutter_svg.dart';
 import 'package:google_sign_in/google_sign_in.dart';
@@ -313,18 +314,14 @@ ThemeData libraryTheme(Brightness brightness) {
   );
 }
 
-class StudliPageTransitions extends PredictiveBackPageTransitionsBuilder {
-  /// The fallback (non-gesture) transition is Android U's fade-forwards. Its
-  /// default background paints an opaque [ColoredBox] behind the outgoing page
-  /// for the length of a push, which both hides that page's ink and trips
-  /// Flutter's ListTile background assertion. Studli pages already own an
-  /// opaque paper surface, so a transparent fallback keeps the calm cross-fade
-  /// without the extra sheet. Predictive back gestures are unaffected.
-  const StudliPageTransitions() : super(fallbackColor: Colors.transparent);
+class StudliPageTransitions extends PageTransitionsBuilder {
+  const StudliPageTransitions();
+
   @override
   Duration get transitionDuration => Motion.spatial;
   @override
   Duration get reverseTransitionDuration => Motion.base;
+
   @override
   Widget buildTransitions<T>(
     PageRoute<T> route,
@@ -339,14 +336,110 @@ class StudliPageTransitions extends PredictiveBackPageTransitionsBuilder {
         child: child,
       );
     }
-    return super.buildTransitions(
-      route,
-      context,
-      animation,
-      secondaryAnimation,
-      child,
+    return _StudliBackTransition(
+      route: route,
+      animation: animation,
+      secondaryAnimation: secondaryAnimation,
+      child: child,
     );
   }
+}
+
+class _StudliBackTransition extends StatefulWidget {
+  const _StudliBackTransition({
+    required this.route,
+    required this.animation,
+    required this.secondaryAnimation,
+    required this.child,
+  });
+  final PageRoute<dynamic> route;
+  final Animation<double> animation;
+  final Animation<double> secondaryAnimation;
+  final Widget child;
+
+  @override
+  State<_StudliBackTransition> createState() => _StudliBackTransitionState();
+}
+
+class _StudliBackTransitionState extends State<_StudliBackTransition>
+    with WidgetsBindingObserver {
+  bool _interactive = false;
+
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addObserver(this);
+    widget.animation.addStatusListener(_settled);
+  }
+
+  void _settled(AnimationStatus status) {
+    if (_interactive &&
+        (status == AnimationStatus.completed ||
+            status == AnimationStatus.dismissed)) {
+      if (mounted) setState(() => _interactive = false);
+    }
+  }
+
+  @override
+  void didUpdateWidget(_StudliBackTransition oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.animation != widget.animation) {
+      oldWidget.animation.removeStatusListener(_settled);
+      widget.animation.addStatusListener(_settled);
+    }
+  }
+
+  @override
+  bool handleStartBackGesture(PredictiveBackEvent event) {
+    if (event.isButtonEvent ||
+        !widget.route.isCurrent ||
+        !widget.route.popGestureEnabled) {
+      return false;
+    }
+    setState(() => _interactive = true);
+    widget.route.handleStartBackGesture(progress: 1 - event.progress);
+    return true;
+  }
+
+  @override
+  void handleUpdateBackGestureProgress(PredictiveBackEvent event) => widget
+      .route
+      .handleUpdateBackGestureProgress(progress: 1 - event.progress);
+
+  @override
+  void handleCancelBackGesture() => widget.route.handleCancelBackGesture();
+
+  @override
+  void handleCommitBackGesture() => widget.route.handleCommitBackGesture();
+
+  @override
+  void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    widget.animation.removeStatusListener(_settled);
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) => AnimatedBuilder(
+    animation: widget.animation,
+    builder: (context, _) {
+      if (_interactive || widget.route.popGestureInProgress) {
+        return FractionalTranslation(
+          translation: Offset((1 - widget.animation.value).clamp(0.0, 1.0), 0),
+          child: widget.child,
+        );
+      }
+      return const FadeForwardsPageTransitionsBuilder(
+        backgroundColor: Colors.transparent,
+      ).buildTransitions(
+        widget.route,
+        context,
+        widget.animation,
+        widget.secondaryAnimation,
+        widget.child,
+      );
+    },
+  );
 }
 
 Duration motionTime(

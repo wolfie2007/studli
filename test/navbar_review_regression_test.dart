@@ -409,12 +409,12 @@ void main() {
     await tester.pumpWidget(const SizedBox.shrink());
   });
 
-  testWidgets('search failures are announced and use the attention dot', (
+  testWidgets('Library announces search failures and uses the attention dot', (
     tester,
   ) async {
     final semantics = tester.ensureSemantics();
     await mount(tester, searchHasFailures: true);
-    final search = find.bySemanticsLabel('Search');
+    final search = find.bySemanticsLabel('Library');
     expect(search, findsWidgets);
     expect(
       tester.getSemantics(search.first).value,

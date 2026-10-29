@@ -137,12 +137,63 @@ Future<bool> _confirm(
     ) ==
     true;
 
+ThemeData _classroomTheme(BuildContext context) {
+  final theme = Theme.of(context);
+  const compact = EdgeInsets.symmetric(horizontal: 14, vertical: 8);
+  const shape = RoundedRectangleBorder(
+    borderRadius: BorderRadius.all(Radius.circular(12)),
+  );
+  return theme.copyWith(
+    filledButtonTheme: FilledButtonThemeData(
+      style: (theme.filledButtonTheme.style ?? const ButtonStyle()).copyWith(
+        minimumSize: const WidgetStatePropertyAll(Size(48, 48)),
+        padding: const WidgetStatePropertyAll(compact),
+        shape: const WidgetStatePropertyAll(shape),
+      ),
+    ),
+    outlinedButtonTheme: OutlinedButtonThemeData(
+      style: (theme.outlinedButtonTheme.style ?? const ButtonStyle()).copyWith(
+        minimumSize: const WidgetStatePropertyAll(Size(48, 48)),
+        padding: const WidgetStatePropertyAll(compact),
+        shape: const WidgetStatePropertyAll(shape),
+      ),
+    ),
+    textButtonTheme: TextButtonThemeData(
+      style: (theme.textButtonTheme.style ?? const ButtonStyle()).copyWith(
+        padding: const WidgetStatePropertyAll(compact),
+      ),
+    ),
+  );
+}
+
+class _ClassroomScaffold extends StatelessWidget {
+  const _ClassroomScaffold({
+    this.appBar,
+    required this.body,
+    this.bottomNavigationBar,
+  });
+  final PreferredSizeWidget? appBar;
+  final Widget body;
+  final Widget? bottomNavigationBar;
+  @override
+  Widget build(BuildContext context) => Theme(
+    data: _classroomTheme(context),
+    child: Scaffold(
+      appBar: appBar,
+      body: body,
+      bottomNavigationBar: bottomNavigationBar,
+    ),
+  );
+}
+
 class _Actions extends StatelessWidget {
   final List<Widget> children;
   const _Actions({required this.children});
   @override
-  Widget build(BuildContext context) =>
-      Wrap(spacing: 8, runSpacing: 8, children: children);
+  Widget build(BuildContext context) => Theme(
+    data: _classroomTheme(context),
+    child: Wrap(spacing: 8, runSpacing: 8, children: children),
+  );
 }
 
 class _Notice extends StatelessWidget {
@@ -257,7 +308,7 @@ class _ClassroomSyncPageState extends State<ClassroomSyncPage>
   @override
   Widget build(BuildContext context) => AnimatedBuilder(
     animation: controller,
-    builder: (context, _) => Scaffold(
+    builder: (context, _) => _ClassroomScaffold(
       appBar: AppBar(
         title: const Text('Google Classroom'),
         actions: [
@@ -507,11 +558,44 @@ class _JobNotice extends StatelessWidget {
     final course = controller.courses
         .where((c) => c.course.id == progress.courseId)
         .firstOrNull;
-    return _Notice(
-      '${course?.course.name ?? 'Classroom'}\n${controller.phase == ClassroomSyncPhase.syncing ? 'Saving ${progress.completed} of ${progress.total}' : 'Checking material…'}${progress.currentTitle == null ? '' : '\n${progress.currentTitle}'}${progress.bytes > 0 ? ' · ${_bytes(progress.bytes)}' : ''}',
-      action: Column(
+    final colors = Theme.of(context).colorScheme;
+    final phaseLabel = controller.phase == ClassroomSyncPhase.syncing
+        ? 'Saving ${progress.completed} of ${progress.total}'
+        : 'Checking material…';
+    return Container(
+      width: double.infinity,
+      margin: const EdgeInsets.symmetric(vertical: 8),
+      padding: const EdgeInsets.all(16),
+      decoration: BoxDecoration(
+        color: colors.surfaceContainerLow,
+        borderRadius: BorderRadius.circular(16),
+      ),
+      child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
+          Text(
+            course?.course.name ?? 'Classroom',
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: TextStyle(color: colors.onSurfaceVariant),
+          ),
+          const SizedBox(height: 4),
+          Text(phaseLabel, style: TextStyle(color: colors.onSurface)),
+          const SizedBox(height: 4),
+          Text(
+            progress.currentTitle ?? '',
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: TextStyle(color: colors.onSurfaceVariant),
+          ),
+          if (progress.bytes > 0) ...[
+            const SizedBox(height: 4),
+            Text(
+              _bytes(progress.bytes),
+              style: TextStyle(color: colors.onSurfaceVariant),
+            ),
+          ],
+          const SizedBox(height: 8),
           const LinearProgressIndicator(),
           PressScale(
             child: TextButton(
@@ -578,7 +662,7 @@ class _CourseSelectionState extends State<_CourseSelection> {
                 ).contains(normalize(query)),
           )
           .toList();
-      return Scaffold(
+      return _ClassroomScaffold(
         appBar: AppBar(title: const Text('Choose courses')),
         bottomNavigationBar: _BottomAction(
           label: 'Continue · ${selected.length} courses',
@@ -758,7 +842,7 @@ class _ReviewPageState extends State<_ReviewPage> {
           !loading &&
           plans.length == widget.courseIds.length &&
           c.error == null;
-      return Scaffold(
+      return _ClassroomScaffold(
         appBar: AppBar(title: const Text('Review files')),
         bottomNavigationBar: _BottomAction(
           label: finished
@@ -832,7 +916,9 @@ class _ReviewPageState extends State<_ReviewPage> {
             ],
             if (!finished) ...[
               Text(
-                '${bytes == 0 && unknown > 0 ? 'Saved size is not known yet for $unknown ${unknown == 1 ? 'file' : 'files'}' : 'About ${_bytes(bytes)}${unknown > 0 ? ', plus $unknown ${unknown == 1 ? 'file' : 'files'} with unknown saved size' : ''}'}. Google Docs and Slides arrive as PDFs.',
+                bytes == 0 && unknown > 0
+                    ? '$unknown ${unknown == 1 ? 'file size' : 'file sizes'} unknown'
+                    : 'About ${_bytes(bytes)}${unknown > 0 ? ' · $unknown unknown' : ''}',
               ),
               const SizedBox(height: 8),
               const Text('Uses your current connection. Saved files are kept.'),
@@ -898,7 +984,9 @@ class _ReviewPageState extends State<_ReviewPage> {
                           contentPadding: EdgeInsets.zero,
                           title: Text(item.title),
                           subtitle: Text(
-                            '${item.sourceKind} · ${item.isGoogleDocument || item.size == null ? 'Saved size unknown' : _bytes(item.size!)}',
+                            item.exportsPdf
+                                ? 'PDF'
+                                : '${item.sourceKind} · ${item.size == null ? 'Saved size unknown' : _bytes(item.size!)}',
                           ),
                         ),
                       for (final item in [
@@ -1049,7 +1137,7 @@ class _CoursePageState extends State<_CoursePage> {
     await Navigator.push(
       context,
       MaterialPageRoute(
-        builder: (_) => Scaffold(
+        builder: (_) => _ClassroomScaffold(
           body: SafeArea(
             child: MaterialsList(
               store: c.store,
@@ -1076,7 +1164,7 @@ class _CoursePageState extends State<_CoursePage> {
           .where((course) => course.course.id == widget.courseId)
           .firstOrNull;
       if (course == null) {
-        return Scaffold(
+        return _ClassroomScaffold(
           appBar: AppBar(title: const Text('Course')),
           body: const Center(
             child: Text('This account no longer has this course.'),
@@ -1093,7 +1181,7 @@ class _CoursePageState extends State<_CoursePage> {
                 ).contains(normalize(query)),
           )
           .toList();
-      return Scaffold(
+      return _ClassroomScaffold(
         appBar: AppBar(
           title: Text(course.course.name),
           actions: [
@@ -1559,7 +1647,7 @@ class _ClassroomSyncDetailsPageState extends State<ClassroomSyncDetailsPage> {
                 filter == 'Needs you' && _needsAttention(r),
           )
           .toList();
-      return Scaffold(
+      return _ClassroomScaffold(
         appBar: AppBar(title: const Text('Classroom activity')),
         body: ListView(
           padding: const EdgeInsets.all(24),
@@ -1601,7 +1689,7 @@ class _AccountPage extends StatelessWidget {
   @override
   Widget build(BuildContext context) => AnimatedBuilder(
     animation: controller,
-    builder: (context, _) => Scaffold(
+    builder: (context, _) => _ClassroomScaffold(
       appBar: AppBar(title: const Text('Google account')),
       body: ListView(
         padding: const EdgeInsets.all(24),
@@ -1686,26 +1774,19 @@ class ClassroomLibraryShortcut extends StatelessWidget {
     required this.store,
     required this.indexer,
   });
+
   @override
   Widget build(BuildContext context) =>
       store.settings['classroomConnected'] != true
       ? const SizedBox.shrink()
-      : Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 24),
-          child: Align(
-            alignment: Alignment.centerLeft,
-            child: PressScale(
-              child: TextButton.icon(
-                icon: const SketchIcon(Sketch.classroom, size: 20),
-                label: const Text('Classroom'),
-                onPressed: () => Navigator.push(
-                  context,
-                  MaterialPageRoute(
-                    builder: (_) =>
-                        ClassroomSyncPage(store: store, indexer: indexer),
-                  ),
-                ),
-              ),
+      : SketchButton(
+          Sketch.classroom,
+          label: 'Google Classroom',
+          size: 20,
+          onPressed: () => Navigator.push(
+            context,
+            MaterialPageRoute(
+              builder: (_) => ClassroomSyncPage(store: store, indexer: indexer),
             ),
           ),
         );

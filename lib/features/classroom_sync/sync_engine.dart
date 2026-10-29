@@ -67,7 +67,8 @@ class ClassroomDiffEngine {
         unsupported.add(item);
       } else if (!item.downloadable || item.exceedsSizeLimit) {
         unavailable.add(item);
-      } else if (item.md5Checksum != null &&
+      } else if (!item.exportsPdf &&
+          item.md5Checksum != null &&
           localDocumentsByMd5.containsKey(item.md5Checksum)) {
         duplicates[item.remoteFileId] = ContentDuplicate(
           item,

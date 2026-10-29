@@ -33,6 +33,7 @@ class MainActivity : FlutterActivity() {
     private var firstFlutterFrame = false
     private var launchSplash: android.window.SplashScreenView? = null
     private var motionChannel: MethodChannel? = null
+    private var interactionSounds: InteractionSounds? = null
     private var powerRegistered = false
     private val powerReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context?, intent: Intent?) {
@@ -43,6 +44,8 @@ class MainActivity : FlutterActivity() {
     private var channel: MethodChannel? = null
     private var pending: MethodChannel.Result? = null
     private var saveSource: File? = null
+    private var scanReply: MethodChannel.Result? = null
+    private var scanActive = false
     private var backupPicker = false
     private var notificationReply: MethodChannel.Result? = null
     private val preferences by lazy { getSharedPreferences("incoming", MODE_PRIVATE) }
@@ -82,6 +85,7 @@ class MainActivity : FlutterActivity() {
         // its matching paper until Flutter has actually submitted its frame.
         applyLaunchBackground()
         backupPicker = savedInstanceState?.getBoolean("studliBackupPicker") ?: false
+        scanActive = savedInstanceState?.getBoolean("studliScanActive") ?: false
         saveSource = savedInstanceState?.getString("studliSaveSource")?.let { path ->
             try { internalFile(path) } catch (_: Exception) { null }
         }
@@ -125,6 +129,7 @@ class MainActivity : FlutterActivity() {
 
     override fun onSaveInstanceState(outState: Bundle) {
         outState.putBoolean("studliBackupPicker", backupPicker)
+        outState.putBoolean("studliScanActive", scanActive)
         saveSource?.let { outState.putString("studliSaveSource", it.path) }
         super.onSaveInstanceState(outState)
     }
@@ -141,6 +146,8 @@ class MainActivity : FlutterActivity() {
         // Finish queued copies/saves, then release this Activity's worker.
         if (powerRegistered) unregisterReceiver(powerReceiver)
         powerRegistered = false
+        interactionSounds?.release()
+        interactionSounds = null
         worker.shutdown()
         super.onDestroy()
     }
@@ -166,6 +173,124 @@ class MainActivity : FlutterActivity() {
         channel = MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "study_library/platform")
         channel!!.setMethodCallHandler { call, result ->
             when (call.method) {
+                "prepareInteractionSounds", "playInteractionSound" -> {
+                    try {
+                        val sounds = interactionSounds ?: InteractionSounds(applicationContext).also { interactionSounds = it }
+                        if (call.method == "playInteractionSound") sounds.play(call.argument<String>("sound") ?: "")
+                        result.success(null)
+                    } catch (_: Exception) {
+                        result.success(null)
+                    }
+                }
+                "pinWidget" -> {
+                    val provider = when (call.argument<String>("widget")) {
+                        "exam" -> app.studylibrary.study_library.widgets.ExamCountdownProvider::class.java
+                        "class" -> app.studylibrary.study_library.widgets.NextClassProvider::class.java
+                        "reading" -> app.studylibrary.study_library.widgets.ContinueReadingProvider::class.java
+                        "search" -> app.studylibrary.study_library.widgets.SearchQuickAddProvider::class.java
+                        "favorites" -> app.studylibrary.study_library.widgets.FavoritesShelfProvider::class.java
+                        else -> null
+                    }
+                    if (provider == null) {
+                        result.error("invalid_widget", "Unknown widget", null)
+                    } else if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) {
+                        result.success(false)
+                    } else {
+                        try {
+                            val manager = android.appwidget.AppWidgetManager.getInstance(this)
+                            result.success(manager.isRequestPinAppWidgetSupported && manager.requestPinAppWidget(
+                                android.content.ComponentName(this, provider), null, null
+                            ))
+                        } catch (_: Exception) {
+                            result.success(false)
+                        }
+                    }
+                }
+                "setToolPrivacy" -> {
+                    if (call.argument<Boolean>("enabled") == true) window.addFlags(android.view.WindowManager.LayoutParams.FLAG_SECURE)
+                    else window.clearFlags(android.view.WindowManager.LayoutParams.FLAG_SECURE)
+                    result.success(null)
+                }
+                "scanDocument" -> {
+                    if (pending != null || scanActive) {
+                        result.error("busy", "A scanner or picker is already open.", null)
+                    } else {
+                        try {
+                            scanReply = result
+                            scanActive = true
+                            startActivityForResult(Intent(this, ScanActivity::class.java), 605)
+                        } catch (_: Exception) {
+                            scanReply = null
+                            scanActive = false
+                            result.error("unavailable", "The scanner could not open; try again.", null)
+                        }
+                    }
+                }
+                "latestScan" -> worker.execute {
+                    try {
+                        val scan = ScanStore(applicationContext).latest()
+                        runOnUiThread { result.success(scan) }
+                    } catch (_: Exception) {
+                        runOnUiThread { result.error("scan", "The saved scan could not open; try again.", null) }
+                    }
+                }
+                "filterScan" -> worker.execute {
+                    var output: File? = null
+                    try {
+                        check(!scanActive) { "Wait for the scanner to close" }
+                        val store = ScanStore(applicationContext)
+                        val path = call.argument<String>("path") ?: ""
+                        when (call.argument<String>("filter")) {
+                            "original" -> store.restoreOriginal(path)
+                            "bw" -> {
+                                val source = store.originalSource(path)
+                                output = ScanFilter.blackAndWhite(store.root, source)
+                                store.publishFilter(path, source, checkNotNull(output))
+                                output = null
+                            }
+                            else -> error("Unknown scan filter")
+                        }
+                        val scan = store.latest()
+                        runOnUiThread { result.success(scan) }
+                    } catch (error: Exception) {
+                        output?.delete()
+                        val message = when (error.message) {
+                            "Use B&W on scans up to 200 pages." -> "Use B&W on scans up to 200 pages."
+                            "The filtered PDF is too large; use Original." -> "The filtered PDF is too large; use Original."
+                            else -> "The filter could not finish; your original is kept. Try again."
+                        }
+                        runOnUiThread { result.error("filter", message, null) }
+                    } catch (_: OutOfMemoryError) {
+                        output?.delete()
+                        runOnUiThread { result.error("filter", "Not enough memory for B&W; use Original or scan fewer pages.", null) }
+                    }
+                }
+                "nameScan" -> worker.execute {
+                    try {
+                        check(!scanActive) { "Wait for the scanner to close" }
+                        ScanStore(applicationContext).name(call.argument<String>("path") ?: "", call.argument<String>("title") ?: "")
+                        runOnUiThread { result.success(null) }
+                    } catch (_: Exception) {
+                        runOnUiThread { result.error("scan", "The title could not be saved; try again.", null) }
+                    }
+                }
+                "discardScan" -> worker.execute {
+                    try {
+                        check(!scanActive) { "Wait for the scanner to close" }
+                        ScanStore(applicationContext).discard(call.argument<String>("path") ?: "")
+                        runOnUiThread { result.success(null) }
+                    } catch (_: Exception) {
+                        runOnUiThread { result.error("scan", "Could not remove this scan; reopen it and try again.", null) }
+                    }
+                }
+                "scannerSettings" -> {
+                    try {
+                        startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("market://details?id=com.google.android.gms")))
+                        result.success(null)
+                    } catch (_: Exception) {
+                        result.error("services", "Google Play services cannot be updated here.", null)
+                    }
+                }
                 "openWeb" -> {
                     val uri = Uri.parse(call.argument<String>("url") ?: "")
                     if (uri.scheme != "https" || uri.host.isNullOrBlank()) {
@@ -281,14 +406,14 @@ class MainActivity : FlutterActivity() {
                     }
                 }
                 "pickFolder" -> {
-                    if (pending != null) { result.error("busy", "A picker is already open.", null); return@setMethodCallHandler }
+                    if (pending != null || scanActive) { result.error("busy", "A picker is already open.", null); return@setMethodCallHandler }
                     pending = result
                     backupPicker = false
                     try { startActivityForResult(Intent(Intent.ACTION_OPEN_DOCUMENT_TREE).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION), 603) }
                     catch (_: Exception) { pending = null; result.error("picker", "No folder picker is available.", null) }
                 }
                 "pick" -> {
-                    if (pending != null) { result.error("busy", "A picker is already open.", null); return@setMethodCallHandler }
+                    if (pending != null || scanActive) { result.error("busy", "A picker is already open.", null); return@setMethodCallHandler }
                     pending = result
                     backupPicker = call.argument<Boolean>("backup") == true
                     val images = call.argument<Boolean>("images") == true
@@ -333,17 +458,15 @@ class MainActivity : FlutterActivity() {
                     result.success(null)
                 }
                 "save" -> {
-                    if (pending != null) { result.error("busy", "A picker is already open.", null); return@setMethodCallHandler }
+                    if (pending != null || scanActive) { result.error("busy", "A picker is already open.", null); return@setMethodCallHandler }
                     try {
                         saveSource = internalFile(call.argument<String>("path")!!)
                         pending = result
                         startActivityForResult(Intent(Intent.ACTION_CREATE_DOCUMENT).apply {
                             val outputName = safeName(call.argument<String>("name")!!)
                             addCategory(Intent.CATEGORY_OPENABLE)
-                            type = if (call.argument<Boolean>("image") != true) "application/zip"
-                                else if (outputName.endsWith(".png", true)) "image/png"
-                                else if (outputName.endsWith(".webp", true)) "image/webp"
-                                else "image/jpeg"
+                            type = ScanFiles.saveMime(call.argument<Boolean>("image") == true,
+                                outputName, call.argument<String>("mime"))
                             putExtra(Intent.EXTRA_TITLE, outputName)
                         }, 602)
                     } catch (_: Exception) { pending = null; result.error("save", "Could not open a save location.", null) }
@@ -397,6 +520,26 @@ class MainActivity : FlutterActivity() {
     @Deprecated("Activity callback remains compatible with FlutterActivity")
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
         super.onActivityResult(requestCode, resultCode, data)
+        if (requestCode == 605) {
+            scanActive = false
+            val reply = scanReply
+            scanReply = null
+            if (resultCode == RESULT_CANCELED) reply?.success(null)
+            else if (resultCode == RESULT_OK) {
+                worker.execute {
+                    val scan = ScanStore(applicationContext).latest()
+                    runOnUiThread {
+                        if (scan == null) reply?.error("output", "The scan could not be read; scan again.", null)
+                        else reply?.success(scan)
+                    }
+                }
+            } else {
+                val code = data?.getStringExtra("code") ?: "unavailable"
+                val message = data?.getStringExtra("message") ?: "The scanner could not open; try again."
+                if (reply != null) reply.error(code, message, null) else notice(message)
+            }
+            return
+        }
         if (requestCode !in listOf(601, 602, 603)) return
         val reply = pending; pending = null
         if (resultCode != RESULT_OK || data?.data == null && data?.clipData == null) { if (requestCode == 602) saveSource = null; reply?.success(if (requestCode == 602) false else emptyList<Map<String, Any>>()); return }

@@ -150,6 +150,7 @@ class ClassroomSyncService {
     this.retryPolicy = const RetryPolicy(),
   }) : repository = repository ?? ClassroomSyncRepository(store) {
     if (drive is GoogleDriveGateway) {
+      (drive as GoogleDriveGateway).validateConversion = _checkActive;
       (drive as GoogleDriveGateway).onProgress = (item, bytes) => _emit(
         SyncProgress(
           ClassroomSyncPhase.syncing,
@@ -164,12 +165,15 @@ class ClassroomSyncService {
     }
   }
 
-  factory ClassroomSyncService.google(LibraryStore store, AuthClient client) =>
-      ClassroomSyncService(
-        store: store,
-        classroom: GoogleClassroomGateway(classroom_api.ClassroomApi(client)),
-        drive: GoogleDriveGateway(client),
-      );
+  factory ClassroomSyncService.google(
+    LibraryStore store,
+    AuthClient client, {
+    Future<AuthClient> Function()? authorizeConversion,
+  }) => ClassroomSyncService(
+    store: store,
+    classroom: GoogleClassroomGateway(classroom_api.ClassroomApi(client)),
+    drive: GoogleDriveGateway(client, authorizeConversion: authorizeConversion),
+  );
 
   Stream<SyncProgress> get progress => _progress.stream;
   void cancel() {
@@ -317,7 +321,7 @@ class ClassroomSyncService {
     final stored = await repository.remoteItems(courseId);
     final localHashes = await repository.localDocumentsByMd5(
       hydrated
-          .where((item) => item.md5Checksum != null)
+          .where((item) => !item.exportsPdf && item.md5Checksum != null)
           .map((item) => Md5Candidate(item.md5Checksum!, item.size)),
     );
     final diff = const ClassroomDiffEngine().diff(
@@ -598,6 +602,7 @@ class ClassroomSyncService {
         final kind = classifyDriveFailure(error);
         final permanent =
             error is SyncFileTooLarge ||
+            error is OfficeConversionConsentRequired ||
             kind == DriveFailureKind.exportTooLarge ||
             kind == DriveFailureKind.adminBlocked ||
             kind == DriveFailureKind.noPermission ||
@@ -729,14 +734,12 @@ class ClassroomSyncService {
       _checkCanceled();
       final length = await part.length();
       if (length == 0 ||
-          (!item.isGoogleDocument &&
-              item.size != null &&
-              length != item.size)) {
+          (!item.exportsPdf && item.size != null && length != item.size)) {
         throw const FormatException(
           'Downloaded file size did not match Google Drive.',
         );
       }
-      if (item.md5Checksum != null) {
+      if (!item.exportsPdf && item.md5Checksum != null) {
         final digest = (await md5.bind(part.openRead()).first).toString();
         if (digest != item.md5Checksum) {
           throw const FormatException(
@@ -828,6 +831,9 @@ class ClassroomSyncService {
       );
     }
     _budgetTimer?.cancel();
+    if (drive is GoogleDriveGateway) {
+      await (drive as GoogleDriveGateway).close();
+    }
     await _progress.close();
   }
 }

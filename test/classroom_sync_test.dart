@@ -54,9 +54,9 @@ void main() {
           attachment('new'),
           attachment('known'),
           attachment(
-            'docx',
+            'xlsx',
             mime:
-                'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+                'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
           ),
           attachment('blocked', downloadable: false),
         ],
@@ -72,7 +72,7 @@ void main() {
       );
       expect(plan.downloads.map((item) => item.remoteFileId), ['new']);
       expect(plan.alreadyKnown.map((item) => item.remoteFileId), ['known']);
-      expect(plan.unsupported.map((item) => item.remoteFileId), ['docx']);
+      expect(plan.unsupported.map((item) => item.remoteFileId), ['xlsx']);
       expect(plan.unavailable.map((item) => item.remoteFileId), ['blocked']);
     });
 

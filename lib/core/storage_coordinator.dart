@@ -29,16 +29,25 @@ class StorageCoordinator {
   final DatabaseFactory factory;
   StorageCoordinator(this.root, this.generationId, {required this.factory});
 
-  Future<T> synchronized<T>(FutureOr<T> Function() action) {
+  Future<T> synchronized<T>(
+    FutureOr<T> Function() action, {
+    Duration? acquisitionTimeout,
+  }) {
+    final elapsed = Stopwatch()..start();
+    bool acquisitionExpired() =>
+        acquisitionTimeout != null && elapsed.elapsed >= acquisitionTimeout;
     final future = _locks
         .putIfAbsent(p.normalize(root.absolute.path), Lock.new)
         .synchronized(() async {
           await root.create(recursive: true);
+          final retryDeadline = DateTime.now().add(const Duration(minutes: 2));
           // SQLite write ownership spans engines and processes. Dart advisory
           // file locks alone are process-scoped on Android/Linux and cannot
           // serialize two Flutter engines in one process.
-          final deadline = DateTime.now().add(const Duration(minutes: 2));
           while (true) {
+            if (acquisitionExpired()) {
+              throw TimeoutException('Storage is busy', acquisitionTimeout);
+            }
             Database? coordinator;
             var entered = false;
             try {
@@ -62,6 +71,9 @@ class StorageCoordinator {
                 await tx.rawUpdate(
                   'UPDATE mutex SET revision=revision+1 WHERE id=1',
                 );
+                if (acquisitionExpired()) {
+                  throw TimeoutException('Storage is busy', acquisitionTimeout);
+                }
                 entered = true;
                 final pointer = File(p.join(root.path, 'active'));
                 final expected = generationId();
@@ -79,7 +91,16 @@ class StorageCoordinator {
               if (entered ||
                   (!message.contains('database is locked') &&
                       !message.contains('database table is locked')) ||
-                  DateTime.now().isAfter(deadline)) {
+                  (acquisitionTimeout == null
+                      ? DateTime.now().isAfter(retryDeadline)
+                      : acquisitionExpired())) {
+                if (!entered &&
+                    acquisitionTimeout != null &&
+                    (message.contains('database is locked') ||
+                        message.contains('database table is locked')) &&
+                    acquisitionExpired()) {
+                  throw TimeoutException('Storage is busy', acquisitionTimeout);
+                }
                 rethrow;
               }
             } finally {
@@ -89,7 +110,7 @@ class StorageCoordinator {
             // commit; it may need that same worker to release ownership.
             await Future<void>.delayed(const Duration(milliseconds: 25));
           }
-        });
+        }, timeout: acquisitionTimeout);
     _pending.add(future);
     return future.whenComplete(() {
       _pending.remove(future);

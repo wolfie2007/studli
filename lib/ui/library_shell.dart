@@ -29,6 +29,8 @@ import '../features/timetable/timetable_pages.dart';
 import '../features/timetable/timetable_reminders.dart';
 import '../services/deep_link_router.dart';
 import '../services/widget_sync.dart';
+import '../services/app_destination.dart';
+import '../features/tools/tools_page.dart';
 
 const _shelfMaxWidth = 840.0;
 
@@ -185,7 +187,10 @@ class _LibraryShellState extends State<LibraryShell>
     registerForRestoration(savedSubjectId, 'open_subject');
     registerForRestoration(savedSubjectScroll, 'subject_scroll');
     for (var i = 0; i < savedScroll.length; i++) {
-      registerForRestoration(savedScroll[i], 'tab_scroll_$i');
+      registerForRestoration(
+        savedScroll[i],
+        AppDestination.values[i].scrollRestorationKey,
+      );
     }
     if (!initialRestore) {
       WidgetsBinding.instance.addPostFrameCallback((_) {
@@ -206,7 +211,7 @@ class _LibraryShellState extends State<LibraryShell>
   }
 
   ScrollController get homeScrollController => tabScrollControllers[0];
-  late int tab = (widget.store.settings['lastTab'] as int? ?? 0).clamp(0, 3);
+  late int tab = AppDestination.fromSettings(widget.store.settings).index;
   bool importing = false;
   bool reminding = false;
   int shareRoutes = 0;
@@ -214,10 +219,21 @@ class _LibraryShellState extends State<LibraryShell>
   // The opening host owns startup; shell is always ready to receive routes.
   final bool opening = false;
   List<IncomingFile> pending = [];
-  final searchKey = GlobalKey<SearchPageState>();
   @override
   void initState() {
     super.initState();
+    // Persist the interpreted legacy destination once, before any future
+    // selection. New selections never reinterpret the old numeric lastTab.
+    if (widget.store.settings['lastDestination'] !=
+        AppDestination.values[tab].name) {
+      unawaited(
+        widget.store.setSetting(
+          'lastDestination',
+          AppDestination.values[tab].name,
+          notify: false,
+        ),
+      );
+    }
     WidgetsBinding.instance.addObserver(this);
     WidgetSync.bind(widget.store);
     widget.store.addListener(changed);
@@ -378,6 +394,42 @@ class _LibraryShellState extends State<LibraryShell>
       indexer: widget.indexer,
       onSelectTab: goToTab,
       onOpenSubject: openSubject,
+      onPrepareNavigation: prepareExternalNavigation,
+      onOpenSearch: openSearch,
+    );
+  }
+
+  /// Nested Library routes have the same guards as routes above the shell.
+  /// A consumed Back (draft save, confirmation, selection) consumes the link.
+  Future<bool> prepareExternalNavigation() async {
+    if (importing || adding || reminding) return false;
+    final navigator = libraryNavigator.currentState;
+    if (navigator == null) return true;
+    while (libraryStack.routes.length > 1) {
+      final top = libraryStack.routes.last;
+      if (top.settings.name?.startsWith('/subject/') == true &&
+          !librarySelectionActive) {
+        return true;
+      }
+      await navigator.maybePop();
+      if (!mounted || top.isActive) return false;
+    }
+    return true;
+  }
+
+  void openSearch() {
+    goToTab(0);
+    libraryNavigator.currentState?.popUntil((route) => route.isFirst);
+    unawaited(
+      Navigator.of(context).push<void>(
+        MaterialPageRoute(
+          builder: (_) => SearchPage(
+            store: widget.store,
+            indexer: widget.indexer,
+            childRoute: true,
+          ),
+        ),
+      ),
     );
   }
 
@@ -479,7 +531,11 @@ class _LibraryShellState extends State<LibraryShell>
     FocusManager.instance.primaryFocus?.unfocus();
     setState(() => tab = value);
     updatePagerLock();
-    widget.store.setSetting('lastTab', value, notify: false);
+    widget.store.setSetting(
+      'lastDestination',
+      AppDestination.values[value].name,
+      notify: false,
+    );
   }
 
   /// Switches to [value] and moves the pager with it.
@@ -655,20 +711,17 @@ class _LibraryShellState extends State<LibraryShell>
                             ],
                           ),
                         ),
-                        SearchPage(
-                          key: searchKey,
-                          active: tab == 1,
-                          scrollController: tabScrollControllers[1],
-                          store: widget.store,
-                          indexer: widget.indexer,
-                        ),
                         MaterialsList(
                           store: widget.store,
                           indexer: widget.indexer,
                           favorites: true,
-                          scrollController: tabScrollControllers[2],
+                          scrollController: tabScrollControllers[1],
                           onAdd: add,
                           onNavigate: tapTab,
+                        ),
+                        ToolsPage(
+                          store: widget.store,
+                          scrollController: tabScrollControllers[2],
                         ),
                         SettingsPage(
                           active: tab == 3,
@@ -1597,15 +1650,31 @@ class _LibraryHomeState extends State<LibraryHome>
               subtitle: subjects.isEmpty
                   ? null
                   : '${countLabel(subjects.length, 'subject')} · ${countLabel(subjects.fold<int>(0, (n, s) => n + s.count), 'material')}',
-              trailing: SketchButton(
-                Sketch.add,
-                label: 'Add to your library',
-                onPressed: () => addMenu(context, store, indexer),
+              trailing: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  ClassroomLibraryShortcut(store: store, indexer: indexer),
+                  SketchButton(
+                    Sketch.add,
+                    label: 'Add to your library',
+                    onPressed: () => addMenu(context, store, indexer),
+                  ),
+                ],
               ),
             ),
-            SearchEntry('Search your library', onTap: () => onNavigate?.call(1)),
+            SearchEntry(
+              'Search your library',
+              onTap: () => Navigator.of(context, rootNavigator: true).push(
+                MaterialPageRoute<void>(
+                  builder: (_) => SearchPage(
+                    store: store,
+                    indexer: indexer,
+                    childRoute: true,
+                  ),
+                ),
+              ),
+            ),
             ContinueCard(store: store, indexer: indexer),
-            ClassroomLibraryShortcut(store: store, indexer: indexer),
             TimetableStrip(store: store),
             if (snapshot.hasError)
               EmptyState.failed(
@@ -2227,15 +2296,22 @@ class _MaterialsListState extends State<MaterialsList> {
     widget.indexer.progressNotifier.addListener(indexingProgress);
   }
 
+  Timer? _indexRefresh;
+
   void indexingProgress() {
-    if (!mounted) return;
-    materialsFuture.then((list) {
+    if (!mounted || _indexRefresh != null) return;
+    // Extraction can finish many pages per second. Coalesce its updates so
+    // repeated list queries and file checks do not compete with the reader.
+    _indexRefresh = Timer(const Duration(milliseconds: 700), () {
+      _indexRefresh = null;
       if (!mounted) return;
-      if (list.any((m) => m.state == 'indexing' || m.state == 'queued')) {
-        setState(() {
-          materialsFuture = loadMaterials();
-        });
-      }
+      final current = materialsFuture;
+      current.then((list) {
+        if (!mounted || current != materialsFuture) return;
+        if (list.any((m) => m.state == 'indexing' || m.state == 'queued')) {
+          setState(() => materialsFuture = loadMaterials());
+        }
+      }, onError: (Object _, StackTrace _) {});
     });
   }
 
@@ -2272,6 +2348,7 @@ class _MaterialsListState extends State<MaterialsList> {
         scope.register(route, null, false, null);
       });
     }
+    _indexRefresh?.cancel();
     widget.store.subjectsNotifier.removeListener(changed);
     widget.indexer.progressNotifier.removeListener(indexingProgress);
     super.dispose();
@@ -2501,7 +2578,8 @@ class _MaterialsListState extends State<MaterialsList> {
     final body = FutureBuilder<List<MaterialItem>>(
       future: materialsFuture,
       builder: (context, snapshot) {
-        if (snapshot.hasData) {
+        if (snapshot.hasData &&
+            snapshot.connectionState == ConnectionState.done) {
           restoreScrollAfterLoad();
           // The disk probe runs once per load, after the list is on screen.
           if (verifiedToken != loadToken) {
@@ -2545,7 +2623,7 @@ class _MaterialsListState extends State<MaterialsList> {
               selected.isNotEmpty
                   ? '${selected.length} selected'
                   : widget.favorites
-                  ? 'Favorites'
+                  ? 'Favourites'
                   : currentSubject?.name ?? 'Materials',
               subtitle: widget.favorites
                   ? countLabel(items.length, 'favorite')

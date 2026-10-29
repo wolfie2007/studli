@@ -91,7 +91,7 @@ void main() {
           await tester.pump(const Duration(milliseconds: 100));
         }
         expect(
-          find.text('Save 2 files'),
+          find.text('Save 3 files'),
           findsOneWidget,
           reason:
               'phase=${controller.phase}, busy=${controller.busy}, error=${controller.error}',
@@ -100,7 +100,7 @@ void main() {
           find.textContaining('New version available. Current copy kept.'),
           findsOneWidget,
         );
-        await tester.runAsync(() => tester.tap(find.text('Save 2 files')));
+        await tester.runAsync(() => tester.tap(find.text('Save 3 files')));
         await settle();
         await settle();
         await settle();
@@ -110,9 +110,9 @@ void main() {
           );
           await tester.pump(const Duration(milliseconds: 100));
         }
-        expect(find.text('1 file saved · 1 needs you.'), findsOneWidget);
+        expect(find.text('2 files saved · 1 needs you.'), findsOneWidget);
         expect(find.text('Review problems'), findsOneWidget);
-        expect(find.text('Save 2 files'), findsNothing);
+        expect(find.text('Save 3 files'), findsNothing);
         expect(find.text('Cell structure · Slides'), findsNothing);
         await tester.tap(find.text('Done'));
         await settle();

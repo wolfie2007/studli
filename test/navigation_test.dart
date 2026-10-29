@@ -8,6 +8,10 @@ import 'package:study_library/core/library_store.dart';
 import 'package:study_library/main.dart';
 import 'package:study_library/ui/design.dart';
 import 'package:study_library/ui/settings_page.dart';
+import 'package:study_library/ui/search_page.dart';
+import 'package:study_library/features/tools/bill_roulette_page.dart';
+import 'package:study_library/services/deep_link_router.dart';
+import 'package:study_library/ui/library_shell.dart';
 
 void main() {
   sqfliteFfiInit();
@@ -60,6 +64,106 @@ void main() {
         reason: 'the nav destinations need a key tests can point at (NB2)',
       );
     }
+  });
+
+  testWidgets('legacy favourite migrates once and Tools survives remount', (
+    tester,
+  ) async {
+    await tester.runAsync(() async {
+      await store.saveProfile({'complete': true});
+      await store.setSetting('lastTab', 2);
+    });
+    await tester.pumpWidget(StudyLibraryApp(store: store, indexer: indexer));
+    await settle(tester);
+    expect(tester.widget<StudliNav>(find.byType(StudliNav)).selected, 1);
+    await tester.tap(find.byKey(const ValueKey('nav-2')));
+    await settle(tester);
+    expect(find.text('Tools').hitTestable(), findsOneWidget);
+    expect(find.byKey(const ValueKey('tool-0')).hitTestable(), findsOneWidget);
+    await tester.runAsync(() => store.refreshSettings());
+    expect(store.settings['lastDestination'], 'tools');
+    expect(
+      store.settings['lastTab'],
+      2,
+      reason: 'Legacy value is never rewritten with the new order',
+    );
+    await tester.tap(find.byKey(const ValueKey('tool-0')));
+    await settle(tester);
+    expect(find.byType(BillRoulettePage), findsOneWidget);
+    await tester.tap(find.byTooltip('Back'));
+    await settle(tester);
+    expect(tester.widget<StudliNav>(find.byType(StudliNav)).selected, 2);
+    expect(find.text('Scan to PDF').hitTestable(), findsOneWidget);
+    await tester.pumpWidget(const SizedBox.shrink());
+    await tester.pumpWidget(StudyLibraryApp(store: store, indexer: indexer));
+    await settle(tester);
+    expect(tester.widget<StudliNav>(find.byType(StudliNav)).selected, 2);
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
+  testWidgets('Library search is secondary and Back returns to Library', (
+    tester,
+  ) async {
+    await tester.runAsync(() => store.saveProfile({'complete': true}));
+    await tester.pumpWidget(StudyLibraryApp(store: store, indexer: indexer));
+    await settle(tester);
+    await tester.tap(find.text('Search your library'));
+    await settle(tester);
+    expect(find.byType(SearchPage), findsOneWidget);
+    expect(
+      tester.widget<SearchPage>(find.byType(SearchPage)).childRoute,
+      isTrue,
+    );
+    await tester.tap(find.byTooltip('Back'));
+    await settle(tester);
+    expect(find.byType(SearchPage), findsNothing);
+    expect(tester.widget<StudliNav>(find.byType(StudliNav)).selected, 0);
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
+  testWidgets('swipes, pill scrub, taps and links keep destination in sync', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(390, 844);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    await tester.runAsync(() => store.saveProfile({'complete': true}));
+    await tester.pumpWidget(StudyLibraryApp(store: store, indexer: indexer));
+    await settle(tester);
+    int selected() => tester.widget<StudliNav>(find.byType(StudliNav)).selected;
+    await tester.flingFrom(const Offset(330, 350), const Offset(-280, 0), 700);
+    await settle(tester);
+    expect(selected(), 1);
+    await tester.flingFrom(const Offset(330, 350), const Offset(-280, 0), 700);
+    await settle(tester);
+    expect(selected(), 2);
+    await tester.flingFrom(const Offset(30, 350), const Offset(280, 0), 700);
+    await settle(tester);
+    expect(selected(), 1);
+    final start = tester.getCenter(find.byKey(const ValueKey('nav-1')));
+    final end = tester.getCenter(find.byKey(const ValueKey('nav-3')));
+    final drag = await tester.startGesture(start);
+    await drag.moveTo(end);
+    await drag.up();
+    await settle(tester);
+    expect(selected(), 3);
+    await tester.tap(find.byKey(const ValueKey('nav-2')));
+    await settle(tester);
+    expect(selected(), 2);
+    final shellContext = tester.element(find.byType(LibraryShell));
+    // Use the actual platform handler below for shell wiring; this standalone
+    // router assertion separately checks its published destination boundary.
+    int? linked;
+    await DeepLinkRouter.handle(
+      shellContext,
+      uriString: 'studli://app/favorites',
+      store: store,
+      indexer: indexer,
+      onSelectTab: (value) => linked = value,
+    );
+    expect(linked, 1);
+    await tester.pumpWidget(const SizedBox.shrink());
   });
 
   testWidgets('one rule for every tab: the same tab goes up', (tester) async {

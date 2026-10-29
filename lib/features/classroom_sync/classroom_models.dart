@@ -124,7 +124,7 @@ class RemoteAttachment {
   });
 
   bool get exceedsSizeLimit =>
-      !isGoogleDocument && size != null && size! > ClassroomConfig.maxFileBytes;
+      !exportsPdf && size != null && size! > ClassroomConfig.maxFileBytes;
   bool get isFile => kind == 'drive';
   String get versionKey =>
       md5Checksum ?? modifiedTime?.toUtc().toIso8601String() ?? '';
@@ -190,16 +190,34 @@ class RemoteAttachment {
   bool get isGoogleDocument =>
       mimeType == 'application/vnd.google-apps.document' ||
       mimeType == 'application/vnd.google-apps.presentation';
+  String? get officeImportMimeType => switch (mimeType) {
+    'application/vnd.openxmlformats-officedocument.wordprocessingml.document' =>
+      'application/vnd.google-apps.document',
+    'application/vnd.openxmlformats-officedocument.presentationml.presentation' =>
+      'application/vnd.google-apps.presentation',
+    _ => null,
+  };
+  bool get isOfficeDocument => officeImportMimeType != null;
+
+  /// The saved PDF has its own size and checksum, separate from the source.
+  bool get exportsPdf => isGoogleDocument || isOfficeDocument;
   bool get supported =>
       isFile &&
       (mimeType == 'application/pdf' ||
           const {'image/png', 'image/jpeg', 'image/webp'}.contains(mimeType) ||
-          isGoogleDocument);
+          exportsPdf);
   String get localType => mimeType.startsWith('image/') ? 'image' : 'pdf';
   String get filename {
     final safe = title.replaceAll(RegExp(r'[\\/:*?"<>|]'), '_').trim();
     final base = safe.isEmpty ? 'Classroom file' : safe;
-    if (isGoogleDocument || mimeType == 'application/pdf') {
+    if (isOfficeDocument) {
+      final stem = base.replaceFirst(
+        RegExp(r'\.(pptx|docx)$', caseSensitive: false),
+        '',
+      );
+      return '${stem.isEmpty ? 'Classroom file' : stem}.pdf';
+    }
+    if (exportsPdf || mimeType == 'application/pdf') {
       return base.toLowerCase().endsWith('.pdf') ? base : '$base.pdf';
     }
     final extension = switch (mimeType) {
@@ -301,11 +319,10 @@ class SyncPlan {
   int get fileCount => downloads.length + contentDuplicates.length;
   int get knownBytes => downloads.fold(
     0,
-    (sum, item) => sum + (item.isGoogleDocument ? 0 : item.size ?? 0),
+    (sum, item) => sum + (item.exportsPdf ? 0 : item.size ?? 0),
   );
-  int get unknownSizeCount => downloads
-      .where((item) => item.size == null || item.isGoogleDocument)
-      .length;
+  int get unknownSizeCount =>
+      downloads.where((item) => item.size == null || item.exportsPdf).length;
   String get fingerprint =>
       (downloads
               .map((i) => '${i.remoteFileId}:${i.versionKey}:${i.size}')
@@ -352,6 +369,13 @@ class SyncUnavailable implements Exception {
   const SyncUnavailable(this.message);
   @override
   String toString() => message;
+}
+
+/// Base Classroom access still works; only a foreground Office save can grant
+/// this additional permission. A background retry cannot resolve it.
+class OfficeConversionConsentRequired extends SyncUnavailable {
+  const OfficeConversionConsentRequired()
+    : super('Open Classroom and save this file to allow PDF conversion.');
 }
 
 class SyncHttpFailure implements Exception {

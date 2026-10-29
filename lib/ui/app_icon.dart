@@ -65,9 +65,13 @@ enum AppIcons {
   bullets,
   numbers,
   copy,
+  tools,
+  toolsActive,
 }
 
 const Map<AppIcons, String> kIconAsset = {
+  AppIcons.tools: 'assets/icons/tools.svg',
+  AppIcons.toolsActive: 'assets/icons/tools-active.svg',
   AppIcons.about: 'assets/icons/about.svg',
   AppIcons.add: 'assets/icons/add.svg',
   AppIcons.attach: 'assets/icons/attach.svg',

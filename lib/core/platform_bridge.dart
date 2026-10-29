@@ -106,6 +106,40 @@ class PlatformBridge {
   static Future<bool> save(String path, String name) async =>
       await channel.invokeMethod<bool>('save', {'path': path, 'name': name}) ??
       false;
+
+  static Future<bool> savePdf(String path, String name) async =>
+      await channel.invokeMethod<bool>('save', {
+        'path': path,
+        'name': name,
+        'mime': 'application/pdf',
+      }) ??
+      false;
+
+  /// Native capture owns its review UI. Only a completed PDF crosses this bridge.
+  static Future<Map<String, dynamic>?> scanDocument() =>
+      channel.invokeMapMethod<String, dynamic>('scanDocument');
+
+  /// Recovers a completed scan after Activity/process recreation.
+  static Future<Map<String, dynamic>?> latestScan() =>
+      channel.invokeMapMethod<String, dynamic>('latestScan');
+
+  static Future<void> discardScan(String path) =>
+      channel.invokeMethod('discardScan', {'path': path});
+
+  static Future<void> nameScan(String path, String title) =>
+      channel.invokeMethod('nameScan', {'path': path, 'title': title});
+
+  static Future<Map<String, dynamic>?> filterScan(String path, String filter) =>
+      channel.invokeMapMethod<String, dynamic>('filterScan', {
+        'path': path,
+        'filter': filter,
+      });
+
+  static Future<void> scannerSettings() =>
+      channel.invokeMethod('scannerSettings');
+
+  static Future<void> setToolPrivacy(bool enabled) =>
+      channel.invokeMethod('setToolPrivacy', {'enabled': enabled});
   static Future<int> freeSpace(String path) async =>
       await runtime.invokeMethod<int>('freeSpace', {'path': path}) ?? 0;
 

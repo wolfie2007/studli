@@ -102,7 +102,11 @@ class LibraryStore extends ChangeNotifier {
   static Future<LibraryStore> open({bool background = false}) async {
     final dir = await getApplicationSupportDirectory();
     final store = LibraryStore(Directory(p.join(dir.path, 'library')));
-    await store.initialize(background: background);
+    await store.initialize(
+      background: background,
+      deferMaintenance: !background,
+      acquisitionTimeout: background ? null : const Duration(seconds: 8),
+    );
     return store;
   }
 
@@ -168,6 +172,8 @@ class LibraryStore extends ChangeNotifier {
   /// must not be created or recovered here.
   Future<void> initialize({
     bool background = false,
+    bool deferMaintenance = false,
+    Duration? acquisitionTimeout,
   }) => lock.synchronized(() async {
     await root.create(recursive: true);
     final pointer = File(p.join(root.path, 'active'));
@@ -244,17 +250,18 @@ class LibraryStore extends ChangeNotifier {
     await db.update('materials', {
       'state': 'queued',
     }, where: "state='indexing'");
-    await _purgeDeleted();
+    await _purgeDeleted(pruneSearch: !deferMaintenance);
     await Directory(p.join(root.path, 'temporary')).create(recursive: true);
     try {
       await StorageRetention(root).collect(active: id, db: db);
     } on FileSystemException {
-      // Reclamation is maintenance; an unavailable file must not prevent
-      // opening the verified current library.
       debugPrint('Storage reclamation deferred until the next launch.');
     }
     await retainGeneration(generation);
-  });
+  }, acquisitionTimeout: acquisitionTimeout);
+
+  /// Remove legacy orphan search rows after the library can be displayed.
+  Future<void> runStartupMaintenance() => lock.synchronized(_pruneSearchRows);
 
   Future<Database> openDatabaseAt(Directory directory) => factory.openDatabase(
     p.join(directory.path, 'library.db'),
@@ -1365,8 +1372,8 @@ class LibraryStore extends ChangeNotifier {
     await purgeDeleted();
   }
 
-  Future<void> purgeDeleted() => lock.synchronized(_purgeDeleted);
-  Future<void> _purgeDeleted() async {
+  Future<void> purgeDeleted() => lock.synchronized(() => _purgeDeleted());
+  Future<void> _purgeDeleted({bool pruneSearch = true}) async {
     final rows = await db.query(
       'materials',
       where: 'deletedUntil<=?',
@@ -1379,7 +1386,7 @@ class LibraryStore extends ChangeNotifier {
         if (await file.exists()) await file.delete();
       }
     }
-    await _pruneSearchRows();
+    if (pruneSearch) await _pruneSearchRows();
   }
 
   /// Removes search rows whose material is gone.

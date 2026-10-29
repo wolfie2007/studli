@@ -28,6 +28,7 @@ class LibraryIndexer with WidgetsBindingObserver {
   bool running = false, paused = false, closed = false;
   bool startupDeferred;
   Future<void>? _runFuture;
+  bool _kickPending = false;
   Future<void>? _shutdownFuture;
   bool _extractionBusy = false;
   Completer<void> _extractionChanged = Completer<void>();
@@ -125,11 +126,15 @@ class LibraryIndexer with WidgetsBindingObserver {
   }
 
   void kick() {
-    if (!running && !paused && !closed && !startupDeferred) {
-      terminalError.value = null;
-      _runFuture = _run();
-      unawaited(_runFuture);
+    if (paused || closed || startupDeferred) return;
+    if (running) {
+      _kickPending = true;
+      return;
     }
+    _kickPending = false;
+    terminalError.value = null;
+    _runFuture = _run();
+    unawaited(_runFuture);
   }
 
   Future<void> retry(String id) async {
@@ -198,6 +203,11 @@ class LibraryIndexer with WidgetsBindingObserver {
       if (!closed) terminalError.value = error;
     } finally {
       running = false;
+      // A queue change can arrive while the final empty query is in flight.
+      // Recheck it once instead of losing the wake-up.
+      if (_kickPending && !closed && !paused && !startupDeferred) {
+        scheduleMicrotask(kick);
+      }
     }
   }
 

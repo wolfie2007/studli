@@ -9,6 +9,7 @@ import '../ui/design.dart';
 import '../ui/library_shell.dart';
 import '../ui/note_editor.dart';
 import '../ui/reader_page.dart';
+import '../ui/search_page.dart';
 
 class DeepLinkRouter {
   static Future<void> handle(
@@ -18,21 +19,15 @@ class DeepLinkRouter {
     required LibraryIndexer indexer,
     required void Function(int tab) onSelectTab,
     void Function(String subjectId)? onOpenSubject,
+    Future<bool> Function()? onPrepareNavigation,
+    VoidCallback? onOpenSearch,
   }) async {
     final uri = StudliRoute.parse(uriString)?.uri;
     if (uri == null) return;
 
     final segments = uri.pathSegments;
-    final targetsTab =
-        segments.isEmpty ||
-        (segments.length == 1 &&
-            const [
-              'library',
-              'search',
-              'favorites',
-              'settings',
-            ].contains(segments.first));
-    if (targetsTab && !await _revealShell(context)) return;
+    if (!await _revealShell(context)) return;
+    if (onPrepareNavigation != null && !await onPrepareNavigation()) return;
     if (!context.mounted) return;
     if (segments.isEmpty) {
       onSelectTab(0);
@@ -47,10 +42,26 @@ class DeepLinkRouter {
         break;
 
       case 'search':
-        onSelectTab(1);
+        onSelectTab(0);
+        if (onOpenSearch != null) {
+          onOpenSearch();
+        } else {
+          // Do not await a secondary screen's lifetime: this link has been
+          // handled once it opens, and must not replay after a guarded exit.
+          Navigator.of(context).push<void>(
+            MaterialPageRoute(
+              builder: (_) =>
+                  SearchPage(store: store, indexer: indexer, childRoute: true),
+            ),
+          );
+        }
         break;
 
       case 'favorites':
+        onSelectTab(1);
+        break;
+
+      case 'tools':
         onSelectTab(2);
         break;
 

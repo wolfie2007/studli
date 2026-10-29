@@ -33,7 +33,14 @@ void main() async {
 /// Instant launch host: paints frame 0 in the system palette immediately
 /// while asynchronous store initialization runs concurrently.
 class StudyLibraryBootstrap extends StatefulWidget {
-  const StudyLibraryBootstrap({super.key});
+  const StudyLibraryBootstrap({
+    super.key,
+    this.openStore,
+    this.slowOpeningDelay = const Duration(seconds: 12),
+  });
+
+  final Future<LibraryStore> Function()? openStore;
+  final Duration slowOpeningDelay;
 
   @override
   State<StudyLibraryBootstrap> createState() => _StudyLibraryBootstrapState();
@@ -43,6 +50,9 @@ class _StudyLibraryBootstrapState extends State<StudyLibraryBootstrap> {
   LibraryStore? store;
   LibraryIndexer? indexer;
   Object? error;
+  Timer? _openingTimer;
+  bool _slowOpening = false;
+  bool _opening = false;
 
   @override
   void initState() {
@@ -51,26 +61,48 @@ class _StudyLibraryBootstrapState extends State<StudyLibraryBootstrap> {
   }
 
   Future<void> _boot() async {
+    if (_opening) return;
+    _opening = true;
+    _openingTimer?.cancel();
+    _openingTimer = Timer(widget.slowOpeningDelay, () {
+      if (mounted && store == null && error == null) {
+        setState(() => _slowOpening = true);
+      }
+    });
     try {
-      final s = await LibraryStore.open();
+      final s = await (widget.openStore?.call() ?? LibraryStore.open());
       final idx = LibraryIndexer(s, startupDeferred: true);
       if (!mounted) {
         await idx.shutdown();
         await s.close();
         return;
       }
+      _openingTimer?.cancel();
       setState(() {
         store = s;
         indexer = idx;
         error = null;
+        _slowOpening = false;
+      });
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (!mounted || store != s) return;
+        unawaited(
+          s.runStartupMaintenance().catchError((Object error) {
+            debugPrint('Startup maintenance deferred: $error');
+          }),
+        );
       });
     } catch (e) {
+      _openingTimer?.cancel();
       if (mounted) setState(() => error = e);
+    } finally {
+      _opening = false;
     }
   }
 
   @override
   void dispose() {
+    _openingTimer?.cancel();
     final ownedIndexer = indexer;
     final ownedStore = store;
     unawaited(() async {
@@ -82,7 +114,7 @@ class _StudyLibraryBootstrapState extends State<StudyLibraryBootstrap> {
 
   @override
   Widget build(BuildContext context) {
-    if (error != null) {
+    if (error != null || _slowOpening) {
       final lightTheme = libraryTheme(Brightness.light);
       final darkTheme = libraryTheme(Brightness.dark);
       return MaterialApp(
@@ -101,17 +133,28 @@ class _StudyLibraryBootstrapState extends State<StudyLibraryBootstrap> {
         home: Scaffold(
           body: SafeArea(
             child: EmptyState(
-              title: 'Your library needs attention.',
-              body: readableError(error!),
-              action: PressScale(
-                child: FilledButton(
-                  onPressed: () {
-                    setState(() => error = null);
-                    _boot();
-                  },
-                  child: const Text('Try opening again'),
-                ),
-              ),
+              title: error == null
+                  ? 'Opening library'
+                  : 'Your library needs attention.',
+              body: error == null
+                  ? 'Opening is taking too long. Close Studli and try again.'
+                  : error is TimeoutException
+                  ? 'Library is busy. Try opening again.'
+                  : readableError(error!),
+              action: error == null
+                  ? null
+                  : PressScale(
+                      child: FilledButton(
+                        onPressed: () {
+                          setState(() {
+                            error = null;
+                            _slowOpening = false;
+                          });
+                          _boot();
+                        },
+                        child: const Text('Try opening again'),
+                      ),
+                    ),
             ),
           ),
         ),

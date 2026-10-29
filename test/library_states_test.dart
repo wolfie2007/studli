@@ -33,7 +33,6 @@ void main() {
     expect(store.lock.pendingOperations, 0);
   }
 
-
   setUp(() async {
     directory = await Directory.systemTemp.createTemp('studli-states');
     store = LibraryStore(directory, factory: databaseFactoryFfiNoIsolate);
@@ -130,6 +129,48 @@ void main() {
   });
 
   group('the library header', () {
+    testWidgets(
+      'connected shortcut and continue row fit a narrow large-text header',
+      (tester) async {
+        tester.view.physicalSize = const Size(320, 800);
+        tester.view.devicePixelRatio = 1;
+        addTearDown(tester.view.resetPhysicalSize);
+        addTearDown(tester.view.resetDevicePixelRatio);
+        await tester.runAsync(() async {
+          final subject = await store.saveSubject('Biology');
+          final note = await store.saveNote(
+            subjectId: subject,
+            title: 'A very long document title to keep reading',
+            body: 'Text',
+          );
+          await store.setSetting('continueItem', note);
+          await store.setSetting('classroomConnected', true);
+        });
+        await tester.pumpWidget(
+          MaterialApp(
+            theme: libraryTheme(Brightness.light),
+            builder: (context, child) => MediaQuery(
+              data: MediaQuery.of(
+                context,
+              ).copyWith(textScaler: const TextScaler.linear(2)),
+              child: child!,
+            ),
+            home: Scaffold(
+              body: LibraryHome(
+                store: store,
+                indexer: indexer,
+                onAdd: ({subjectId}) async {},
+              ),
+            ),
+          ),
+        );
+        await settle(tester);
+        expect(find.bySemanticsLabel('Google Classroom'), findsOneWidget);
+        expect(find.byTooltip('Hide continue reading'), findsOneWidget);
+        expect(tester.takeException(), isNull);
+      },
+    );
+
     testWidgets('offers to continue the last material', (tester) async {
       tester.view.physicalSize = const Size(390, 844);
       tester.view.devicePixelRatio = 1;

@@ -5,6 +5,7 @@ import 'package:study_library/core/library_store.dart';
 import 'package:study_library/core/platform_bridge.dart';
 import 'package:study_library/features/classroom_sync/classroom_controller.dart';
 import 'package:study_library/features/classroom_sync/classroom_models.dart';
+import 'package:study_library/features/classroom_sync/classroom_scheduler.dart';
 import 'package:study_library/features/classroom_sync/sync_repository.dart';
 import 'package:study_library/features/classroom_sync/sync_service.dart';
 import 'classroom_remediation_test.dart' as fixture;
@@ -15,6 +16,17 @@ class RevisionDrive extends fixture.Drive {
   Future<void> download(RemoteAttachment item, String destinationPath) async {
     downloads++;
     await File(destinationPath).writeAsString('%PDF-1.4\n%$revision\n%%EOF');
+  }
+}
+
+class ConsentDrive extends fixture.Drive {
+  bool granted = false;
+  @override
+  Future<void> download(RemoteAttachment item, String destinationPath) async {
+    if (item.isOfficeDocument && !granted) {
+      throw const OfficeConversionConsentRequired();
+    }
+    await super.download(item, destinationPath);
   }
 }
 
@@ -97,6 +109,122 @@ void main() {
     controller.dispose();
     await controller.shutdownComplete;
   });
+  test(
+    'missing Office consent preserves PDF sync without worker retry or reconnect',
+    () async {
+      final gateway = fixture.Gateway()
+        ..attachments = [
+          fixture.remote(id: 'pdf'),
+          fixture
+              .remote(id: 'office')
+              .withMetadata(
+                title: 'Lecture.pptx',
+                mimeType:
+                    'application/vnd.openxmlformats-officedocument.presentationml.presentation',
+              ),
+        ];
+      final drive = ConsentDrive();
+      await repository.setAutoSave('course', true);
+      final result = await runClassroomBackgroundSync(
+        store,
+        session: fixture.Session(),
+        serviceFactory: (store, client) => ClassroomSyncService(
+          store: store,
+          classroom: gateway,
+          drive: drive,
+        ),
+      );
+      expect(result, isTrue);
+      final rows = await repository.details();
+      expect(
+        rows.firstWhere((r) => r['remoteFileId'] == 'pdf')['status'],
+        'done',
+      );
+      expect(
+        rows.firstWhere((r) => r['remoteFileId'] == 'office')['status'],
+        'unavailable',
+      );
+      expect(store.settings['classroomNeedsReconnect'], isNot(true));
+      expect(store.settings['classroomBackgroundRetryCount'], 0);
+      drive.granted = true;
+      final service = ClassroomSyncService(
+        store: store,
+        classroom: gateway,
+        drive: drive,
+      );
+      expect(
+        (await service.syncCourse((await repository.courses()).single)).failed,
+        0,
+      );
+      expect(
+        (await repository.details()).every((r) => r['status'] == 'done'),
+        isTrue,
+      );
+      await service.close();
+    },
+  );
+  for (final mime in [
+    'application/vnd.openxmlformats-officedocument.presentationml.presentation',
+    'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+  ]) {
+    test(
+      'Office PDF import separates bytes, repeats safely and preserves old work: $mime',
+      () async {
+        RemoteAttachment source(String md5) => fixture.remote().withMetadata(
+          title: 'Lecture.pptx',
+          mimeType: mime,
+          size: 99999,
+          md5Checksum: md5,
+          modifiedTime: DateTime.utc(2026, 10, 25),
+        );
+        final gateway = fixture.Gateway()
+          ..attachments = [source('source-md5-v1')];
+        final drive = RevisionDrive();
+        Future<void> run() async {
+          final service = ClassroomSyncService(
+            store: store,
+            classroom: gateway,
+            drive: drive,
+          );
+          try {
+            final result = await service.syncCourse(
+              (await repository.courses()).single,
+            );
+            expect(result.failed, 0);
+          } finally {
+            await service.close();
+          }
+        }
+
+        await run();
+        final original = (await store.materials(subjectId: subject)).single;
+        expect(original.type, 'pdf');
+        expect(original.size, isNot(99999));
+        expect(
+          (await repository.details()).single['md5Checksum'],
+          'source-md5-v1',
+        );
+        await store.setSetting('bookmarks:${original.id}', [1]);
+        await run();
+        expect(drive.downloads, 1);
+        gateway.attachments = [source('source-md5-v2')];
+        await run();
+        expect(drive.downloads, 1);
+        expect((await repository.details()).single['hasUpdate'], 1);
+        await repository.requestFile('course', 'remote');
+        drive.revision = 'second';
+        await run();
+        final materials = await store.materials(subjectId: subject);
+        expect(materials, hasLength(2));
+        expect(materials.any((m) => m.id == original.id), isTrue);
+        expect(store.settings['bookmarks:${original.id}'], [1]);
+        expect(
+          (await repository.details()).single['md5Checksum'],
+          'source-md5-v2',
+        );
+      },
+    );
+  }
   test('low storage result reaches the controller immediately', () async {
     TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
         .setMockMethodCallHandler(

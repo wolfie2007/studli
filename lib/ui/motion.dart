@@ -172,9 +172,7 @@ abstract final class Haptics {
         case HapticKind.selection:
           await HapticFeedback.selectionClick();
         case HapticKind.error:
-          await HapticFeedback.vibrate();
-          await Future<void>.delayed(const Duration(milliseconds: 56));
-          await HapticFeedback.vibrate();
+          await HapticFeedback.mediumImpact();
       }
     } catch (_) {
       /* Unsupported hosts are intentionally silent. */

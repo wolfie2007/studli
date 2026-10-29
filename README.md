@@ -7,6 +7,15 @@ recognition are best effort. Google Classroom is optional and requires Google
 OAuth configuration and a real Google account. Downloads stay available offline;
 disconnecting must not delete local study materials.
 
+Classroom PPTX and DOCX saves use Google Drive's server-side copy conversion,
+then export the temporary Google document as PDF. The first Office save requests
+the additional `https://www.googleapis.com/auth/drive` scope for the connected
+account; include this scope in the Google OAuth consent configuration. Ordinary
+Classroom/PDF access retains its read-only scopes. Background work never opens
+consent UI. Temporary copies use a private My Drive destination and app markers
+for cleanup; Office source bytes are never downloaded/re-uploaded for conversion.
+Standard Google PDF exports are limited to 10 MB of output.
+
 Portable backups support plain ZIP and optional passphrase encryption. Keep the
 passphrase separately: it cannot be recovered. Android automatic backup and device
 transfer are disabled. Schema and backup ownership, migration contracts, current

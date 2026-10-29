@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 
 import '../../ui/motion.dart';
+import '../../ui/interaction_sounds.dart';
 
 /// A minimal, peak-craft tactile time picker for Studli class scheduling.
 ///
@@ -30,12 +31,14 @@ class _StudliTimePickerState extends State<StudliTimePicker> {
   late bool _isPm;
   late FixedExtentScrollController _hourController;
   late FixedExtentScrollController _minuteController;
+  bool _hourUserScroll = false, _minuteUserScroll = false;
 
   static final List<int> _minutes = List<int>.generate(60, (i) => i);
 
   @override
   void initState() {
     super.initState();
+    InteractionSounds.prepare();
     _initTime(widget.initialMinutes);
     _hourController = FixedExtentScrollController(initialItem: _hour12 - 1);
     final minuteIndex = _closestMinuteIndex(_minute);
@@ -98,6 +101,29 @@ class _StudliTimePickerState extends State<StudliTimePicker> {
     _minuteController.dispose();
     super.dispose();
   }
+
+  Widget _soundWheel({required bool hour, required Widget child}) =>
+      NotificationListener<ScrollNotification>(
+        onNotification: (notification) {
+          if (notification.depth != 0) return false;
+          if (notification is ScrollStartNotification &&
+              notification.dragDetails != null) {
+            if (hour) {
+              _hourUserScroll = true;
+            } else {
+              _minuteUserScroll = true;
+            }
+          } else if (notification is ScrollEndNotification) {
+            if (hour) {
+              _hourUserScroll = false;
+            } else {
+              _minuteUserScroll = false;
+            }
+          }
+          return false;
+        },
+        child: child,
+      );
 
   @override
   Widget build(BuildContext context) {
@@ -199,43 +225,49 @@ class _StudliTimePickerState extends State<StudliTimePicker> {
                 mainAxisAlignment: MainAxisAlignment.center,
                 children: [
                   // Hour Wheel (1..12)
-                  SizedBox(
-                    width: 64,
-                    child: ListWheelScrollView.useDelegate(
-                      controller: _hourController,
-                      itemExtent: 40,
-                      physics: const FixedExtentScrollPhysics(),
-                      perspective: 0.003,
-                      diameterRatio: 1.2,
-                      onSelectedItemChanged: (index) {
-                        Haptics.select(context);
-                        setState(() {
-                          _hour12 = index + 1;
-                        });
-                        _notify();
-                      },
-                      childDelegate: ListWheelChildBuilderDelegate(
-                        childCount: 12,
-                        builder: (context, index) {
-                          final h = index + 1;
-                          final isSelected = h == _hour12;
-                          return Center(
-                            child: Text(
-                              '$h',
-                              style: TextStyle(
-                                fontSize: isSelected ? 20 : 16,
-                                fontWeight: isSelected
-                                    ? FontWeight.w700
-                                    : FontWeight.w400,
-                                color: isSelected
-                                    ? theme.colorScheme.onSurface
-                                    : theme.colorScheme.onSurface.withValues(
-                                        alpha: 0.38,
-                                      ),
-                              ),
-                            ),
-                          );
+                  _soundWheel(
+                    hour: true,
+                    child: SizedBox(
+                      width: 64,
+                      child: ListWheelScrollView.useDelegate(
+                        controller: _hourController,
+                        itemExtent: 40,
+                        physics: const FixedExtentScrollPhysics(),
+                        perspective: 0.003,
+                        diameterRatio: 1.2,
+                        onSelectedItemChanged: (index) {
+                          if (_hourUserScroll) {
+                            Haptics.select(context);
+                            InteractionSounds.play('tick');
+                          }
+                          setState(() {
+                            _hour12 = index + 1;
+                          });
+                          _notify();
                         },
+                        childDelegate: ListWheelChildBuilderDelegate(
+                          childCount: 12,
+                          builder: (context, index) {
+                            final h = index + 1;
+                            final isSelected = h == _hour12;
+                            return Center(
+                              child: Text(
+                                '$h',
+                                style: TextStyle(
+                                  fontSize: isSelected ? 20 : 16,
+                                  fontWeight: isSelected
+                                      ? FontWeight.w700
+                                      : FontWeight.w400,
+                                  color: isSelected
+                                      ? theme.colorScheme.onSurface
+                                      : theme.colorScheme.onSurface.withValues(
+                                          alpha: 0.38,
+                                        ),
+                                ),
+                              ),
+                            );
+                          },
+                        ),
                       ),
                     ),
                   ),
@@ -250,43 +282,49 @@ class _StudliTimePickerState extends State<StudliTimePicker> {
                   ),
 
                   // Minute Wheel (:00 .. :55)
-                  SizedBox(
-                    width: 64,
-                    child: ListWheelScrollView.useDelegate(
-                      controller: _minuteController,
-                      itemExtent: 40,
-                      physics: const FixedExtentScrollPhysics(),
-                      perspective: 0.003,
-                      diameterRatio: 1.2,
-                      onSelectedItemChanged: (index) {
-                        Haptics.select(context);
-                        setState(() {
-                          _minute = _minutes[index];
-                        });
-                        _notify();
-                      },
-                      childDelegate: ListWheelChildBuilderDelegate(
-                        childCount: _minutes.length,
-                        builder: (context, index) {
-                          final m = _minutes[index];
-                          final isSelected = m == _minute;
-                          return Center(
-                            child: Text(
-                              m.toString().padLeft(2, '0'),
-                              style: TextStyle(
-                                fontSize: isSelected ? 20 : 16,
-                                fontWeight: isSelected
-                                    ? FontWeight.w700
-                                    : FontWeight.w400,
-                                color: isSelected
-                                    ? theme.colorScheme.onSurface
-                                    : theme.colorScheme.onSurface.withValues(
-                                        alpha: 0.38,
-                                      ),
-                              ),
-                            ),
-                          );
+                  _soundWheel(
+                    hour: false,
+                    child: SizedBox(
+                      width: 64,
+                      child: ListWheelScrollView.useDelegate(
+                        controller: _minuteController,
+                        itemExtent: 40,
+                        physics: const FixedExtentScrollPhysics(),
+                        perspective: 0.003,
+                        diameterRatio: 1.2,
+                        onSelectedItemChanged: (index) {
+                          if (_minuteUserScroll) {
+                            Haptics.select(context);
+                            InteractionSounds.play('tick');
+                          }
+                          setState(() {
+                            _minute = _minutes[index];
+                          });
+                          _notify();
                         },
+                        childDelegate: ListWheelChildBuilderDelegate(
+                          childCount: _minutes.length,
+                          builder: (context, index) {
+                            final m = _minutes[index];
+                            final isSelected = m == _minute;
+                            return Center(
+                              child: Text(
+                                m.toString().padLeft(2, '0'),
+                                style: TextStyle(
+                                  fontSize: isSelected ? 20 : 16,
+                                  fontWeight: isSelected
+                                      ? FontWeight.w700
+                                      : FontWeight.w400,
+                                  color: isSelected
+                                      ? theme.colorScheme.onSurface
+                                      : theme.colorScheme.onSurface.withValues(
+                                          alpha: 0.38,
+                                        ),
+                                ),
+                              ),
+                            );
+                          },
+                        ),
                       ),
                     ),
                   ),

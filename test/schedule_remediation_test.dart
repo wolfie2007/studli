@@ -4,6 +4,7 @@ import 'dart:convert';
 import 'package:study_library/services/widget_sync.dart';
 import 'package:study_library/services/studli_route.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:study_library/features/timetable/timetable_time_picker.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:sqflite_common_ffi/sqflite_ffi.dart';
@@ -158,6 +159,43 @@ void main() {
       WidgetSync.unbind(store);
       await WidgetSync.flush();
       expect(writes, hasLength(2));
+    },
+  );
+
+  testWidgets(
+    'time wheel sounds follow user scrolling, not programmatic changes',
+    (tester) async {
+      const channel = MethodChannel('study_library/platform');
+      final sounds = <String>[];
+      TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+          .setMockMethodCallHandler(channel, (call) async {
+            if (call.method == 'playInteractionSound') {
+              sounds.add(call.arguments['sound'] as String);
+            }
+            return null;
+          });
+      addTearDown(
+        () => TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+            .setMockMethodCallHandler(channel, null),
+      );
+      Widget picker(int time) => MaterialApp(
+        home: Scaffold(
+          body: StudliTimePicker(initialMinutes: time, onTimeChanged: (_) {}),
+        ),
+      );
+      await tester.pumpWidget(picker(8 * 60));
+      await tester.pump();
+      expect(sounds, isEmpty);
+      await tester.drag(
+        find.byType(ListWheelScrollView).first,
+        const Offset(0, -80),
+      );
+      await tester.pumpAndSettle();
+      expect(sounds, contains('tick'));
+      sounds.clear();
+      await tester.pumpWidget(picker(10 * 60 + 30));
+      await tester.pumpAndSettle();
+      expect(sounds, isEmpty);
     },
   );
 

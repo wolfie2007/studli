@@ -26,6 +26,7 @@ class StudliRoute {
       'library',
       'search',
       'favorites',
+      'tools',
       'settings',
       'import',
       'timetable',

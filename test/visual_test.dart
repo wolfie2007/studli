@@ -162,7 +162,7 @@ void main() {
     await settle();
     await tester.tap(find.byTooltip('Back').first);
     await settle();
-    await tester.tap(find.bySemanticsLabel('Search').first);
+    await tester.tap(find.text('Search your library').first);
     await settle();
     await tester.enterText(find.byType(TextField).first, 'binary treess');
     await capture('search');
@@ -171,7 +171,9 @@ void main() {
     // keyboard is dismissed first and the tab is switched after it (V6).
     FocusManager.instance.primaryFocus?.unfocus();
     await settle();
-    await tester.tap(find.bySemanticsLabel('Favorites').first);
+    await tester.tap(find.byTooltip('Back').first);
+    await settle();
+    await tester.tap(find.bySemanticsLabel('Favourites').first);
     await capture('favorites');
     expect(tester.testTextInput.isVisible, isFalse);
     for (final (type, label) in <(String?, String)>[

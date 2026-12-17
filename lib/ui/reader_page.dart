@@ -1,5 +1,7 @@
 import 'dart:async';
 import 'dart:io';
+import 'dart:ui' as ui;
+import '../core/reader_preview.dart';
 import 'package:flutter/material.dart' hide DataRow;
 import 'package:path/path.dart' as p;
 import 'package:pdfrx/pdfrx.dart';
@@ -103,7 +105,7 @@ class _PaperSkeletonState extends State<_PaperSkeleton>
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
-    if (Motion.reduced(context)) {
+    if (Motion.reduced(context) || MotionScope.liteOf(context)) {
       breath.value = 1;
       breath.stop();
     } else if (!breath.isAnimating) {
@@ -127,16 +129,10 @@ class _PaperSkeletonState extends State<_PaperSkeleton>
           color: Theme.of(context).colorScheme.surface,
           borderRadius: BorderRadius.circular(10),
         ),
-        child: AnimatedBuilder(
-          animation: breath,
-          builder: (context, _) => Center(
-            child: Opacity(
-              opacity: .24 + .30 * breath.value,
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                children: [const SketchIcon(Sketch.pdf, size: 28)],
-              ),
-            ),
+        child: Center(
+          child: FadeTransition(
+            opacity: Tween<double>(begin: .24, end: .54).animate(breath),
+            child: const SketchIcon(Sketch.pdf, size: 28),
           ),
         ),
       ),
@@ -171,6 +167,10 @@ class _ReaderPageState extends State<ReaderPage>
   final imageTransform = TransformationController();
   late MaterialItem item = widget.item;
   late int page = widget.matchPage ?? item.page;
+  int _opened = DateTime.now().millisecondsSinceEpoch;
+  late int _queuedPage = widget.item.page;
+  Future<void> _pageWrite = Future.value();
+  int _writeRevision = 0;
   int total = 0;
   bool showFind = false, missing = false, checking = true;
   bool pdfMounted = false, pdfReady = false;
@@ -198,6 +198,27 @@ class _ReaderPageState extends State<ReaderPage>
   /// Bumped to rebuild the viewer from scratch (a fresh document reference
   /// asks the engine for the password again).
   int pdfEpoch = 0;
+  ui.Image? _openingImage;
+  PreviewKey get _previewKey =>
+      (boundGeneration!, item.id, item.fileId ?? '', item.hash, page);
+
+  void _loadOpeningImage() {
+    _openingImage?.dispose();
+    _openingImage = item.type == 'pdf'
+        ? widget.store.readerPreview.read(_previewKey)
+        : null;
+  }
+
+  void _queuePreview() {
+    if (pdfReady &&
+        pdf.isReady &&
+        passwordAttempts == 0 &&
+        !deleted &&
+        !missing) {
+      widget.store.readerPreview.schedule(this, _previewKey, pdf.document);
+    }
+  }
+
   int findEpoch = 0;
   bool _findSuspended = false;
   IndexingCancellation _readerIndexCancellation = IndexingCancellation();
@@ -551,14 +572,13 @@ class _ReaderPageState extends State<ReaderPage>
     WidgetsBinding.instance.addObserver(this);
     boundItemId = item.id;
     boundGeneration = widget.store.generation.path;
+    _loadOpeningImage();
     widget.store.addListener(storageChanged);
     widget.store.itemNotifier(boundItemId!).addListener(refresh);
     bookmarkSnapshot = bookmarks.join(',');
     viewport.addListener(viewportTick);
     find.text = widget.matchQuery ?? '';
-    widget.store.updateItem(item.id, {
-      'opened': DateTime.now().millisecondsSinceEpoch,
-    });
+    widget.store.updateItem(item.id, {'opened': _opened});
     widget.store.setSetting('resumeItem', item.id);
     // The Library offers to continue from here (X5). Unlike the launch
     // pointer, this one stays until the reader's card is dismissed.
@@ -572,9 +592,9 @@ class _ReaderPageState extends State<ReaderPage>
   }
 
   void _schedulePdfMount() {
-    if (!mounted || pdfMounted) return;
+    if (!mounted || pdfMounted || item.type != 'pdf') return;
     final animation = ModalRoute.of(context)?.animation;
-    if (animation == null || !animation.isAnimating) {
+    if (animation == null || animation.isCompleted) {
       _mountPdf();
       return;
     }
@@ -644,8 +664,10 @@ class _ReaderPageState extends State<ReaderPage>
         replacement ||
         identityChanged ||
         item.fileId != next.fileId ||
+        item.hash != next.hash ||
         boundGeneration != widget.store.generation.path;
     if (documentChanged) {
+      widget.store.readerPreview.cancel(this);
       _cancelReaderIndexing();
       stopPdfMotion();
       findDebounce?.cancel();
@@ -684,20 +706,30 @@ class _ReaderPageState extends State<ReaderPage>
         pdf = PdfViewerController();
         total = 0;
         page = next.page.clamp(1, 1 << 30);
+        _loadOpeningImage();
+        _queuedPage = page;
+        _writeRevision++;
+        _pageWrite = Future.value();
+        _opened = identityChanged
+            ? DateTime.now().millisecondsSinceEpoch
+            : next.data['opened'] as int? ?? _opened;
         checking = true;
         imageTransform.value = Matrix4.identity();
       }
     });
     if (identityChanged) {
-      unawaited(
-        widget.store.updateItem(next.id, {
-          'opened': DateTime.now().millisecondsSinceEpoch,
-        }),
-      );
+      unawaited(widget.store.updateItem(next.id, {'opened': _opened}));
       unawaited(widget.store.setSetting('resumeItem', next.id));
       unawaited(widget.store.setSetting('continueItem', next.id));
     }
-    if (documentChanged) unawaited(check());
+    if (documentChanged) {
+      unawaited(check());
+      if (!pdfMounted && next.type == 'pdf' && _routeAnimation == null) {
+        WidgetsBinding.instance.addPostFrameCallback(
+          (_) => _schedulePdfMount(),
+        );
+      }
+    }
     if (!documentChanged && indexChanged && find.text.trim().isNotEmpty) {
       if (next.state != 'indexing') {
         indexSearchDebounce?.cancel();
@@ -741,6 +773,8 @@ class _ReaderPageState extends State<ReaderPage>
   @override
   void dispose() {
     _cancelReaderIndexing();
+    widget.store.readerPreview.cancel(this);
+    _openingImage?.dispose();
     _detachRoute();
     WidgetsBinding.instance.removeObserver(this);
     findEpoch++;
@@ -776,16 +810,36 @@ class _ReaderPageState extends State<ReaderPage>
     );
   }
 
-  Future<void> persistPage() async {
-    if (item.type == 'pdf') {
-      await widget.store.updateItem(item.id, {'page': page});
+  Future<void> persistPage() {
+    debounce?.cancel();
+    if (item.type != 'pdf' || page == _queuedPage || missing || deleted) {
+      return _pageWrite;
     }
+    final revision = ++_writeRevision;
+    _queuedPage = page;
+    return _pageWrite = widget.store
+        .saveReadingPage(
+          id: item.id,
+          fileId: item.fileId,
+          generationPath: boundGeneration!,
+          opened: _opened,
+          page: page,
+        )
+        .catchError((Object error) {
+          if (revision != _writeRevision) return;
+          _queuedPage = -1; // Retry on the next flush, even at the same page.
+          if (mounted && ModalRoute.isCurrentOf(context) == true) {
+            feedback(context, readableError(error));
+          } else {
+            debugPrint('Reading position could not be saved: $error');
+          }
+        });
   }
 
-  Future<void> back() async {
-    await persistPage();
-    await widget.store.setSetting('resumeItem', null);
-    if (mounted) Navigator.pop(context);
+  void back() {
+    if (mounted && ModalRoute.isCurrentOf(context) == true) {
+      Navigator.pop(context);
+    }
   }
 
   Future<String?> password() async {
@@ -1009,7 +1063,6 @@ class _ReaderPageState extends State<ReaderPage>
       final next = await widget.store.relink(item.id, files.first);
       if (!mounted) return;
       bindMaterial(next, replacement: true);
-      await check();
       widget.indexer.kick();
     } catch (e) {
       if (mounted) feedback(context, readableError(e));
@@ -1207,25 +1260,38 @@ class _ReaderPageState extends State<ReaderPage>
         },
         onPageChanged: (n) {
           if (!mounted || epoch != pdfEpoch || n == null) return;
+          if (!pdfReady) return;
           setState(() => page = n);
+          _queuePreview();
           debounce?.cancel();
           debounce = Timer(const Duration(milliseconds: 350), persistPage);
         },
         pagePaintCallbacks: [paintMatches],
-        onViewerReady: (document, controller) {
+        onViewerReady: (document, controller) async {
           if (!mounted || epoch != pdfEpoch) return;
           final target = page.clamp(1, document.pages.length);
           page = target;
           if (controller.pageNumber != target) {
-            unawaited(
-              controller.goToPage(pageNumber: target, duration: Duration.zero),
+            await controller.goToPage(
+              pageNumber: target,
+              duration: Duration.zero,
             );
+            if (!mounted || epoch != pdfEpoch) return;
           }
           searcher?.dispose();
           searcher = PdfTextSearcher(controller)..addListener(searchUpdated);
           _indexOpenedIfNeeded();
           if (find.text.isNotEmpty) runFind();
-          if (mounted) setState(() => pdfReady = true);
+          WidgetsBinding.instance.addPostFrameCallback((_) {
+            if (!mounted || epoch != pdfEpoch) return;
+            setState(() => pdfReady = true);
+            _queuePreview();
+            if (target != _queuedPage) {
+              debounce?.cancel();
+              debounce = Timer(const Duration(milliseconds: 350), persistPage);
+            }
+          });
+          WidgetsBinding.instance.scheduleFrame();
         },
         errorBannerBuilder: (context, error, stack, d) {
           if (!mounted || epoch != pdfEpoch) return const SizedBox.shrink();
@@ -1277,18 +1343,44 @@ class _ReaderPageState extends State<ReaderPage>
     );
   }
 
-  Widget pdfSurface() => Stack(
-    fit: StackFit.expand,
-    children: [
-      if (pdfMounted)
-        AnimatedOpacity(
-          opacity: pdfReady ? 1 : 0,
-          duration: Motion.time(context, const Duration(milliseconds: 180)),
-          child: document(),
+  Widget pdfSurface() {
+    final duration = Motion.time(context, Motion.fast);
+    return Stack(
+      fit: StackFit.expand,
+      children: [
+        if (pdfMounted && !checking)
+          IgnorePointer(
+            ignoring: !pdfReady,
+            // Let pdfrx paint behind the cover while positioning the page.
+            child: document(),
+          ),
+        // Keep the paper in the same bounds from the first frame through
+        // file verification. Remove its ticker as soon as the dissolve ends.
+        Positioned.fill(
+          child: IgnorePointer(
+            child: AnimatedSwitcher(
+              duration: duration,
+              layoutBuilder: (current, previous) => Stack(
+                fit: StackFit.expand,
+                children: [...previous, ?current],
+              ),
+              child: pdfReady
+                  ? null
+                  : ColoredBox(
+                      key: ValueKey(pdfEpoch),
+                      color: Theme.of(context).brightness == Brightness.dark
+                          ? warmCharcoal
+                          : const Color(0xfff1efe9),
+                      child: _openingImage == null || checking || missing
+                          ? const _PaperSkeleton()
+                          : RawImage(image: _openingImage, fit: BoxFit.contain),
+                    ),
+            ),
+          ),
         ),
-      if (!pdfReady) const _PaperSkeleton(),
-    ],
-  );
+      ],
+    );
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -1309,7 +1401,13 @@ class _ReaderPageState extends State<ReaderPage>
       onPopInvokedWithResult: (didPop, _) {
         if (didPop) {
           unawaited(persistPage());
-          unawaited(widget.store.setSetting('resumeItem', null));
+          unawaited(
+            widget.store
+                .clearReaderResume(item.id, boundGeneration!, _opened)
+                .catchError(
+                  (Object e) => debugPrint('Could not clear reader resume: $e'),
+                ),
+          );
         }
       },
       child: Scaffold(
@@ -1320,7 +1418,7 @@ class _ReaderPageState extends State<ReaderPage>
             AnimatedPadding(
               duration: Motion.time(context, Motion.chrome),
               curve: Curves.fastEaseInToSlowEaseOut,
-              padding: item.type == 'pdf' && !missing && !checking
+              padding: item.type == 'pdf' && !missing
                   // Reserve the same reading bounds with controls visible or
                   // hidden. Showing controls never covers a page's first line,
                   // and a drag never triggers a viewport-resize animation.
@@ -1332,7 +1430,7 @@ class _ReaderPageState extends State<ReaderPage>
               child: Stack(
                 fit: StackFit.expand,
                 children: [
-                  checking
+                  checking && item.type != 'pdf'
                       ? const Center(
                           child: DelayedLoader(
                             child: CircularProgressIndicator(),
@@ -1706,10 +1804,16 @@ Future<void> toggleFavoriteWithUndo(
     item.favorite ? 'Removed from favorites.' : 'Added to favorites.',
     action: SnackBarAction(
       label: 'Undo',
-      onPressed: () => store.updateItem(item.id, {
-        'favorite': item.favorite ? 1 : 0,
-        'favorited': item.data['favorited'],
-      }),
+      onPressed: () async {
+        try {
+          await store.updateItem(item.id, {
+            'favorite': item.favorite ? 1 : 0,
+            'favorited': item.data['favorited'],
+          });
+        } catch (error) {
+          if (context.mounted) feedback(context, readableError(error));
+        }
+      },
     ),
   );
 }

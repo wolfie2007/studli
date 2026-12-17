@@ -6,6 +6,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:sqflite_common_ffi/sqflite_ffi.dart';
 import 'package:study_library/core/indexer.dart';
 import 'package:study_library/core/library_store.dart';
+import 'package:study_library/core/note_drafts.dart';
 import 'package:study_library/features/timetable/timetable_pages.dart';
 import 'package:study_library/services/deep_link_router.dart';
 import 'package:study_library/ui/design.dart';
@@ -222,10 +223,7 @@ void main() {
       const text = 'This unfinished paragraph must survive a widget jump.';
       await tester.enterText(body, text);
       await tester.pump(const Duration(milliseconds: 1));
-      expect(
-        await tester.runAsync(() => shell.store.value('draft:new')),
-        isNull,
-      );
+      expect(await tester.runAsync(shell.store.hasNewDrafts), isFalse);
 
       // Invoke before the 350ms autosave. PopScope must run leave(), which saves
       // asynchronously; the root jump must stop rather than bypass that guard.
@@ -240,7 +238,15 @@ void main() {
         if (find.byType(NoteEditorPage).evaluate().isEmpty) break;
       }
       await tester.pumpAndSettle();
-      final draft = await tester.runAsync(() => shell.store.value('draft:new'));
+      final rows = await tester.runAsync(
+        () => shell.store.db.query(
+          'meta',
+          columns: ['key'],
+          where: "key GLOB 'draft:new:*'",
+        ),
+      );
+      final key = rows!.single['key'] as String;
+      final draft = await tester.runAsync(() => shell.store.value(key));
       expect(draft, isA<Map>().having((value) => value['body'], 'body', text));
       expect(find.byType(NoteEditorPage), findsNothing);
       expect(find.text('Shell tab 3'), findsOneWidget);

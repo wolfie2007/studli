@@ -17,6 +17,7 @@ class SearchEngine {
     int limit = 30,
     int offset = 0,
     bool? typoTolerance,
+    bool exactOnly = false,
     bool Function()? isCanceled,
   }) async {
     void checkCanceled() {
@@ -24,13 +25,23 @@ class SearchEngine {
     }
 
     checkCanceled();
-    final terms = words(query).toSet().take(12).toList();
+    final unique = words(query).toSet();
+    if (exactOnly && unique.length > 12) {
+      throw const FormatException(
+        'Use up to 12 different words for exact search.',
+      );
+    }
+    final terms = unique.take(12).toList();
     if (terms.isEmpty) return const SearchResults([]);
     var truncated = false;
     final expansions = <String, List<String>>{};
     final fuzzy = <String, String>{};
     for (final term in terms) {
       checkCanceled();
+      if (exactOnly) {
+        expansions[term] = [term];
+        continue;
+      }
       final exact = <String>{term};
       if (term.length >= 2) {
         final prefix = await store.db.rawQuery(
@@ -129,9 +140,12 @@ class SearchEngine {
     final quoted = RegExp(
       r'"([^"]+)"',
     ).allMatches(query).map((m) => normalize(m.group(1)!)).toList();
+    final normalizedQuery = normalize(query.replaceAll('"', ''));
     final hits = <SearchHit>[];
     // Resolve bounded candidates in batches; opening a file is never part of search.
-    final ids = matches.keys.toList();
+    final ids = matches.keys
+        .where((id) => !exactOnly || matches[id]!.terms.length == terms.length)
+        .toList();
     if (ids.length > 1000) truncated = true;
     for (var begin = 0; begin < ids.length && begin < 1000; begin += 100) {
       checkCanceled();
@@ -156,14 +170,7 @@ class SearchEngine {
           pageNumbers.removeRange(900, pageNumbers.length);
           truncated = true;
         }
-        final pages = pageNumbers.isEmpty
-            ? <DataRow>[]
-            : await store.db.query(
-                'pages',
-                where:
-                    'materialId=? AND page IN (${List.filled(pageNumbers.length, '?').join(',')})',
-                whereArgs: [item.id, ...pageNumbers],
-              );
+        final pages = await store.matchingPageTexts(item.id, pageNumbers);
         checkCanceled();
         final texts = <String, String>{
           'title': item.title,
@@ -171,24 +178,29 @@ class SearchEngine {
           'details': item.details,
           'subject': item.subjectName,
           'note': item.body,
-          for (final page in pages)
-            'page:${page['page']}': page['text'] as String,
+          for (final page in pages.entries) 'page:${page.key}': page.value,
         };
         if (quoted.any(
-          (phrase) =>
-              !texts.values.any((text) => normalize(text).contains(phrase)),
+          (phrase) => !texts.values.any((text) {
+            if (!exactOnly) return normalize(text).contains(phrase);
+            final tokens = words(phrase);
+            if (tokens.isEmpty) return false;
+            return ' ${words(text).join(' ')} '.contains(
+              ' ${tokens.join(' ')} ',
+            );
+          }),
         )) {
           continue;
         }
-        final normalizedQuery = normalize(query.replaceAll('"', ''));
         var rank = match.terms.length == terms.length ? 10000 : 0;
         String source = 'content';
         String text = '';
-        if (normalize(item.title) == normalizedQuery) {
+        final normalizedTitle = normalize(item.title);
+        if (normalizedTitle == normalizedQuery) {
           rank += 9000;
           source = 'title';
           text = item.title;
-        } else if (normalize(item.title).startsWith(normalizedQuery)) {
+        } else if (normalizedTitle.startsWith(normalizedQuery)) {
           rank += 8000;
           source = 'title';
           text = item.title;
@@ -205,7 +217,7 @@ class SearchEngine {
             );
           source = best.first['field'] as String;
           text = source == 'content'
-              ? (pages.firstOrNull?['text'] as String? ?? '')
+              ? (pages[pageNumbers.firstOrNull] ?? '')
               : texts[source] ?? '';
           rank += _fieldWeight(source) * 100;
           if (texts.values.any((s) => normalize(s).contains(normalizedQuery))) {
@@ -229,10 +241,11 @@ class SearchEngine {
         if (onlyFuzzy) rank -= 500;
         final matchedWords = match.rows
             .map((r) => r['token'] as String)
+            .toSet()
             .toList();
         hits.add(
           SearchHit(
-            matchedWords: matchedWords.toSet().toList(),
+            matchedWords: matchedWords,
             item: item,
             snippet: snippetAround(text, matchedWords),
             source: source,

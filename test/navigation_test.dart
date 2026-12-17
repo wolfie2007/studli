@@ -166,6 +166,32 @@ void main() {
     await tester.pumpWidget(const SizedBox.shrink());
   });
 
+  testWidgets('the title travels from shelf to subject and back', (
+    tester,
+  ) async {
+    await tester.runAsync(() async {
+      await store.saveProfile({'complete': true});
+      await store.saveSubject('Biology');
+    });
+    await tester.pumpWidget(StudyLibraryApp(store: store, indexer: indexer));
+    await settle(tester);
+    final flight = find.byKey(const ValueKey('subject-title-flight'));
+    await tester.tap(find.text('Biology').first);
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 110));
+    expect(flight, findsOneWidget);
+    await settle(tester);
+    expect(flight, findsNothing);
+    await tester.tap(find.byTooltip('Back').first);
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 80));
+    expect(flight, findsOneWidget);
+    await settle(tester);
+    expect(flight, findsNothing);
+    expect(find.text('Biology'), findsOneWidget);
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
   testWidgets('one rule for every tab: the same tab goes up', (tester) async {
     tester.view.physicalSize = const Size(390, 844);
     tester.view.devicePixelRatio = 1;
@@ -204,10 +230,25 @@ void main() {
       reason: 'the tab you are on goes up (C2)',
     );
 
+    await tester.runAsync(() => store.setSetting('motion', 'reduced'));
+    await settle(tester);
+    await tester.drag(settings, const Offset(0, -700));
+    await settle(tester);
+    expect(
+      tester.state<ScrollableState>(settings).position.pixels,
+      greaterThan(100),
+    );
+    await tester.tap(find.byKey(const ValueKey('nav-3')));
+    await tester.pump();
+    expect(tester.takeException(), isNull);
+    expect(tester.state<ScrollableState>(settings).position.pixels, 0);
+
     // The Library has a stack, so the same tap pops back to the shelf.
     await tester.tap(find.byKey(const ValueKey('nav-0')));
     await settle(tester);
     await tester.tap(find.text('Biology').first);
+    await tester.pump();
+    expect(find.byKey(const ValueKey('subject-title-flight')), findsNothing);
     await settle(tester);
     expect(find.text('Cell revision'), findsWidgets);
     await tester.tap(find.byKey(const ValueKey('nav-0')));

@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'package:crypto/crypto.dart';
 import 'package:sqflite/sqflite.dart';
@@ -7,6 +8,50 @@ import '../../core/settings_repository.dart';
 import 'classroom_models.dart';
 import 'drive_failures.dart';
 import 'sync_engine.dart';
+
+/// A worker's outcomes belong to the connection that started it. Native auth
+/// may finish after a foreground disconnect/reconnect has replaced that owner.
+class ClassroomConnectionSnapshot {
+  final Map<String, Object?> _settings;
+  ClassroomConnectionSnapshot._(Map<String, Object?> settings)
+    : _settings = Map.unmodifiable(settings);
+
+  static Future<ClassroomConnectionSnapshot> capture(LibraryStore store) =>
+      store.lock.synchronized(
+        () async => ClassroomConnectionSnapshot._(
+          Map<String, Object?>.from(
+            await store.value('settings') as Map? ?? {},
+          ),
+        ),
+      );
+
+  bool get connected => _settings['classroomConnected'] == true;
+  String? get accountId => _settings['classroomAccountId'] as String?;
+  String? get accountEmail => _settings['classroomAccountEmail'] as String?;
+
+  Future<T> run<T>(LibraryStore store, FutureOr<T> Function() action) =>
+      store.lock.synchronized(() async {
+        final current = Map<String, Object?>.from(
+          await store.value('settings') as Map? ?? {},
+        );
+        if ((current['classroomAccountEpoch'] ?? 0) !=
+                (_settings['classroomAccountEpoch'] ?? 0) ||
+            current['classroomAccountId'] != accountId ||
+            current['classroomAccountEmail'] != accountEmail ||
+            current['classroomConnected'] != _settings['classroomConnected']) {
+          throw const SyncCanceled();
+        }
+        // Service/repository constructors must capture the checked durable
+        // epoch, never an obsolete store cache or a replacement connection.
+        store.settings = current;
+        return await action();
+      });
+
+  Future<void> update(LibraryStore store, Map<String, Object?> patch) =>
+      run(store, () async {
+        store.settings = await SettingsRepository(store.db).update(patch);
+      });
+}
 
 class ClassroomSyncRepository implements SyncLocalGateway {
   final LibraryStore store;
@@ -28,6 +73,41 @@ class ClassroomSyncRepository implements SyncLocalGateway {
 
   String _checkpointKey(String courseId) =>
       'classroomCheckpoint:$_accountEpoch:$courseId';
+
+  String _metadataFailureKey(String courseId) =>
+      'classroomMetadataFailures:$_accountEpoch:$courseId';
+
+  Future<Map<String, bool>> _metadataFailures(
+    DatabaseExecutor db,
+    String courseId,
+  ) async {
+    final rows = await db.query(
+      'meta',
+      where: 'key=?',
+      whereArgs: [_metadataFailureKey(courseId)],
+    );
+    return rows.isEmpty
+        ? {}
+        : Map<String, bool>.from(
+            jsonDecode(rows.single['value'] as String) as Map,
+          );
+  }
+
+  Future<void> _saveMetadataFailures(
+    DatabaseExecutor db,
+    String courseId,
+    Map<String, bool> failures,
+  ) async {
+    if (failures.isEmpty) {
+      await db.delete(
+        'meta',
+        where: 'key=?',
+        whereArgs: [_metadataFailureKey(courseId)],
+      );
+    } else {
+      await store.putValue(_metadataFailureKey(courseId), failures, db);
+    }
+  }
 
   Future<Map<String, Object?>> backgroundCheckpoint(String courseId) async =>
       Map<String, Object?>.from(
@@ -283,6 +363,10 @@ class ClassroomSyncRepository implements SyncLocalGateway {
     await assertAccount();
     await _assertLease(courseId);
     await store.db.transaction((tx) async {
+      final present = inventory.map((item) => item.remoteFileId).toSet();
+      final failures = await _metadataFailures(tx, courseId);
+      failures.removeWhere((id, _) => !present.contains(id));
+      await _saveMetadataFailures(tx, courseId, failures);
       await tx.update(
         'remote_items',
         {'sourceMissing': 1},
@@ -600,39 +684,48 @@ class ClassroomSyncRepository implements SyncLocalGateway {
         await assertAccount();
         final item = failure.attachment;
         await _assertLease(item.courseId);
-        final existing = await store.db.query(
-          'remote_items',
-          where: 'remoteFileId=? AND courseId=?',
-          whereArgs: [item.remoteFileId, item.courseId],
-        );
-        final kind = classifyDriveFailure(failure.error);
-        final permanent = {
-          DriveFailureKind.missing,
-          DriveFailureKind.noPermission,
-          DriveFailureKind.adminBlocked,
-        }.contains(kind);
-        final message = permanent
-            ? driveFailureMessage(kind, title: item.title)
-            : 'Could not check the latest file metadata. Try syncing again.';
-        if (existing.isNotEmpty) {
-          await store.db.update(
+        await store.db.transaction((tx) async {
+          final existing = await tx.query(
             'remote_items',
-            {
-              'error': message,
-              if (existing.single['localDocId'] == null)
-                'status': permanent ? 'unavailable' : 'failed',
-            },
             where: 'remoteFileId=? AND courseId=?',
             whereArgs: [item.remoteFileId, item.courseId],
           );
-        } else {
-          await _upsertItem(
-            store.db,
-            item,
-            permanent ? RemoteItemStatus.unavailable : RemoteItemStatus.failed,
-            error: message,
-          );
-        }
+          final kind = classifyDriveFailure(failure.error);
+          final permanent = {
+            DriveFailureKind.missing,
+            DriveFailureKind.noPermission,
+            DriveFailureKind.adminBlocked,
+          }.contains(kind);
+          final message = permanent
+              ? driveFailureMessage(kind, title: item.title)
+              : 'Could not check the latest file metadata. Try syncing again.';
+          if (existing.isNotEmpty) {
+            await tx.update(
+              'remote_items',
+              {
+                'error': message,
+                if (existing.single['localDocId'] == null)
+                  'status': permanent ? 'unavailable' : 'failed',
+              },
+              where: 'remoteFileId=? AND courseId=?',
+              whereArgs: [item.remoteFileId, item.courseId],
+            );
+          } else {
+            await _upsertItem(
+              tx,
+              item,
+              permanent
+                  ? RemoteItemStatus.unavailable
+                  : RemoteItemStatus.failed,
+              error: message,
+            );
+          }
+          // Keep downloaded snapshot identity/status intact while retaining a
+          // machine-readable outcome across later background batches.
+          final failures = await _metadataFailures(tx, item.courseId);
+          failures[item.remoteFileId] = !permanent;
+          await _saveMetadataFailures(tx, item.courseId, failures);
+        });
       });
 
   Future<void> savePlan(String courseId, SyncPlan plan) async {
@@ -640,6 +733,21 @@ class ClassroomSyncRepository implements SyncLocalGateway {
       await assertAccount();
       await _assertLease(courseId);
       await store.db.transaction((tx) async {
+        final failures = await _metadataFailures(tx, courseId);
+        for (final item in [
+          ...plan.alreadyKnown,
+          ...plan.changedSnapshots,
+          ...plan.downloads,
+          ...plan.unsupported,
+          ...plan.unavailable,
+          ...plan.tombstoned,
+          ...plan.contentDuplicates.values.map(
+            (duplicate) => duplicate.attachment,
+          ),
+        ]) {
+          failures.remove(item.remoteFileId);
+        }
+        await _saveMetadataFailures(tx, courseId, failures);
         for (final item in plan.alreadyKnown) {
           await tx.update(
             'remote_items',
@@ -886,13 +994,47 @@ class ClassroomSyncRepository implements SyncLocalGateway {
     courseId == null ? [] : [courseId],
   );
 
+  /// Only live sources contribute to the course outcome. A later background
+  /// batch must not conceal a failure or update notice in an earlier batch.
+  Future<({int failures, int updates, bool pending, bool retryable})>
+  courseOutcomes(String courseId) async {
+    final rows = await store.db.query(
+      'remote_items',
+      columns: ['remoteFileId', 'status', 'hasUpdate'],
+      where: 'courseId=? AND deletedByUser=0 AND sourceMissing=0',
+      whereArgs: [courseId],
+    );
+    final metadataFailures = await _metadataFailures(store.db, courseId);
+    return (
+      failures: rows
+          .where(
+            (row) =>
+                row['status'] == 'failed' ||
+                row['status'] == 'unavailable' ||
+                metadataFailures.containsKey(row['remoteFileId']),
+          )
+          .length,
+      updates: rows.where((row) => row['hasUpdate'] == 1).length,
+      pending: rows.any(
+        (row) => row['status'] == 'pending' || row['status'] == 'downloading',
+      ),
+      retryable: rows.any(
+        (row) =>
+            row['status'] == 'failed' ||
+            row['status'] == 'pending' ||
+            row['status'] == 'downloading' ||
+            metadataFailures[row['remoteFileId']] == true,
+      ),
+    );
+  }
+
   Future<void> resetCourseMemory(String courseId) =>
       store.lock.synchronized(() async {
         await assertAccount();
         await store.db.delete(
           'meta',
-          where: 'key=?',
-          whereArgs: [_checkpointKey(courseId)],
+          where: 'key IN (?,?)',
+          whereArgs: [_checkpointKey(courseId), _metadataFailureKey(courseId)],
         );
         await store.db.delete(
           'classroom_sync_leases',
@@ -945,8 +1087,8 @@ class ClassroomSyncRepository implements SyncLocalGateway {
         final epoch = (settings['classroomAccountEpoch'] as int? ?? 0) + 1;
         await tx.delete(
           'meta',
-          where: 'key LIKE ?',
-          whereArgs: ['classroomCheckpoint:%'],
+          where: 'key LIKE ? OR key LIKE ?',
+          whereArgs: ['classroomCheckpoint:%', 'classroomMetadataFailures:%'],
         );
         await tx.delete('classroom_sync_leases');
         await tx.delete('classroom_versions');

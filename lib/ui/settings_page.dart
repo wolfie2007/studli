@@ -4,6 +4,7 @@ import '../core/indexer.dart';
 import '../core/models.dart';
 import '../core/platform_bridge.dart';
 import 'design.dart';
+import 'index_progress_page.dart';
 import 'backup_pages.dart';
 import 'import_page.dart';
 import 'reader_page.dart';
@@ -14,6 +15,8 @@ import 'subject_forms.dart';
 import 'opening.dart';
 import '../features/classroom_sync/classroom_sync_page.dart';
 import '../features/timetable/timetable_pages.dart';
+
+export 'index_progress_page.dart';
 
 class SettingsPage extends StatefulWidget {
   final LibraryStore store;
@@ -46,17 +49,26 @@ class _SettingsPageState extends State<SettingsPage> {
   }
 
   void changed() {
-    dirty = true;
+    final domain = store.lastChange?.domain;
+    if (domain == null ||
+        domain == StoreChangeDomain.library ||
+        domain == StoreChangeDomain.generation) {
+      dirty = true;
+      if (domain == StoreChangeDomain.generation) lastScan = null;
+    }
     if (mounted && widget.active) setState(() {});
   }
 
   @override
   void didUpdateWidget(SettingsPage oldWidget) {
     super.didUpdateWidget(oldWidget);
-    if (!oldWidget.active && widget.active) {
+    if (oldWidget.store != store) {
+      oldWidget.store.removeListener(changed);
+      store.addListener(changed);
       dirty = true;
       lastScan = null;
     }
+    if (!oldWidget.active && widget.active) dirty = true;
   }
 
   @override
@@ -91,7 +103,13 @@ class _SettingsPageState extends State<SettingsPage> {
             child: InkWell(
               onTap: () => Navigator.push(
                 context,
-                MaterialPageRoute(builder: (_) => StoragePage(store: store)),
+                MaterialPageRoute(
+                  builder: (_) => StoragePage(
+                    store: store,
+                    totals: totalsFuture,
+                    bytes: storageFuture,
+                  ),
+                ),
               ),
               borderRadius: BorderRadius.circular(16),
               child: Container(
@@ -116,13 +134,24 @@ class _SettingsPageState extends State<SettingsPage> {
                     return Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
-                        _storageRow('Library files', formatBytes(total)),
+                        _storageRow(
+                          'Library files',
+                          snapshot.hasError
+                              ? 'Unavailable'
+                              : snapshot.hasData
+                              ? formatBytes(total)
+                              : '\u2026',
+                        ),
                         const SizedBox(height: 10),
                         FutureBuilder<int>(
                           future: storageFuture,
                           builder: (context, s) => _storageRow(
-                            'With search index and working copies',
-                            s.hasData ? formatBytes(s.data!) : '…',
+                            'Library on disk',
+                            s.hasError
+                                ? 'Unavailable'
+                                : s.hasData
+                                ? formatBytes(s.data!)
+                                : '\u2026',
                           ),
                         ),
                         if (rows.isNotEmpty) ...[
@@ -202,14 +231,11 @@ class _SettingsPageState extends State<SettingsPage> {
           () => openClassroom(context),
         ),
         const SectionLabel('Search'),
-        PressScale(
-          child: SwitchListTile(
-            contentPadding: const EdgeInsets.symmetric(horizontal: 24),
-            secondary: const SketchIcon(Sketch.search),
-            title: const Text('Typo tolerance'),
-            value: store.settings['typoTolerance'] != false,
-            onChanged: (v) => store.setSetting('typoTolerance', v),
-          ),
+        _PreferenceSwitch(
+          label: 'Typo tolerance',
+          icon: Sketch.search,
+          value: store.settings['typoTolerance'] != false,
+          save: (v) => store.setSetting('typoTolerance', v),
         ),
         row(
           context,
@@ -255,24 +281,17 @@ class _SettingsPageState extends State<SettingsPage> {
             (v) => store.setSetting('motion', v),
           ),
         ),
-        PressScale(
-          child: SwitchListTile(
-            contentPadding: const EdgeInsets.symmetric(horizontal: 24),
-            secondary: const SketchIcon(Sketch.haptics),
-            title: const Text('Haptics'),
-            value: store.settings['haptics'] != false,
-            onChanged: (v) => store.setSetting('haptics', v),
-          ),
+        _PreferenceSwitch(
+          label: 'Haptics',
+          icon: Sketch.haptics,
+          value: store.settings['haptics'] != false,
+          save: (v) => store.setSetting('haptics', v),
         ),
-        PressScale(
-          child: SwitchListTile(
-            contentPadding: const EdgeInsets.symmetric(horizontal: 24),
-            secondary: const SketchIcon(Sketch.effects),
-            title: const Text('Lighter effects'),
-            value: store.settings['motionTier'] == 'lite',
-            onChanged: (v) =>
-                store.setSetting('motionTier', v ? 'lite' : 'full'),
-          ),
+        _PreferenceSwitch(
+          label: 'Lighter effects',
+          icon: Sketch.effects,
+          value: store.settings['motionTier'] == 'lite',
+          save: (v) => store.setSetting('motionTier', v ? 'lite' : 'full'),
         ),
         row(
           context,
@@ -336,11 +355,14 @@ class _SettingsPageState extends State<SettingsPage> {
                       color: theme.colorScheme.onSurface,
                     ),
                   );
-                  final valueText = Text(
-                    value,
-                    textAlign: stacked ? TextAlign.start : TextAlign.end,
-                    style: theme.textTheme.bodyMedium?.copyWith(
-                      color: theme.colorScheme.onSurfaceVariant,
+                  final valueText = _ChangingValue(
+                    value: value,
+                    child: Text(
+                      value,
+                      textAlign: stacked ? TextAlign.start : TextAlign.end,
+                      style: theme.textTheme.bodyMedium?.copyWith(
+                        color: theme.colorScheme.onSurfaceVariant,
+                      ),
                     ),
                   );
                   return Padding(
@@ -413,6 +435,7 @@ class _SettingsPageState extends State<SettingsPage> {
                   title: Text(
                     '${choice[0].toUpperCase()}${choice.substring(1)}',
                   ),
+                  selected: choice == selected,
                   trailing: choice == selected
                       ? const SketchIcon(Sketch.check)
                       : null,
@@ -424,8 +447,12 @@ class _SettingsPageState extends State<SettingsPage> {
         ],
       ),
     );
-    if (value == null || !context.mounted) return;
-    await save(value);
+    if (value == null || value == selected || !context.mounted) return;
+    try {
+      await save(value);
+    } catch (error) {
+      if (context.mounted) feedback(context, readableError(error));
+    }
   }
 
   Future<void> reminders(BuildContext context) async {
@@ -474,6 +501,10 @@ class _SettingsPageState extends State<SettingsPage> {
                           await PlatformBridge.notificationPermission(
                             request: true,
                           );
+                      if (!context.mounted ||
+                          ModalRoute.isCurrentOf(context) != true) {
+                        return;
+                      }
                       set(() => allowed = permission);
                       if (!permission) {
                         await PlatformBridge.notificationSettings();
@@ -548,148 +579,138 @@ class _SettingsPageState extends State<SettingsPage> {
   }
 
   Future<void> profile(BuildContext context) async {
-    final input = TextEditingController(
-      text: store.profile['name'] as String? ?? '',
-    );
-    await sheet(
-      context,
+    await sheet<void>(context, _ProfileSheet(store: store));
+  }
+}
+
+class _PreferenceSwitch extends StatefulWidget {
+  const _PreferenceSwitch({
+    required this.label,
+    required this.icon,
+    required this.value,
+    required this.save,
+  });
+  final String label;
+  final Sketch icon;
+  final bool value;
+  final Future<void> Function(bool) save;
+
+  @override
+  State<_PreferenceSwitch> createState() => _PreferenceSwitchState();
+}
+
+class _PreferenceSwitchState extends State<_PreferenceSwitch> {
+  bool? pending;
+  int revision = 0;
+
+  Future<void> change(bool next) async {
+    // The store serializes writes. Keep the latest gesture visible while
+    // earlier commits are still notifying the Settings page.
+    final request = ++revision;
+    setState(() => pending = next);
+    try {
+      await widget.save(next);
+    } catch (error) {
+      if (mounted && revision == request) {
+        feedback(context, readableError(error));
+      }
+    } finally {
+      if (mounted && revision == request) setState(() => pending = null);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) => PressScale(
+    child: SwitchListTile(
+      contentPadding: const EdgeInsets.symmetric(horizontal: 24),
+      secondary: SketchIcon(widget.icon),
+      title: Text(widget.label),
+      value: pending ?? widget.value,
+      onChanged: change,
+    ),
+  );
+}
+
+class _ProfileSheet extends StatefulWidget {
+  const _ProfileSheet({required this.store});
+  final LibraryStore store;
+
+  @override
+  State<_ProfileSheet> createState() => _ProfileSheetState();
+}
+
+class _ProfileSheetState extends State<_ProfileSheet> {
+  late final input = TextEditingController(
+    text: widget.store.profile['name'] as String? ?? '',
+  );
+  bool saving = false;
+  String? error;
+
+  Future<void> save() async {
+    if (saving) return;
+    setState(() {
+      saving = true;
+      error = null;
+    });
+    try {
+      await widget.store.saveProfile({
+        ...widget.store.profile,
+        'name': input.text,
+      });
+      if (mounted && ModalRoute.isCurrentOf(context) == true) {
+        Navigator.pop(context);
+      }
+    } catch (e) {
+      if (mounted) {
+        setState(() {
+          saving = false;
+          error = readableError(e);
+        });
+      }
+    }
+  }
+
+  @override
+  void dispose() {
+    input.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) => Column(
+    mainAxisSize: MainAxisSize.min,
+    children: [
+      sheetHeader(context, 'Your name'),
       Padding(
-        padding: const EdgeInsets.all(24),
+        padding: const EdgeInsets.fromLTRB(24, 0, 24, 24),
         child: Column(
-          mainAxisSize: MainAxisSize.min,
           children: [
-            sheetHeader(context, 'Your name'),
             TextField(
               controller: input,
+              readOnly: saving,
               maxLength: 60,
-              decoration: const InputDecoration(labelText: 'Name'),
+              textInputAction: TextInputAction.done,
+              onSubmitted: (_) => save(),
+              decoration: InputDecoration(
+                labelText: 'Name',
+                errorText: error,
+                errorMaxLines: 3,
+              ),
             ),
             const Text('This stays on your phone. No account.'),
             const SizedBox(height: 20),
             PressScale(
               child: FilledButton(
-                onPressed: () async {
-                  await store.saveProfile({
-                    ...store.profile,
-                    'name': input.text,
-                  });
-                  if (context.mounted) Navigator.pop(context);
-                },
+                onPressed: saving ? null : save,
                 child: const Text('Save'),
               ),
             ),
+            SizedBox(height: 2, child: saving ? const DelayedLoader() : null),
           ],
         ),
       ),
-    );
-    input.dispose();
-  }
-}
-
-class IndexProgressPage extends StatelessWidget {
-  final LibraryStore store;
-  final LibraryIndexer? indexer;
-  const IndexProgressPage({super.key, required this.store, this.indexer});
-  @override
-  Widget build(BuildContext context) {
-    // Indexing progress is intentionally scoped to `progressNotifier`; the
-    // store no longer broadcasts on every tick, so this screen must subscribe
-    // to the scoped signal to stay live.
-    final Listenable listenable = indexer == null
-        ? store
-        : Listenable.merge([
-            store,
-            indexer!.progressNotifier,
-            indexer!.terminalError,
-          ]);
-    return Scaffold(
-      appBar: AppBar(title: const Text('Search index')),
-      body: ListenableBuilder(
-        listenable: listenable,
-        builder: (context, _) => FutureBuilder<List<MaterialItem>>(
-          future: store.materials(limit: 100000, verifyFiles: false),
-          builder: (context, snapshot) {
-            final files = (snapshot.data ?? [])
-                .where((m) => m.type != 'note')
-                .toList();
-            final done = files
-                .where(
-                  (m) =>
-                      ['complete', 'partial', 'unreadable'].contains(m.state),
-                )
-                .length;
-            final finished =
-                snapshot.hasData &&
-                files.every((m) => !['queued', 'indexing'].contains(m.state));
-            return ListView(
-              children: [
-                PageHeading(
-                  !snapshot.hasData
-                      ? 'Reading your index…'
-                      : done == files.length
-                      ? 'Ready to search.'
-                      : finished
-                      ? 'Some files need attention.'
-                      : 'Refreshing your search.',
-                  subtitle: '$done of ${countLabel(files.length, 'material')}',
-                ),
-                Padding(
-                  padding: const EdgeInsets.all(24),
-                  child: LinearProgressIndicator(
-                    value: files.isEmpty ? 1 : done / files.length,
-                  ),
-                ),
-                if (indexer?.terminalError.value != null)
-                  Padding(
-                    padding: const EdgeInsets.symmetric(horizontal: 24),
-                    child: Column(
-                      children: [
-                        Text(
-                          'Indexing stopped: ${readableError(indexer!.terminalError.value!)}',
-                        ),
-                        PressScale(
-                          child: TextButton(
-                            onPressed: indexer!.kick,
-                            child: const Text('Try indexing again'),
-                          ),
-                        ),
-                      ],
-                    ),
-                  ),
-                for (final file in files)
-                  PressScale(
-                    child: ListTile(
-                      leading: SketchIcon(
-                        file.type == 'pdf' ? Sketch.pdf : Sketch.image,
-                      ),
-                      title: Text(file.title),
-                      subtitle: Text(file.coverage),
-                      trailing: file.state == 'failed'
-                          ? PressScale(
-                              child: TextButton(
-                                onPressed: () => indexer?.retry(file.id),
-                                child: const Text('Retry'),
-                              ),
-                            )
-                          : null,
-                    ),
-                  ),
-                PressScale(
-                  child: TextButton(
-                    onPressed: () {
-                      if (!finished) indexer?.paused = true;
-                      Navigator.pop(context);
-                    },
-                    child: Text(finished ? 'Done' : 'Stop indexing'),
-                  ),
-                ),
-              ],
-            );
-          },
-        ),
-      ),
-    );
-  }
+    ],
+  );
 }
 
 class OfflinePage extends StatelessWidget {
@@ -781,22 +802,62 @@ class OfflinePage extends StatelessWidget {
   );
 }
 
-/// One storage scope, named.
-///
-/// The two numbers on the Storage card cover different things, so each one
-/// says what it measures instead of leaving the reader to guess (L8).
-Widget _storageRow(String label, String value) => Row(
-  crossAxisAlignment: CrossAxisAlignment.baseline,
-  textBaseline: TextBaseline.alphabetic,
-  children: [
-    Expanded(child: Text(label)),
-    Text(value, style: const TextStyle(fontWeight: FontWeight.w700)),
-  ],
+class _ChangingValue extends StatelessWidget {
+  const _ChangingValue({required this.value, required this.child});
+  final String value;
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) => AnimatedSwitcher(
+    duration: Motion.time(context, Motion.fast),
+    reverseDuration: Motion.time(context, Motion.instant),
+    layoutBuilder: (current, previous) => Stack(
+      alignment: AlignmentDirectional.centerEnd,
+      children: [
+        for (final old in previous) ExcludeSemantics(child: old),
+        ?current,
+      ],
+    ),
+    child: KeyedSubtree(key: ValueKey(value), child: child),
+  );
+}
+
+Widget _storageRow(String label, String value) => SizedBox(
+  width: double.infinity,
+  child: Wrap(
+    alignment: WrapAlignment.spaceBetween,
+    crossAxisAlignment: WrapCrossAlignment.center,
+    spacing: 12,
+    children: [
+      Text(label),
+      _ChangingValue(
+        value: value,
+        child: Text(
+          value,
+          style: const TextStyle(
+            fontWeight: FontWeight.w700,
+            fontFeatures: [FontFeature.tabularFigures()],
+          ),
+        ),
+      ),
+    ],
+  ),
 );
 
-class StoragePage extends StatelessWidget {
+class StoragePage extends StatefulWidget {
   final LibraryStore store;
-  const StoragePage({super.key, required this.store});
+  final Future<List<DataRow>>? totals;
+  final Future<int>? bytes;
+  const StoragePage({super.key, required this.store, this.totals, this.bytes});
+  @override
+  State<StoragePage> createState() => _StoragePageState();
+}
+
+class _StoragePageState extends State<StoragePage> {
+  late final totals = widget.totals ?? widget.store.storageTotals();
+  late final bytes = widget.bytes ?? widget.store.storageBytes();
+  late final free = PlatformBridge.freeSpace(widget.store.root.path);
+
   @override
   Widget build(BuildContext context) => Scaffold(
     appBar: AppBar(),
@@ -804,59 +865,51 @@ class StoragePage extends StatelessWidget {
       children: [
         const PageHeading('Storage.'),
         FutureBuilder<List<DataRow>>(
-          future: store.storageTotals(),
+          future: totals,
           builder: (context, snapshot) {
-            final files = (snapshot.data ?? []).fold<int>(
-              0,
-              (n, r) => n + (r['bytes'] as int),
-            );
-            return FutureBuilder<int>(
-              future: store.storageBytes(),
-              builder: (context, s) => Padding(
-                padding: const EdgeInsets.fromLTRB(24, 0, 24, 8),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    _storageRow(
-                      'Library files',
-                      snapshot.hasData ? formatBytes(files) : '…',
+            final rows = snapshot.data ?? [];
+            final files = rows.fold<int>(0, (n, r) => n + (r['bytes'] as int));
+            return Padding(
+              padding: const EdgeInsets.fromLTRB(24, 0, 24, 8),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  _storageRow(
+                    'Library files',
+                    snapshot.hasError
+                        ? 'Unavailable'
+                        : snapshot.hasData
+                        ? formatBytes(files)
+                        : '\u2026',
+                  ),
+                  const SizedBox(height: 12),
+                  FutureBuilder<int>(
+                    future: bytes,
+                    builder: (context, s) => _storageRow(
+                      'Library on disk',
+                      s.hasError
+                          ? 'Unavailable'
+                          : s.hasData
+                          ? formatBytes(s.data!)
+                          : 'Measuring\u2026',
                     ),
-                    const SizedBox(height: 12),
-                    _storageRow(
-                      'With search index and working copies',
-                      s.hasData ? formatBytes(s.data!) : 'Measuring…',
+                  ),
+                  for (final row in rows)
+                    Padding(
+                      padding: const EdgeInsets.only(top: 20),
+                      child: _storageRow(
+                        '${row['type'] == 'pdf'
+                            ? 'PDFs'
+                            : row['type'] == 'image'
+                            ? 'Images'
+                            : 'Notes'} (${row['count']})',
+                        formatBytes(row['bytes'] as int),
+                      ),
                     ),
-                  ],
-                ),
+                ],
               ),
             );
           },
-        ),
-        FutureBuilder<List<DataRow>>(
-          future: store.storageTotals(),
-          builder: (context, snapshot) => Column(
-            children: [
-              for (final row in snapshot.data ?? [])
-                PressScale(
-                  child: ListTile(
-                    contentPadding: const EdgeInsets.symmetric(
-                      horizontal: 24,
-                      vertical: 10,
-                    ),
-                    leading: const SketchIcon(Sketch.folder),
-                    title: Text(
-                      row['type'] == 'pdf'
-                          ? 'PDFs'
-                          : row['type'] == 'image'
-                          ? 'Screenshots'
-                          : 'Notes',
-                    ),
-                    subtitle: Text(countLabel(row['count'] as int, 'material')),
-                    trailing: Text(formatBytes(row['bytes'] as int)),
-                  ),
-                ),
-            ],
-          ),
         ),
         const Padding(
           padding: EdgeInsets.all(24),
@@ -865,7 +918,7 @@ class StoragePage extends StatelessWidget {
           ),
         ),
         FutureBuilder<int>(
-          future: PlatformBridge.freeSpace(store.root.path),
+          future: free,
           builder: (context, s) => s.hasData
               ? Padding(
                   padding: const EdgeInsets.all(24),

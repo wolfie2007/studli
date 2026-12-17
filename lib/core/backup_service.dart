@@ -10,6 +10,7 @@ import 'package:path/path.dart' as p;
 import 'package:sqflite/sqflite.dart';
 
 import 'library_store.dart';
+import 'note_drafts.dart';
 import 'models.dart';
 import 'backup_crypto.dart';
 import 'persistence_inventory.dart';
@@ -84,6 +85,9 @@ class BackupService {
           store.root.path,
           binaryBytes * 3 + 50 * 1024 * 1024,
         );
+        final settings = Map<String, Object?>.from(
+          await store.value('settings') as Map? ?? {},
+        );
         final records = {
           'subjects': await store.db.query('subjects'),
           'materials': materials.map(portableMaterial).toList(),
@@ -93,7 +97,7 @@ class BackupService {
                 'localId IN (SELECT id FROM materials WHERE deletedUntil IS NULL)',
           ),
           'exams': await store.db.query('exams'),
-          'subjectSort': store.settings['subjectSort'] ?? 'manual',
+          'subjectSort': settings['subjectSort'] ?? 'manual',
           'timetable': {
             'terms': await store.db.query('timetable_terms'),
             'classes': await store.db.query('timetable_classes'),
@@ -108,8 +112,8 @@ class BackupService {
           final data = File(p.join(folder.path, 'profile-settings.json'));
           await data.writeAsString(
             jsonEncode({
-              'profile': store.profile,
-              'settings': portableSettings(store.settings),
+              'profile': await store.value('profile') as Map? ?? {},
+              'settings': portableSettings(settings),
             }),
             flush: true,
           );
@@ -231,6 +235,7 @@ class BackupService {
   Future<Map<String, int>> restore(
     BackupPreview preview, {
     required bool replace,
+    String? confirmedDrafts,
     bool useProfile = false,
     bool importConflicts = false,
     bool keepDuplicates = false,
@@ -246,6 +251,11 @@ class BackupService {
     }
 
     checkCanceled();
+    if (replace && await store.draftFingerprint() != confirmedDrafts) {
+      throw const FormatException(
+        'Drafts changed. Review them before replacing your library.',
+      );
+    }
     final incomingBytes = (preview.records['materials'] as List).fold<int>(
       0,
       (sum, item) =>
@@ -585,13 +595,15 @@ class BackupService {
         final currentSettings = Map<String, Object?>.from(
           await store.value('settings') as Map? ?? {},
         );
-        final settings = useProfile && preview.full
-            ? portableSettings(
-                Map<String, Object?>.from(
-                  preview.profileSettings!['settings'] as Map,
-                ),
-              )
-            : {...currentSettings};
+        final settings = {
+          ...currentSettings,
+          if (useProfile && preview.full)
+            ...portableSettings(
+              Map<String, Object?>.from(
+                preview.profileSettings!['settings'] as Map,
+              ),
+            ),
+        };
         if (replace) {
           settings['classroomAccountEpoch'] =
               (currentSettings['classroomAccountEpoch'] as int? ?? 0) + 1;
@@ -610,7 +622,7 @@ class BackupService {
         );
         await store.putValue('profile', profile, tx);
         await store.putValue('settings', settings, tx);
-        if (useProfile && preview.full) {
+        if (replace && useProfile && preview.full) {
           await tx.delete('meta', where: "key LIKE 'draft:%' OR key='queries'");
         }
       });

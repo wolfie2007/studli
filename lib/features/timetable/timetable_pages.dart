@@ -556,54 +556,71 @@ class _ReminderBanner extends StatelessWidget {
       future: PlatformBridge.timetablePermission(),
       builder: (context, snapshot) {
         final allowed = snapshot.data?['notifications'] != false;
-        final warning = on && !allowed;
-        return Padding(
-          padding: const EdgeInsets.fromLTRB(24, 0, 24, 8),
-          child: Material(
-            color: Theme.of(context).colorScheme.surfaceContainerHighest,
-            borderRadius: BorderRadius.circular(16),
-            child: PressScale(
-              child: InkWell(
-                onTap: onTap,
+        return ValueListenableBuilder(
+          valueListenable: reminderStatus(store),
+          builder: (context, status, _) {
+            final warning =
+                (on && !allowed) ||
+                status == ReminderStatus.failed ||
+                status == ReminderStatus.refreshFailed;
+            return Padding(
+              padding: const EdgeInsets.fromLTRB(24, 0, 24, 8),
+              child: Material(
+                color: Theme.of(context).colorScheme.surfaceContainerHighest,
                 borderRadius: BorderRadius.circular(16),
-                child: Padding(
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: 16,
-                    vertical: 14,
-                  ),
-                  child: Row(
-                    children: [
-                      SketchIcon(
-                        Sketch.reminder,
-                        size: 20,
-                        color: warning
-                            ? Theme.of(context).colorScheme.error
-                            : null,
+                child: PressScale(
+                  child: InkWell(
+                    onTap: onTap,
+                    borderRadius: BorderRadius.circular(16),
+                    child: Padding(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 16,
+                        vertical: 14,
                       ),
-                      const SizedBox(width: 12),
-                      Expanded(
-                        child: Text(
-                          !on
-                              ? 'Reminders are off'
-                              : warning
-                              ? 'Reminders on · Enable Android notifications'
-                              : 'Reminders on · ${repo.leadMinutes} min before class',
-                          style: TextStyle(
-                            fontSize: 14,
-                            fontWeight: FontWeight.w500,
+                      child: Row(
+                        children: [
+                          SketchIcon(
+                            Sketch.reminder,
+                            size: 20,
                             color: warning
                                 ? Theme.of(context).colorScheme.error
                                 : null,
                           ),
-                        ),
+                          const SizedBox(width: 12),
+                          Expanded(
+                            child: Text(
+                              switch (status) {
+                                ReminderStatus.failed =>
+                                  'Reminder update failed · Retry',
+                                ReminderStatus.refreshFailed =>
+                                  'Reminder refresh failed · Retry',
+                                ReminderStatus.updating =>
+                                  'Updating reminders…',
+                                _ when !on => 'Reminders are off',
+                                _ when !allowed =>
+                                  'Enable Android notifications',
+                                ReminderStatus.unknown => 'Class reminders',
+                                _ =>
+                                  'Reminders on · ${repo.leadMinutes} min before class',
+                              },
+                              style: TextStyle(
+                                fontSize: 14,
+                                fontWeight: FontWeight.w500,
+                                color: warning
+                                    ? Theme.of(context).colorScheme.error
+                                    : null,
+                              ),
+                            ),
+                          ),
+                          const SketchIcon(Sketch.arrow, size: 20),
+                        ],
                       ),
-                      const SketchIcon(Sketch.arrow, size: 20),
-                    ],
+                    ),
                   ),
                 ),
               ),
-            ),
-          ),
+            );
+          },
         );
       },
     );
@@ -1440,6 +1457,18 @@ Future<void> showTimetableReminders(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
             sheetHeader(context, 'Class reminders'),
+            ValueListenableBuilder(
+              valueListenable: reminderStatus(store),
+              builder: (context, status, _) =>
+                  status == ReminderStatus.failed ||
+                      status == ReminderStatus.refreshFailed
+                  ? TextButton.icon(
+                      icon: const SketchIcon(Sketch.refresh),
+                      onPressed: () => syncTimetableReminders(store),
+                      label: const Text('Retry reminder update'),
+                    )
+                  : const SizedBox.shrink(),
+            ),
             SwitchListTile(
               contentPadding: EdgeInsets.zero,
               secondary: const SketchIcon(Sketch.reminder),
@@ -1453,6 +1482,7 @@ Future<void> showTimetableReminders(
                   final granted = await PlatformBridge.notificationPermission(
                     request: true,
                   );
+                  if (!context.mounted) return;
                   set(() => allowed = granted);
                   if (!granted) await PlatformBridge.notificationSettings();
                 }
@@ -1507,6 +1537,7 @@ Future<void> showTimetableReminders(
                     final granted = await PlatformBridge.notificationPermission(
                       request: true,
                     );
+                    if (!context.mounted) return;
                     set(() => allowed = granted);
                     if (!granted) await PlatformBridge.notificationSettings();
                   },
@@ -1535,9 +1566,7 @@ Future<void> showTimetableReminders(
                 onPressed: () async {
                   final sent = await PlatformBridge.timetableTest();
                   if (!sent && context.mounted) {
-                    await PlatformBridge.notificationPermission(
-                      request: true,
-                    );
+                    await PlatformBridge.notificationPermission(request: true);
                     final status = await PlatformBridge.timetablePermission();
                     final granted = status['notifications'] == true;
                     if (!context.mounted) return;
@@ -1547,7 +1576,9 @@ Future<void> showTimetableReminders(
                         context,
                         'Notifications are off in Android settings.',
                       );
-                      await PlatformBridge.notificationSettings(channelId: 'classes-v2');
+                      await PlatformBridge.notificationSettings(
+                        channelId: 'classes-v2',
+                      );
                     } else if (granted) {
                       final retry = await PlatformBridge.timetableTest();
                       if (retry && context.mounted) {

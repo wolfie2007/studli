@@ -355,8 +355,14 @@ class MainActivity : FlutterActivity() {
                         )
                     }
                     worker.execute {
-                        ClassReminder.sync(this, enabled, lead, reminders)
-                        runOnUiThread { result.success(null) }
+                        try {
+                            ClassReminder.sync(this, enabled, lead, reminders)
+                            runOnUiThread { result.success(null) }
+                        } catch (error: Exception) {
+                            runOnUiThread {
+                                result.error("reminder_schedule", "Class reminders could not be updated.", error.javaClass.simpleName)
+                            }
+                        }
                     }
                 }
                 "timetableTest" -> {

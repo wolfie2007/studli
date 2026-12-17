@@ -128,7 +128,9 @@ class _ContinueCardState extends State<ContinueCard> {
                   Expanded(
                     child: Text(
                       'Continue · ${current.title}${where.isEmpty ? '' : ' · $where'}',
-                      maxLines: 1,
+                      maxLines: MediaQuery.textScalerOf(context).scale(16) > 20
+                          ? 4
+                          : 1,
                       overflow: TextOverflow.ellipsis,
                       style: Theme.of(context).textTheme.bodyLarge,
                     ),

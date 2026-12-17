@@ -102,6 +102,14 @@ flutter {
 }
 
 dependencies {
+    constraints {
+        implementation("com.google.guava:guava:33.7.2-android") {
+            because("Patch transitive Guava temporary-file and deserialization advisories")
+        }
+        implementation("junit:junit:4.13.2") {
+            because("Patch the transitive Android test runtime's TemporaryFolder disclosure")
+        }
+    }
     implementation("androidx.core:core-ktx:1.17.0")
     implementation("com.google.android.gms:play-services-mlkit-document-scanner:16.0.0")
     testImplementation("junit:junit:4.13.2")

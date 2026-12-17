@@ -6,6 +6,7 @@ import 'package:flutter/rendering.dart'
     show RenderSliverMultiBoxAdaptor, SliverMultiBoxAdaptorParentData;
 import '../core/library_store.dart';
 import '../core/models.dart';
+import '../core/note_drafts.dart';
 import '../core/indexer.dart';
 import '../core/platform_bridge.dart';
 import 'design.dart';
@@ -53,6 +54,7 @@ class _LibraryShellState extends State<LibraryShell>
   bool pageDragging = false;
   int? jumpFrom;
   final libraryNavigator = GlobalKey<NavigatorState>();
+  final libraryHeroes = HeroController();
   late final _LibraryStackObserver libraryStack = _LibraryStackObserver((
     hasSubject,
     dockVisible,
@@ -594,6 +596,10 @@ class _LibraryShellState extends State<LibraryShell>
     }
     final controller = tabScrollControllers[value];
     if (controller.positions.length == 1) {
+      if (Motion.reduced(context)) {
+        controller.jumpTo(controller.position.minScrollExtent);
+        return;
+      }
       controller.animateTo(
         controller.position.minScrollExtent,
         duration: Motion.time(context, Motion.spatial),
@@ -696,19 +702,22 @@ class _LibraryShellState extends State<LibraryShell>
                       children: [
                         _LibraryChromeScope(
                           register: registerLibraryChrome,
-                          child: Navigator(
-                            key: libraryNavigator,
-                            observers: [libraryStack],
-                            onGenerateRoute: libraryRoute,
-                            onGenerateInitialRoutes: (_, _) => [
-                              libraryRoute(const RouteSettings(name: '/')),
-                              if (savedSubjectId.value != null)
-                                libraryRoute(
-                                  RouteSettings(
-                                    name: '/subject/${savedSubjectId.value}',
+                          child: HeroControllerScope(
+                            controller: libraryHeroes,
+                            child: Navigator(
+                              key: libraryNavigator,
+                              observers: [libraryStack],
+                              onGenerateRoute: libraryRoute,
+                              onGenerateInitialRoutes: (_, _) => [
+                                libraryRoute(const RouteSettings(name: '/')),
+                                if (savedSubjectId.value != null)
+                                  libraryRoute(
+                                    RouteSettings(
+                                      name: '/subject/${savedSubjectId.value}',
+                                    ),
                                   ),
-                                ),
-                            ],
+                              ],
+                            ),
                           ),
                         ),
                         MaterialsList(
@@ -980,15 +989,22 @@ Future<String?> lastUsedSubject(LibraryStore store) async {
 
 /// The four ways a material enters the library, in the order people reach for
 /// them.
-List<Widget> _materialChoices(BuildContext context) => [
+List<Widget> _materialChoices(BuildContext context, bool drafts) => [
   for (final entry in [
     ('pdf', Sketch.pdf, 'Import PDFs'),
     ('image', Sketch.image, 'Photos & screenshots'),
     ('note', Sketch.note, 'Write a note'),
+    if (drafts) ('drafts', Sketch.edit, 'Resume a draft'),
     ('folder', Sketch.folder, 'Import a folder'),
   ])
     StaggerIn(
-      index: const {'pdf': 0, 'image': 1, 'note': 2, 'folder': 3}[entry.$1]!,
+      index: const {
+        'pdf': 0,
+        'image': 1,
+        'note': 2,
+        'drafts': 3,
+        'folder': 4,
+      }[entry.$1]!,
       child: PressScale(
         child: ListTile(
           contentPadding: const EdgeInsets.symmetric(
@@ -1016,6 +1032,7 @@ Future<void> addMenu(
   void Function(String subjectId)? onOpenSubject,
 }) async {
   final subjects = await store.subjects();
+  final drafts = await store.hasNewDrafts();
   if (!context.mounted) return;
   final destination = subjects.where((s) => s.id == subjectId).firstOrNull;
   final choice = await sheet<String>(
@@ -1029,7 +1046,7 @@ Future<void> addMenu(
               ? 'Add to your library'
               : 'Add to ${destination.name}',
         ),
-        ..._materialChoices(context),
+        ..._materialChoices(context, drafts),
         const Divider(),
         PressScale(
           child: ListTile(
@@ -1077,6 +1094,7 @@ Future<void> addMaterial(
   var choice = kind;
   if (choice == null) {
     final subjects = await store.subjects();
+    final drafts = await store.hasNewDrafts();
     if (!context.mounted) return;
     final destination = subjects.where((s) => s.id == subjectId).firstOrNull;
     choice = await sheet<String>(
@@ -1088,7 +1106,7 @@ Future<void> addMaterial(
             context,
             destination == null ? 'Add material' : 'Add to ${destination.name}',
           ),
-          ..._materialChoices(context),
+          ..._materialChoices(context, drafts),
           const SizedBox(height: 24),
         ],
       ),
@@ -1115,6 +1133,10 @@ Future<void> importKind(
   String? subjectId,
   void Function(String subjectId)? onOpenSubject,
 }) async {
+  if (kind == 'drafts') {
+    await resumeNoteDraft(context, store);
+    return;
+  }
   if (kind == 'note') {
     final target = subjectId ?? await lastUsedSubject(store);
     if (!context.mounted) return;
@@ -2130,12 +2152,15 @@ class _FavoriteExit extends StatelessWidget {
   @override
   Widget build(BuildContext context) => TweenAnimationBuilder<double>(
     tween: Tween(end: removing ? 1 : 0),
-    duration: Motion.time(context, const Duration(milliseconds: 360)),
+    duration: Motion.time(context, const Duration(milliseconds: 220)),
     curve: Curves.linear,
-    child: child,
+    child: IgnorePointer(
+      ignoring: removing,
+      child: ExcludeSemantics(excluding: removing, child: child),
+    ),
     builder: (context, value, child) {
-      final opacity = 1 - (value / .39).clamp(0.0, 1.0);
-      final collapse = ((value - .39) / .61).clamp(0.0, 1.0);
+      final opacity = 1 - (value / .65).clamp(0.0, 1.0);
+      final collapse = ((value - .18) / .82).clamp(0.0, 1.0);
       return ClipRect(
         child: Align(
           alignment: Alignment.topCenter,
@@ -2245,6 +2270,31 @@ class _MaterialsListState extends State<MaterialsList> {
   /// One gesture, one buzz (M2). Picking the first file lifts the selection
   /// mode; every later toggle is a tick. The checkbox and the row share this
   /// path, so neither can buzz twice.
+  bool _openingReader = false;
+
+  Future<void> _openReader(MaterialItem item) async {
+    if (_openingReader || ModalRoute.isCurrentOf(context) == false) return;
+    if (selected.isNotEmpty) {
+      toggleSelection(item);
+      return;
+    }
+    _openingReader = true;
+    try {
+      await Navigator.push<void>(
+        context,
+        MaterialPageRoute(
+          builder: (_) => ReaderPage(
+            store: widget.store,
+            indexer: widget.indexer,
+            item: item,
+          ),
+        ),
+      );
+    } finally {
+      _openingReader = false;
+    }
+  }
+
   void toggleSelection(MaterialItem item) {
     if (selected.isEmpty) {
       Haptics.pickUp(context);
@@ -2296,7 +2346,7 @@ class _MaterialsListState extends State<MaterialsList> {
     widget.indexer.progressNotifier.addListener(indexingProgress);
   }
 
-  Timer? _indexRefresh;
+  Timer? _indexRefresh, _favoriteDebounce;
 
   void indexingProgress() {
     if (!mounted || _indexRefresh != null) return;
@@ -2339,6 +2389,7 @@ class _MaterialsListState extends State<MaterialsList> {
   void dispose() {
     collapse.dispose();
     selectionCount.dispose();
+    _favoriteDebounce?.cancel();
     favoritesSearch.dispose();
     if (subjectScroll != widget.scrollController) subjectScroll?.dispose();
     final scope = chrome;
@@ -2357,9 +2408,14 @@ class _MaterialsListState extends State<MaterialsList> {
   Future<void> removeFavorite(MaterialItem item) async {
     if (!removingFavorites.add(item.id)) return;
     setState(() {});
-    await Future<void>.delayed(const Duration(milliseconds: 360));
-    if (!mounted) return;
-    await toggleFavoriteWithUndo(context, widget.store, item);
+    try {
+      await toggleFavoriteWithUndo(context, widget.store, item);
+    } catch (error) {
+      if (mounted) feedback(context, readableError(error));
+      removingFavorites.remove(item.id);
+      if (mounted) setState(() {});
+      return;
+    }
     removingFavorites.remove(item.id);
   }
 
@@ -2537,6 +2593,7 @@ class _MaterialsListState extends State<MaterialsList> {
         query: needle,
         body: 'Try another word, or clear the search to see every favorite.',
         onReset: () => setState(() {
+          _favoriteDebounce?.cancel();
           favoritesSearch.clear();
           limit = 60;
           materialsFuture = loadMaterials();
@@ -2591,20 +2648,111 @@ class _MaterialsListState extends State<MaterialsList> {
         }
         final hasMore = (snapshot.data?.length ?? 0) > limit;
         final items = (snapshot.data ?? []).take(limit).toList();
-        if (widget.favorites) {
-          final order = {
-            for (final (index, item) in items.indexed) item.id: index,
-          };
-          items.sort((a, b) {
-            final name = a.subjectName.compareTo(b.subjectName);
-            if (name != 0) return name;
-            final subject = a.subjectId.compareTo(b.subjectId);
-            return subject != 0
-                ? subject
-                : order[a.id]!.compareTo(order[b.id]!);
-          });
-        }
-        return ListView(
+        final header = <Widget>[
+          PageHeading(
+            selected.isNotEmpty
+                ? '${selected.length} selected'
+                : widget.favorites
+                ? 'Favourites'
+                : currentSubject?.name ?? 'Materials',
+            subjectId: selected.isEmpty ? currentSubject?.id : null,
+            subtitle: widget.favorites
+                ? countLabel(items.length, 'favorite')
+                : '${countLabel(currentSubject?.count ?? 0, 'material')}${(currentSubject?.noteCount ?? 0) > 0 ? ' · ${countLabel(currentSubject!.noteCount, 'note')}' : ''}',
+            // The app bar keeps the single add affordance (V4): a second
+            // "+" in the heading was the same action twice on one screen.
+          ),
+          if (widget.favorites)
+            Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 24),
+              child: TextField(
+                controller: favoritesSearch,
+                decoration: InputDecoration(
+                  hintText: 'Search favorites',
+                  // A search that cannot be emptied is a dead end.
+                  suffixIcon: favoritesSearch.text.trim().isEmpty
+                      ? null
+                      : AppIconButton(
+                          icon: AppIcons.close,
+                          semanticLabel: 'Clear search',
+                          size: 20,
+                          onPressed: () => setState(() {
+                            _favoriteDebounce?.cancel();
+                            favoritesSearch.clear();
+                            limit = 60;
+                            materialsFuture = loadMaterials();
+                          }),
+                        ),
+                ),
+                onChanged: (v) {
+                  _favoriteDebounce?.cancel();
+                  setState(() {});
+                  _favoriteDebounce = Timer(
+                    v.isEmpty
+                        ? Duration.zero
+                        : const Duration(milliseconds: 180),
+                    () {
+                      if (!mounted) return;
+                      setState(() {
+                        limit = 60;
+                        materialsFuture = loadMaterials();
+                      });
+                    },
+                  );
+                },
+              ),
+            )
+          else
+            SearchEntry(
+              'Search this subject',
+              onTap: () => Navigator.push(
+                context,
+                MaterialPageRoute(
+                  builder: (_) => SearchPage(
+                    store: widget.store,
+                    indexer: widget.indexer,
+                    subject: currentSubject,
+                    childRoute: true,
+                  ),
+                ),
+              ),
+            ),
+          if (currentSubject != null)
+            SubjectClassroomSyncRow(
+              store: widget.store,
+              subject: currentSubject!,
+            ),
+          const SizedBox(height: 12),
+          TypeFilters(
+            value: type,
+            onChanged: (v) => setState(() {
+              type = v;
+              limit = 60;
+              appeared.clear();
+              materialsFuture = loadMaterials();
+            }),
+          ),
+          if (snapshot.hasError)
+            EmptyState(
+              title: 'Files could not load.',
+              body: readableError(snapshot.error!),
+            )
+          else if (!snapshot.hasData)
+            const _MaterialsSkeleton(),
+          if (snapshot.hasData && items.isEmpty)
+            widget.favorites
+                ? _favoritesEmpty()
+                : _SubjectEmptyState(
+                    key: const ValueKey('materials-empty'),
+                    type: type,
+                    onAdd: add,
+                  ),
+        ];
+        final positions = {
+          for (var i = 0; i < items.length; i++)
+            ValueKey(items[i].id): header.length + i,
+        };
+        return ListView.builder(
           controller: subjectScroll ?? widget.scrollController,
           // Platform-adaptive: Android clamps, iOS bounces. The cover-pull
           // animation listens to OverscrollNotification, which both emit, so
@@ -2618,85 +2766,27 @@ class _MaterialsListState extends State<MaterialsList> {
                 ? listBottomPadding(context, chrome: 24)
                 : listBottomPadding(context),
           ),
-          children: [
-            PageHeading(
-              selected.isNotEmpty
-                  ? '${selected.length} selected'
-                  : widget.favorites
-                  ? 'Favourites'
-                  : currentSubject?.name ?? 'Materials',
-              subtitle: widget.favorites
-                  ? countLabel(items.length, 'favorite')
-                  : '${countLabel(currentSubject?.count ?? 0, 'material')}${(currentSubject?.noteCount ?? 0) > 0 ? ' · ${countLabel(currentSubject!.noteCount, 'note')}' : ''}',
-              // The app bar keeps the single add affordance (V4): a second
-              // "+" in the heading was the same action twice on one screen.
-            ),
-            if (widget.favorites)
-              Padding(
-                padding: const EdgeInsets.symmetric(horizontal: 24),
-                child: TextField(
-                  controller: favoritesSearch,
-                  decoration: InputDecoration(
-                    hintText: 'Search favorites',
-                    // A search that cannot be emptied is a dead end.
-                    suffixIcon: favoritesSearch.text.trim().isEmpty
-                        ? null
-                        : AppIconButton(
-                            icon: AppIcons.close,
-                            semanticLabel: 'Clear search',
-                            size: 20,
-                            onPressed: () => setState(() {
-                              favoritesSearch.clear();
-                              limit = 60;
-                              materialsFuture = loadMaterials();
-                            }),
-                          ),
-                  ),
-                  onChanged: (v) => setState(() {
-                    limit = 60;
+          itemCount: header.length + items.length + (hasMore ? 1 : 0),
+          findChildIndexCallback: (key) => positions[key],
+          itemBuilder: (_, i) {
+            if (i < header.length) return header[i];
+            final index = i - header.length;
+            if (index == items.length) {
+              return PressScale(
+                child: TextButton(
+                  onPressed: () => setState(() {
+                    limit += 60;
                     materialsFuture = loadMaterials();
                   }),
+                  child: const Text('Show more files'),
                 ),
-              )
-            else
-              SearchEntry(
-                'Search this subject',
-                onTap: () => Navigator.push(
-                  context,
-                  MaterialPageRoute(
-                    builder: (_) => SearchPage(
-                      store: widget.store,
-                      indexer: widget.indexer,
-                      subject: currentSubject,
-                      childRoute: true,
-                    ),
-                  ),
-                ),
-              ),
-            if (currentSubject != null)
-              SubjectClassroomSyncRow(
-                store: widget.store,
-                subject: currentSubject!,
-              ),
-            const SizedBox(height: 12),
-            TypeFilters(
-              value: type,
-              onChanged: (v) => setState(() {
-                type = v;
-                limit = 60;
-                appeared.clear();
-                materialsFuture = loadMaterials();
-              }),
-            ),
-            if (snapshot.hasError)
-              EmptyState(
-                title: 'Files could not load.',
-                body: readableError(snapshot.error!),
-              )
-            else if (!snapshot.hasData)
-              const _MaterialsSkeleton(),
-            if (snapshot.hasData) ...[
-              for (final (index, item) in items.indexed) ...[
+              );
+            }
+            final item = items[index];
+            return Column(
+              key: ValueKey(item.id),
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
                 if (widget.favorites &&
                     (index == 0 ||
                         items[index - 1].subjectId != item.subjectId))
@@ -2705,7 +2795,6 @@ class _MaterialsListState extends State<MaterialsList> {
                     key: ValueKey('heading:${item.subjectId}'),
                   ),
                 StaggerIn(
-                  key: ValueKey(item.id),
                   index: index,
                   delay: const Duration(milliseconds: 24),
                   maxDelay: const Duration(milliseconds: 120),
@@ -2732,18 +2821,7 @@ class _MaterialsListState extends State<MaterialsList> {
                         }
                         toggleSelection(item);
                       },
-                      onOpen: () => selected.isNotEmpty
-                          ? toggleSelection(item)
-                          : Navigator.push(
-                              context,
-                              MaterialPageRoute(
-                                builder: (_) => ReaderPage(
-                                  store: widget.store,
-                                  indexer: widget.indexer,
-                                  item: item,
-                                ),
-                              ),
-                            ),
+                      onOpen: () => _openReader(item),
                       onFavorite: () => widget.favorites
                           ? removeFavorite(item)
                           : toggleFavoriteWithUndo(context, widget.store, item),
@@ -2757,26 +2835,8 @@ class _MaterialsListState extends State<MaterialsList> {
                   ),
                 ),
               ],
-              if (items.isEmpty)
-                widget.favorites
-                    ? _favoritesEmpty()
-                    : _SubjectEmptyState(
-                        key: const ValueKey('materials-empty'),
-                        type: type,
-                        onAdd: add,
-                      ),
-            ],
-            if (hasMore)
-              PressScale(
-                child: TextButton(
-                  onPressed: () => setState(() {
-                    limit += 60;
-                    materialsFuture = loadMaterials();
-                  }),
-                  child: const Text('Show more files'),
-                ),
-              ),
-          ],
+            );
+          },
         );
       },
     );

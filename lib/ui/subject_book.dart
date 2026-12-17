@@ -96,16 +96,19 @@ class SubjectBook extends StatelessWidget {
                         padding: const EdgeInsets.fromLTRB(40, 8, 78, 10),
                         child: Align(
                           alignment: Alignment.centerLeft,
-                          child: Text(
-                            subject.name,
-                            maxLines: 2,
-                            overflow: TextOverflow.ellipsis,
-                            style: TextStyle(
-                              fontSize: 18,
-                              height: 1.18,
-                              letterSpacing: -.18,
-                              fontWeight: FontWeight.w700,
-                              color: fg,
+                          child: SubjectTitle(
+                            id: onTap == null ? null : subject.id,
+                            child: Text(
+                              subject.name,
+                              maxLines: 2,
+                              overflow: TextOverflow.ellipsis,
+                              style: TextStyle(
+                                fontSize: 18,
+                                height: 1.18,
+                                letterSpacing: -.18,
+                                fontWeight: FontWeight.w700,
+                                color: fg,
+                              ),
                             ),
                           ),
                         ),

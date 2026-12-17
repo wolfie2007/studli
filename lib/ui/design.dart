@@ -318,7 +318,7 @@ class StudliPageTransitions extends PageTransitionsBuilder {
   const StudliPageTransitions();
 
   @override
-  Duration get transitionDuration => Motion.spatial;
+  Duration get transitionDuration => Motion.slow;
   @override
   Duration get reverseTransitionDuration => Motion.base;
 
@@ -363,29 +363,36 @@ class _StudliBackTransition extends StatefulWidget {
 
 class _StudliBackTransitionState extends State<_StudliBackTransition>
     with WidgetsBindingObserver {
-  bool _interactive = false;
+  late CurvedAnimation _front, _cover;
+  late Listenable _frames;
+
+  void _bind() {
+    // CurvedAnimation keeps its curve when a push reverses mid-flight.
+    CurvedAnimation travel(Animation<double> parent) => CurvedAnimation(
+      parent: parent,
+      curve: Motion.pageIn,
+      reverseCurve: Motion.pageOut,
+    );
+    _front = travel(widget.animation);
+    _cover = travel(widget.secondaryAnimation);
+    _frames = Listenable.merge([_front, _cover]);
+  }
 
   @override
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
-    widget.animation.addStatusListener(_settled);
-  }
-
-  void _settled(AnimationStatus status) {
-    if (_interactive &&
-        (status == AnimationStatus.completed ||
-            status == AnimationStatus.dismissed)) {
-      if (mounted) setState(() => _interactive = false);
-    }
+    _bind();
   }
 
   @override
   void didUpdateWidget(_StudliBackTransition oldWidget) {
     super.didUpdateWidget(oldWidget);
-    if (oldWidget.animation != widget.animation) {
-      oldWidget.animation.removeStatusListener(_settled);
-      widget.animation.addStatusListener(_settled);
+    if (oldWidget.animation != widget.animation ||
+        oldWidget.secondaryAnimation != widget.secondaryAnimation) {
+      _front.dispose();
+      _cover.dispose();
+      _bind();
     }
   }
 
@@ -396,7 +403,6 @@ class _StudliBackTransitionState extends State<_StudliBackTransition>
         !widget.route.popGestureEnabled) {
       return false;
     }
-    setState(() => _interactive = true);
     widget.route.handleStartBackGesture(progress: 1 - event.progress);
     return true;
   }
@@ -415,31 +421,43 @@ class _StudliBackTransitionState extends State<_StudliBackTransition>
   @override
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
-    widget.animation.removeStatusListener(_settled);
+    _front.dispose();
+    _cover.dispose();
     super.dispose();
   }
 
   @override
-  Widget build(BuildContext context) => AnimatedBuilder(
-    animation: widget.animation,
-    builder: (context, _) {
-      if (_interactive || widget.route.popGestureInProgress) {
+  Widget build(BuildContext context) {
+    final sign = Directionality.of(context) == TextDirection.rtl ? -1 : 1;
+    final lite = MotionScope.liteOf(context);
+    return AnimatedBuilder(
+      animation: _frames,
+      child: RepaintBoundary(child: widget.child),
+      builder: (context, child) {
+        // Both routes use the same gesture progress, including cancellation.
+        final tracking = widget.route.popGestureInProgress;
+        final front = tracking ? widget.animation.value : _front.value;
+        final cover = tracking ? widget.secondaryAnimation.value : _cover.value;
         return FractionalTranslation(
-          translation: Offset((1 - widget.animation.value).clamp(0.0, 1.0), 0),
-          child: widget.child,
+          translation: Offset(sign * (1 - front - (lite ? 0 : .14 * cover)), 0),
+          child: Stack(
+            fit: StackFit.passthrough,
+            children: [
+              child!,
+              if (!lite && cover > 0)
+                Positioned.fill(
+                  child: IgnorePointer(
+                    child: ColoredBox(
+                      color: Colors.black.withValues(alpha: .10 * cover),
+                    ),
+                  ),
+                ),
+            ],
+          ),
         );
-      }
-      return const FadeForwardsPageTransitionsBuilder(
-        backgroundColor: Colors.transparent,
-      ).buildTransitions(
-        widget.route,
-        context,
-        widget.animation,
-        widget.secondaryAnimation,
-        widget.child,
-      );
-    },
-  );
+      },
+    );
+  }
 }
 
 Duration motionTime(
@@ -856,6 +874,71 @@ class StudyArt extends StatelessWidget {
       const ThemedStudliArt('screen-18-1', height: 180);
 }
 
+/// Only single-line titles travel. Wrapping text keeps its normal layout on
+/// both routes so that words never reflow halfway through a transition.
+class SubjectTitle extends StatelessWidget {
+  const SubjectTitle({super.key, required this.id, required this.child});
+  final String? id;
+  final Text child;
+
+  @override
+  Widget build(BuildContext context) {
+    if (id == null ||
+        Motion.reduced(context) ||
+        MotionScope.liteOf(context) ||
+        MediaQuery.textScalerOf(context).scale(18) > 24) {
+      return child;
+    }
+    final style = DefaultTextStyle.of(context).style.merge(child.style);
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        final measure = TextPainter(
+          text: TextSpan(text: child.data, style: style),
+          textDirection: Directionality.of(context),
+          textScaler: MediaQuery.textScalerOf(context),
+          maxLines: 1,
+        )..layout(maxWidth: constraints.maxWidth);
+        final wraps = measure.didExceedMaxLines;
+        measure.dispose();
+        if (wraps) return child;
+        return Hero(
+          tag: 'shelf-title:$id',
+          transitionOnUserGestures: true,
+          flightShuttleBuilder: _flight,
+          child: DefaultTextStyle(style: style, child: child),
+        );
+      },
+    );
+  }
+
+  static Widget _flight(
+    BuildContext context,
+    Animation<double> animation,
+    HeroFlightDirection direction,
+    BuildContext from,
+    BuildContext to,
+  ) {
+    DefaultTextStyle endpoint(BuildContext context) =>
+        (context.widget as Hero).child as DefaultTextStyle;
+    final push = direction == HeroFlightDirection.push;
+    final book = endpoint(push ? from : to);
+    final heading = endpoint(push ? to : from);
+    return AnimatedBuilder(
+      animation: animation,
+      builder: (context, _) => FittedBox(
+        key: const ValueKey('subject-title-flight'),
+        alignment: AlignmentDirectional.centerStart,
+        fit: BoxFit.scaleDown,
+        child: Text(
+          (heading.child as Text).data!,
+          maxLines: 1,
+          style: TextStyle.lerp(book.style, heading.style, animation.value),
+        ),
+      ),
+    );
+  }
+}
+
 /// The big title at the top of a page.
 ///
 /// One page has one name. The app bar carries the name of the page in small
@@ -865,7 +948,7 @@ class StudyArt extends StatelessWidget {
 /// heading as its name (C3).
 class PageHeading extends StatelessWidget {
   final String title;
-  final String? subtitle;
+  final String? subtitle, subjectId;
   final Widget? leading, trailing;
 
   /// Whether the title is announced as a heading.
@@ -880,6 +963,7 @@ class PageHeading extends StatelessWidget {
     this.title, {
     super.key,
     this.subtitle,
+    this.subjectId,
     this.leading,
     this.trailing,
     this.isHeading = true,
@@ -887,14 +971,17 @@ class PageHeading extends StatelessWidget {
   Widget _title(BuildContext context) => LayoutBuilder(
     builder: (context, constraints) => Semantics(
       header: isHeading,
-      child: Text(
-        title,
-        style: Theme.of(context).textTheme.headlineMedium?.copyWith(
-          fontSize:
-              constraints.maxWidth < 300 &&
-                  MediaQuery.textScalerOf(context).scale(31) > 43
-              ? 28
-              : 31,
+      child: SubjectTitle(
+        id: subjectId,
+        child: Text(
+          title,
+          style: Theme.of(context).textTheme.headlineMedium?.copyWith(
+            fontSize:
+                constraints.maxWidth < 300 &&
+                    MediaQuery.textScalerOf(context).scale(31) > 43
+                ? 28
+                : 31,
+          ),
         ),
       ),
     ),
@@ -905,7 +992,7 @@ class PageHeading extends StatelessWidget {
     child:
         MediaQuery.textScalerOf(context).scale(31) > 43 &&
             trailing != null &&
-            title.length > 10
+            (title.length > 10 || leading != null)
         ? Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
@@ -1213,21 +1300,31 @@ Future<T?> sheet<T>(BuildContext context, Widget child) async {
     ),
     modalBarrierColor: Theme.of(context).bottomSheetTheme.modalBarrierColor,
     sheetAnimationStyle: AnimationStyle(
+      // The controller already supplies the spring. A second easing curve
+      // would put the sheet ahead of the finger when a drag interrupts it.
+      curve: Curves.linear,
+      reverseCurve: Curves.linear,
       duration: Motion.time(context, Motion.base),
       reverseDuration: Motion.time(context, Motion.exit),
     ),
     isScrollControlled: true,
     useSafeArea: true,
-    constraints: BoxConstraints(
-      maxWidth: 640,
-      maxHeight: MediaQuery.sizeOf(context).height * .9,
-    ),
-    builder: (context) => FadeIn(
-      child: Padding(
-        padding: EdgeInsets.only(
-          bottom: MediaQuery.viewInsetsOf(context).bottom,
+    constraints: const BoxConstraints(maxWidth: 640),
+    builder: (context) => IgnorePointer(
+      ignoring: ModalRoute.isCurrentOf(context) == false,
+      child: ConstrainedBox(
+        constraints: BoxConstraints(
+          maxHeight: MediaQuery.sizeOf(context).height * .9,
         ),
-        child: SingleChildScrollView(child: child),
+        child: Padding(
+          padding: EdgeInsets.only(
+            bottom: MediaQuery.viewInsetsOf(context).bottom,
+          ),
+          child: SafeArea(
+            top: false,
+            child: SingleChildScrollView(child: child),
+          ),
+        ),
       ),
     ),
   );
@@ -1246,19 +1343,29 @@ Future<T?> studliDialog<T>({
   _StudliDialogRoute<T>(
     barrierDismissible: true,
     barrierLabel: MaterialLocalizations.of(context).modalBarrierDismissLabel,
-    barrierColor: Colors.black54,
+    barrierColor: Theme.of(context).dialogTheme.barrierColor ?? Colors.black54,
     transitionDuration: Motion.time(context, Motion.base),
-    pageBuilder: (context, a, b) => SafeArea(child: builder(context)),
+    pageBuilder: (context, a, b) => IgnorePointer(
+      ignoring: ModalRoute.isCurrentOf(context) == false,
+      child: SafeArea(child: Builder(builder: builder)),
+    ),
     transitionBuilder: (context, animation, secondary, child) {
-      final fade = animation.drive(CurveTween(curve: Motion.easeOut));
+      if (Motion.reduced(context)) return child;
+      final travel = animation.drive(
+        CurveTween(curve: const Cubic(.22, .55, .34, 1)),
+      );
       return FadeTransition(
-        opacity: fade,
-        child: Motion.reduced(context)
-            ? child
-            : ScaleTransition(
-                scale: Tween(begin: Motion.dialogScale, end: 1.0).animate(fade),
-                child: child,
-              ),
+        opacity: animation.drive(CurveTween(curve: Curves.easeInOut)),
+        child: SlideTransition(
+          position: Tween(
+            begin: const Offset(0, .035),
+            end: Offset.zero,
+          ).animate(travel),
+          child: ScaleTransition(
+            scale: Tween(begin: Motion.dialogScale, end: 1.0).animate(travel),
+            child: child,
+          ),
+        ),
       );
     },
   ),
@@ -1274,22 +1381,32 @@ class _StudliDialogRoute<T> extends RawDialogRoute<T> {
     super.barrierDismissible,
   });
   @override
-  Duration get reverseTransitionDuration => Motion.exit;
+  Duration get reverseTransitionDuration =>
+      transitionDuration == Duration.zero ? Duration.zero : Motion.exit;
 }
 
-Widget sheetHeader(BuildContext context, String title) => Padding(
-  padding: const EdgeInsets.fromLTRB(24, 0, 12, 12),
-  child: Row(
-    children: [
-      Expanded(
-        child: Text(title, style: Theme.of(context).textTheme.titleLarge),
-      ),
-      SketchButton(
-        Sketch.close,
-        label: 'Close',
-        onPressed: () => Navigator.pop(context),
-      ),
-    ],
+Widget sheetHeader(BuildContext context, String title) => Builder(
+  builder: (sheetContext) => Padding(
+    padding: const EdgeInsets.fromLTRB(24, 0, 12, 12),
+    child: Row(
+      children: [
+        Expanded(
+          child: Text(
+            title,
+            style: Theme.of(sheetContext).textTheme.titleLarge,
+          ),
+        ),
+        SketchButton(
+          Sketch.close,
+          label: 'Close',
+          onPressed: () {
+            if (ModalRoute.isCurrentOf(sheetContext) == true) {
+              Navigator.pop(sheetContext);
+            }
+          },
+        ),
+      ],
+    ),
   ),
 );
 void feedback(BuildContext context, String message, {SnackBarAction? action}) =>

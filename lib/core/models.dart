@@ -126,6 +126,14 @@ class MaterialItem {
   };
 }
 
+/// Counts cover the full library. Only loaded rows are sent to the UI.
+typedef IndexProgress = ({
+  int total,
+  int done,
+  int pending,
+  List<MaterialItem> files,
+});
+
 /// What the text indexer still owes the library.
 ///
 /// "Waiting" is work in progress; "failed" is work that gave up. They are

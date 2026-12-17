@@ -36,7 +36,9 @@ class _TeaCupState extends State<TeaCup>
   final _tapTimes = <double>[];
   int _tapIndex = 0;
   double _lastMs = 0;
-  bool _reduced = false;
+  bool _foreground = true;
+  bool _canAnimate = false;
+  bool _visibilityPending = false;
   ScrollPosition? _scrollPosition;
 
   @override
@@ -46,15 +48,17 @@ class _TeaCupState extends State<TeaCup>
     _TeaGeometry.variants;
     _clock = AnimationController(vsync: this, duration: const Duration(days: 1))
       ..addListener(_tick);
-    _clock.repeat();
+    final state = WidgetsBinding.instance.lifecycleState;
+    _foreground = state == null || state == AppLifecycleState.resumed;
   }
 
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
-    if (state != AppLifecycleState.resumed) {
+    _foreground = state == AppLifecycleState.resumed;
+    if (!_foreground) {
       if (_clock.isAnimating) _clock.stop();
     } else {
-      _checkVisibility();
+      _checkRenderVisibility();
     }
   }
 
@@ -66,7 +70,7 @@ class _TeaCupState extends State<TeaCup>
 
   void _checkVisibility() {
     if (!mounted) return;
-    final reduced = Motion.reduced(context);
+    final reduced = Motion.reduced(context) || MotionScope.liteOf(context);
     final tickerEnabled = TickerMode.valuesOf(context).enabled;
     final isCurrent = ModalRoute.isCurrentOf(context) ?? true;
     final scroll = Scrollable.maybeOf(context)?.position;
@@ -75,9 +79,9 @@ class _TeaCupState extends State<TeaCup>
       _scrollPosition = scroll;
       _scrollPosition?.addListener(_onScroll);
     }
-    _reduced = reduced;
-    _model.reduced = _reduced;
-    if (_reduced || !tickerEnabled || !isCurrent) {
+    _model.reduced = reduced;
+    _canAnimate = !reduced && tickerEnabled && isCurrent;
+    if (!_canAnimate || !_foreground) {
       if (_clock.isAnimating) _clock.stop();
       _model.notify();
     } else {
@@ -90,9 +94,11 @@ class _TeaCupState extends State<TeaCup>
   }
 
   void _checkRenderVisibility() {
-    if (!mounted || _reduced) return;
+    if (!_foreground || !_canAnimate || _visibilityPending) return;
+    _visibilityPending = true;
     WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (!mounted) return;
+      _visibilityPending = false;
+      if (!mounted || !_foreground || !_canAnimate) return;
       final box = context.findRenderObject();
       if (box is RenderBox && box.hasSize) {
         final screen = Offset.zero & MediaQuery.sizeOf(context);
@@ -101,7 +107,8 @@ class _TeaCupState extends State<TeaCup>
         );
         if (!visible && _clock.isAnimating) {
           _clock.stop();
-        } else if (visible && !_clock.isAnimating && !_reduced) {
+        } else if (visible && !_clock.isAnimating) {
+          _lastMs = 0;
           _clock.repeat();
         }
       }
@@ -109,10 +116,11 @@ class _TeaCupState extends State<TeaCup>
   }
 
   void _tick() {
-    final now =
-        (_clock.lastElapsedDuration?.inMicroseconds.toDouble() ?? 0) / 1000;
-    final dt = math.min(50.0, math.max(0.0, now - _lastMs));
-    _lastMs = now;
+    final elapsed = (_clock.lastElapsedDuration?.inMicroseconds ?? 0) / 1000;
+    final dt = (elapsed - _lastMs).clamp(0.0, 50.0);
+    _lastMs = elapsed;
+    // A restarted ticker begins at zero. Keep reactions on the visible clock.
+    final now = _model.frameMs + dt;
     final wired =
         _model.reaction == _Reaction.wired && now - _model.reactionStart < 2400;
     _model.boost = wired ? 1.3 : _model.boost * math.pow(.5, dt / 600);
@@ -122,7 +130,8 @@ class _TeaCupState extends State<TeaCup>
   }
 
   void _tap() {
-    final now = _lastMs;
+    if (_model.reduced) return;
+    final now = _model.frameMs;
     _tapTimes
       ..removeWhere((time) => now - time >= 2400)
       ..add(now);

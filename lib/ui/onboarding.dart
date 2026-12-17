@@ -39,22 +39,17 @@ class _OnboardingPageState extends State<OnboardingPage> {
   }
 
   Future<void> next() async {
+    if (busy) return;
     if (step < 2) {
       setState(() => step++);
       return;
     }
     setState(() => busy = true);
     try {
-      for (final subject in chosen) {
-        final existing = await widget.store.subjects();
-        if (!existing.any((s) => normalize(s.name) == normalize(subject))) {
-          await widget.store.saveSubject(subject);
-        }
-      }
       await widget.store.saveProfile({
         'name': name.text.trim(),
         'complete': true,
-      });
+      }, starterSubjects: List.unmodifiable(chosen));
       if (files.isNotEmpty && mounted) {
         await Navigator.push(
           context,
@@ -241,6 +236,7 @@ class _OnboardingPageState extends State<OnboardingPage> {
       const SizedBox(height: 28),
       TextField(
         controller: name,
+        enabled: !busy,
         maxLength: 60,
         decoration: const InputDecoration(labelText: 'Your name'),
       ),
@@ -266,18 +262,22 @@ class _OnboardingPageState extends State<OnboardingPage> {
               child: FilterChip(
                 label: Text(s),
                 selected: chosen.contains(s),
-                onSelected: (v) =>
-                    setState(() => v ? chosen.add(s) : chosen.remove(s)),
+                onSelected: busy
+                    ? null
+                    : (v) =>
+                          setState(() => v ? chosen.add(s) : chosen.remove(s)),
               ),
             ),
         ],
       ),
       PressScale(
         child: TextButton.icon(
-          onPressed: () async {
-            await editSubject(context, widget.store);
-            if (mounted) setState(() {});
-          },
+          onPressed: busy
+              ? null
+              : () async {
+                  await editSubject(context, widget.store);
+                  if (mounted) setState(() {});
+                },
           icon: const SketchIcon(Sketch.add, size: 20),
           label: const Text('Add your own subject'),
         ),
@@ -305,16 +305,18 @@ class _OnboardingPageState extends State<OnboardingPage> {
           children: [
             PressScale(
               child: TextButton(
-                onPressed: widget.onRestore,
+                onPressed: busy ? null : widget.onRestore,
                 child: const Text('Restore a saved library'),
               ),
             ),
             PressScale(
               child: TextButton(
-                onPressed: () => Navigator.push(
-                  context,
-                  MaterialPageRoute(builder: (_) => const WidgetsPage()),
-                ),
+                onPressed: busy
+                    ? null
+                    : () => Navigator.push(
+                        context,
+                        MaterialPageRoute(builder: (_) => const WidgetsPage()),
+                      ),
                 child: const Text('See widgets'),
               ),
             ),

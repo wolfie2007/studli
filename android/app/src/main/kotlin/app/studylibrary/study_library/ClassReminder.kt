@@ -138,7 +138,8 @@ class ClassReminder : BroadcastReceiver() {
             if (!enabled) return
             channel(context)
             val now = System.currentTimeMillis()
-            plan.filter { it.at > now }.forEach { schedule(context, it) }
+            val failures = plan.count { it.at > now && !schedule(context, it) }
+            check(failures == 0) { "Could not schedule $failures class reminders" }
         }
 
         /**
@@ -210,8 +211,8 @@ class ClassReminder : BroadcastReceiver() {
                 else "Started ${-remaining / 60_000L} min ago"
         }
 
-        private fun schedule(context: Context, reminder: Reminder) {
-            val alarm = context.getSystemService(AlarmManager::class.java) ?: return
+        private fun schedule(context: Context, reminder: Reminder): Boolean {
+            val alarm = context.getSystemService(AlarmManager::class.java) ?: return false
             val pending = fire(context, reminder)
             try {
                 if (Build.VERSION.SDK_INT >= 31 && !alarm.canScheduleExactAlarms()) {
@@ -222,8 +223,9 @@ class ClassReminder : BroadcastReceiver() {
             } catch (_: SecurityException) {
                 try {
                     alarm.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, reminder.at, pending)
-                } catch (_: Exception) {}
-            } catch (_: Exception) {}
+                } catch (_: Exception) { return false }
+            } catch (_: Exception) { return false }
+            return true
         }
 
         private fun cancelAlarm(context: Context, id: String) {

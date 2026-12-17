@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:math' as math;
 import 'dart:ui' show PathMetric, lerpDouble;
+import 'package:flutter/foundation.dart' show listEquals;
 import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/physics.dart';
@@ -34,6 +35,8 @@ abstract final class Motion {
   static const badgeIn = Duration(milliseconds: 180);
   static const badgeOut = Duration(milliseconds: 140);
   static const easeOut = Cubic(.23, 1, .32, 1);
+  static const pageIn = Cubic(.18, .82, .22, 1);
+  static const pageOut = Cubic(.42, 0, .70, .76);
   static const standard = Cubic(.4, 0, .2, 1);
   static const emphasized = Cubic(.2, 0, 0, 1);
   static final snappy = SpringDescription.withDampingRatio(
@@ -65,10 +68,21 @@ abstract final class Motion {
     stiffness: 700,
     damping: 56,
   );
-  static const bookLift = -10.0, liftScale = 1.08;
-  static const heartPop = .22, inkBounce = 1.08;
-  static const bookmarkPop = .22, chromeTravel = 90.0;
-  static const dialogScale = .90, reorderScale = 1.06;
+  static const bookLift = -5.0, liftScale = 1.025;
+  static const heartPop = .22;
+  static const bookmarkPop = .22;
+  static const dialogScale = .96, reorderScale = 1.06;
+  // Critical damping keeps a bounded sheet from bouncing back into view.
+  static const sheetIn = SpringDescription(
+    mass: 1,
+    stiffness: 900,
+    damping: 60,
+  );
+  static const sheetOut = SpringDescription(
+    mass: 1,
+    stiffness: 1600,
+    damping: 80,
+  );
 
   /// Anchor page follows the finger at (1 - parallax); the page arriving
   /// always travels the full width. 6% reads as physical paper depth without
@@ -237,7 +251,7 @@ class MotionController extends AnimationController {
       value,
       target,
       v,
-      target == 0 ? Motion.snappy : Motion.smooth,
+      target == 0 ? Motion.sheetOut : Motion.sheetIn,
     );
     return target == 0 ? animateBackWith(simulation) : animateWith(simulation);
   }
@@ -328,7 +342,7 @@ class _PressScaleState extends State<PressScale>
           ? Motion.pressButton
           : Motion.pressScale);
 
-  void target(double value) {
+  void target(double value, {double? velocity}) {
     if (Motion.reduced(context)) {
       controller.value = 0;
       return;
@@ -337,17 +351,26 @@ class _PressScaleState extends State<PressScale>
       Motion.simulation(
         controller.value,
         value,
-        controller.velocity,
+        velocity ?? controller.velocity,
         widget.lift ? Motion.snappy : Motion.pressSpring,
       ),
     );
   }
 
-  void release() {
+  void release({bool tapped = false}) {
     if (pointer != null) _claimed.remove(pointer);
     pointer = null;
     origin = null;
-    target(0);
+    // A down/up pair can arrive between frames. Give a short tap enough
+    // momentum to register without delaying the action or a subsequent press.
+    final impulse = tapped && enabled && controller.value < .3;
+    if (!impulse && controller.value == 0 && !controller.isAnimating) return;
+    target(
+      0,
+      velocity: impulse
+          ? math.max(widget.lift ? 13.0 : 25.0, controller.velocity)
+          : null,
+    );
   }
 
   @override
@@ -381,7 +404,7 @@ class _PressScaleState extends State<PressScale>
         // No haptic here: the control that owns the gesture owns the tick
         // (M2). A checkbox fired once from its own callback and again from
         // this wrapper, so every selection buzzed twice.
-        release();
+        release(tapped: true);
       }
     },
     onPointerCancel: (e) {
@@ -402,7 +425,11 @@ class _PressScaleState extends State<PressScale>
         return Transform.translate(
           offset: Offset(0, Motion.bookLift * value),
           child: Transform.scale(
-            scale: 1 + (Motion.liftScale - 1) * value,
+            scaleX: 1 + (Motion.liftScale - 1) * value,
+            scaleY:
+                1 +
+                (Motion.liftScale - 1) * value -
+                .035 * math.sin(value.clamp(0.0, 1.0) * math.pi),
             child: DecoratedBox(
               decoration: BoxDecoration(
                 borderRadius: BorderRadius.circular(12),
@@ -484,14 +511,24 @@ class _StaggerInState extends State<StaggerIn>
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
+    if (Motion.reduced(context) || MotionScope.liteOf(context)) {
+      timer?.cancel();
+      started = true;
+      controller.value = 1;
+      return;
+    }
     if (started) return;
     started = true;
-    if (!widget.animate || Motion.reduced(context) || widget.index >= 8) {
+    if (!widget.animate || widget.index >= 8) {
       controller.value = 1;
       return;
     }
     final requested = widget.delay * widget.index;
     final wait = requested > widget.maxDelay ? widget.maxDelay : requested;
+    if (wait == Duration.zero) {
+      controller.forward();
+      return;
+    }
     timer = Timer(wait, () {
       if (mounted) controller.forward();
     });
@@ -732,60 +769,42 @@ class _LivingInkCheckboxState extends State<LivingInkCheckbox>
     with TickerProviderStateMixin {
   late final stroke = AnimationController(
     vsync: this,
-    duration: Motion.base,
     value: widget.checked ? 1 : 0,
   );
-  late final bounce = AnimationController(vsync: this, duration: Motion.base);
-  late final Animation<double> bounceScale = TweenSequence<double>([
-    TweenSequenceItem(
-      tween: Tween<double>(
-        begin: 1.0,
-        end: 0.84,
-      ).chain(CurveTween(curve: Curves.easeOutCubic)),
-      weight: 25,
-    ),
-    TweenSequenceItem(
-      tween: Tween<double>(
-        begin: 0.84,
-        end: Motion.inkBounce,
-      ).chain(CurveTween(curve: Curves.easeOutCubic)),
-      weight: 45,
-    ),
-    TweenSequenceItem(
-      tween: Tween<double>(
-        begin: Motion.inkBounce,
-        end: 1.0,
-      ).chain(CurveTween(curve: Curves.easeInCubic)),
-      weight: 30,
-    ),
-  ]).animate(bounce);
+  late final bounce = AnimationController.unbounded(vsync: this);
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    if (Motion.reduced(context)) {
+      stroke.value = widget.checked ? 1 : 0;
+      bounce.value = 0;
+    }
+  }
 
   @override
   void didUpdateWidget(LivingInkCheckbox oldWidget) {
     super.didUpdateWidget(oldWidget);
     if (oldWidget.checked == widget.checked) return;
-    if (widget.checked) {
-      stroke.animateTo(
-        1,
-        duration: Motion.time(context, Motion.base),
-        curve: Curves.easeOutBack,
-      );
-      if (!Motion.reduced(context)) {
-        bounce.forward(from: 0.0);
-      }
-      // Only the interactive control buzzes; a purely decorative reflection
-      // (onChanged == null) stays silent so it cannot double the owner's tick.
-      if (widget.onChanged != null) Haptics.checkbox(context);
+    final target = widget.checked ? 1.0 : 0.0;
+    if (Motion.reduced(context)) {
+      stroke.value = target;
+      bounce.value = 0;
     } else {
-      stroke.animateTo(
-        0,
-        duration: Motion.time(context, Motion.fast),
-        curve: Curves.easeInQuad,
+      stroke.animateWith(
+        Motion.simulation(stroke.value, target, stroke.velocity),
       );
-      if (!Motion.reduced(context)) {
-        bounce.forward(from: 0.0);
-      }
+      // A short compression and rebound. Retaps keep the current scale.
+      bounce.animateWith(
+        Motion.simulation(
+          bounce.value,
+          0,
+          (bounce.velocity - 7).clamp(-8.0, -3.0),
+          Motion.imageDismissSpring,
+        ),
+      );
     }
+    if (widget.checked && widget.onChanged != null) Haptics.checkbox(context);
   }
 
   @override
@@ -816,10 +835,8 @@ class _LivingInkCheckboxState extends State<LivingInkCheckbox>
           child: Center(
             child: AnimatedBuilder(
               animation: bounce,
-              builder: (context, child) => Transform.scale(
-                scale: bounce.isAnimating ? bounceScale.value : 1.0,
-                child: child,
-              ),
+              builder: (context, child) =>
+                  Transform.scale(scale: 1 + bounce.value, child: child),
               child: SizedBox(
                 width: 22,
                 height: 22,
@@ -874,18 +891,18 @@ class _LivingInkCheckPainter extends CustomPainter {
 
       // Checkmark drawn in contrasting color (white on ink, or dark paper on light surface)
       final checkColor = dark ? const Color(0xff1c1b1a) : Colors.white;
-      final check = Path()
-        ..moveTo(center.dx - 5.0, center.dy + 0.2)
-        ..lineTo(center.dx - 1.2, center.dy + 4.0)
-        ..lineTo(center.dx + 5.2, center.dy - 3.5);
-
-      final metrics = check.computeMetrics().toList();
-      final path = Path();
-      for (final metric in metrics) {
-        path.addPath(metric.extractPath(0, metric.length * t), Offset.zero);
-      }
+      // A two-segment stroke needs no path metrics or path extraction.
+      final start = center + const Offset(-5, .2);
+      final bend = center + const Offset(-1.2, 4);
+      final end = center + const Offset(5.2, -3.5);
+      const corner = .353;
+      final path = Path()..moveTo(start.dx, start.dy);
+      if (t > corner) path.lineTo(bend.dx, bend.dy);
+      final tip = t <= corner
+          ? Offset.lerp(start, bend, t / corner)!
+          : Offset.lerp(bend, end, (t - corner) / (1 - corner))!;
       canvas.drawPath(
-        path,
+        path..lineTo(tip.dx, tip.dy),
         Paint()
           ..color = checkColor
           ..style = PaintingStyle.stroke
@@ -899,6 +916,33 @@ class _LivingInkCheckPainter extends CustomPainter {
   @override
   bool shouldRepaint(_LivingInkCheckPainter oldDelegate) =>
       oldDelegate.ink != ink || oldDelegate.dark != dark;
+}
+
+/// Animate only the paint value. Assistive technology gets the true count.
+class OperationProgress extends StatelessWidget {
+  const OperationProgress({super.key, required this.done, required this.total});
+  final int done, total;
+
+  @override
+  Widget build(BuildContext context) {
+    if (total <= 0) return const DelayedLoader();
+    final fraction = (done / total).clamp(0.0, 1.0);
+    return Semantics(
+      value: '$done of $total',
+      child: ExcludeSemantics(
+        child: TweenAnimationBuilder<double>(
+          duration: Motion.time(context, Motion.fast),
+          curve: Motion.easeOut,
+          tween: Tween(end: fraction),
+          builder: (_, value, _) => LinearProgressIndicator(
+            value: value,
+            minHeight: 4,
+            borderRadius: BorderRadius.circular(4),
+          ),
+        ),
+      ),
+    );
+  }
 }
 
 class DelayedLoader extends StatefulWidget {
@@ -931,8 +975,8 @@ class _DelayedLoaderState extends State<DelayedLoader> {
   @override
   Widget build(BuildContext context) => AnimatedOpacity(
     opacity: visible ? 1 : 0,
-    duration: Motion.fast,
-    child: widget.child,
+    duration: Motion.time(context, Motion.fast),
+    child: TickerMode(enabled: visible, child: widget.child),
   );
 }
 
@@ -1170,6 +1214,73 @@ class _ToggleMarkState extends State<ToggleMark>
   );
 }
 
+/// Retargets an in-flight spring without resetting its speed. Builders can
+/// use velocity for a small directional stretch without a second ticker.
+class SpringValue extends StatefulWidget {
+  const SpringValue({
+    super.key,
+    required this.target,
+    required this.builder,
+    this.child,
+    this.spring = Motion.smooth,
+  });
+  final double target;
+  final SpringDescription spring;
+  final Widget? child;
+  final Widget Function(BuildContext, double, double, Widget?) builder;
+
+  @override
+  State<SpringValue> createState() => _SpringValueState();
+}
+
+class _SpringValueState extends State<SpringValue>
+    with SingleTickerProviderStateMixin {
+  late final _position = AnimationController.unbounded(
+    vsync: this,
+    value: widget.target,
+  );
+  bool _reduced = false;
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    _reduced = Motion.reduced(context);
+    if (_reduced) _position.value = widget.target;
+  }
+
+  @override
+  void didUpdateWidget(SpringValue oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (widget.target == oldWidget.target) return;
+    if (_reduced) {
+      _position.value = widget.target;
+      return;
+    }
+    _position.animateWith(
+      Motion.simulation(
+        _position.value,
+        widget.target,
+        _position.velocity,
+        widget.spring,
+      ),
+    );
+  }
+
+  @override
+  void dispose() {
+    _position.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) => AnimatedBuilder(
+    animation: _position,
+    child: widget.child,
+    builder: (context, child) =>
+        widget.builder(context, _position.value, _position.velocity, child),
+  );
+}
+
 class ReaderChrome extends StatelessWidget {
   final bool visible;
   final double direction;
@@ -1182,26 +1293,19 @@ class ReaderChrome extends StatelessWidget {
   });
   @override
   Widget build(BuildContext context) {
-    return TweenAnimationBuilder<double>(
-      tween: Tween(end: visible ? 1 : 0),
-      duration: Motion.time(context, Motion.chrome),
-      curve: Curves.fastEaseInToSlowEaseOut,
+    return SpringValue(
+      target: visible ? 1 : 0,
       child: ExcludeSemantics(
         excluding: !visible,
         child: IgnorePointer(ignoring: !visible, child: child),
       ),
-      builder: (context, value, child) => Opacity(
-        opacity: value,
-        child: Transform.translate(
-          offset: Offset(
-            0,
-            Motion.reduced(context)
-                ? 0
-                : direction * (1 - value) * Motion.chromeTravel,
-          ),
-          child: child,
-        ),
-      ),
+      builder: (context, value, velocity, child) {
+        final amount = value.clamp(0.0, 1.0);
+        return FractionalTranslation(
+          translation: Offset(0, direction * (1 - amount)),
+          child: Opacity(opacity: (amount * 2).clamp(0.0, 1.0), child: child),
+        );
+      },
     );
   }
 }
@@ -1294,16 +1398,18 @@ class _MotionListState extends State<MotionList> {
     super.didUpdateWidget(old);
     final before = old.children.map((e) => e.key).toList(),
         after = widget.children.map((e) => e.key).toList();
-    if (before.toString() == after.toString()) return;
+    if (listEquals(before, after)) return;
+    final previousKeys = before.toSet();
+    final currentKeys = after.toSet();
     arriving.clear();
     arriving.addAll(
       after.whereType<Key>().where(
-        (key) => !before.contains(key) && !leaving.containsKey(key),
+        (key) => !previousKeys.contains(key) && !leaving.containsKey(key),
       ),
     );
     final previous = positions();
     for (final child in old.children) {
-      if (!after.contains(child.key)) leaving[child.key!] = child;
+      if (!currentKeys.contains(child.key)) leaving[child.key!] = child;
     }
     for (final key in after) {
       leaving.remove(key);
@@ -1343,16 +1449,14 @@ class _MotionListState extends State<MotionList> {
                 enter: arriving.contains(e.key),
                 onComplete: () {
                   if (mounted && leaving.containsKey(e.key)) {
-                    setState(() => leaving.remove(e.key));
+                    setState(() {
+                      leaving.remove(e.key);
+                      keys.remove(e.key);
+                      offsets.remove(e.key);
+                    });
                   }
                 },
-                child: IgnorePointer(
-                  ignoring: leaving.containsKey(e.key),
-                  child: ExcludeSemantics(
-                    excluding: leaving.containsKey(e.key),
-                    child: e,
-                  ),
-                ),
+                child: e,
               ),
             ),
           ),
@@ -1387,7 +1491,7 @@ class _ListItemExitState extends State<ListItemExit>
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
-    if (started) return;
+    if (started && !Motion.reduced(context)) return;
     started = true;
     if (controller.value != (widget.visible ? 1 : 0)) settle();
   }
@@ -1402,7 +1506,7 @@ class _ListItemExitState extends State<ListItemExit>
     final target = widget.visible ? 1.0 : 0.0;
     final velocity = controller.velocity;
     final future = Motion.reduced(context)
-        ? controller.animateTo(target, duration: Motion.fast)
+        ? controller.animateTo(target, duration: Duration.zero)
         : widget.visible
         ? controller.animateWith(
             Motion.simulation(
@@ -1420,7 +1524,7 @@ class _ListItemExitState extends State<ListItemExit>
               Motion.snappy,
             ),
           );
-    future.whenCompleteOrCancel(() {
+    future.then((_) {
       if (mounted && !widget.visible && controller.value <= .001) {
         widget.onComplete();
       }
@@ -1437,7 +1541,13 @@ class _ListItemExitState extends State<ListItemExit>
   Widget build(BuildContext context) => SizeTransition(
     sizeFactor: controller,
     alignment: Alignment.topCenter,
-    child: FadeTransition(opacity: controller, child: widget.child),
+    child: IgnorePointer(
+      ignoring: !widget.visible,
+      child: ExcludeSemantics(
+        excluding: !widget.visible,
+        child: FadeTransition(opacity: controller, child: widget.child),
+      ),
+    ),
   );
 }
 
@@ -1608,7 +1718,16 @@ class _MotionPagerState extends State<MotionPager> {
       pointerStart = null;
       widget.onDragging?.call(false);
     }
-    if (old.selected != widget.selected && !dragging && !old.externalDriving) {
+    // Returning to either end of an active exchange must follow the same
+    // two pages backwards, even when the dock is over an intermediate tab.
+    final retracing =
+        jumpFrom != null &&
+        (widget.selected == jumpFrom || widget.selected == jumpTo) &&
+        (widget.progress.value - old.selected).abs() > .02;
+    if (old.selected != widget.selected &&
+        !dragging &&
+        !old.externalDriving &&
+        !retracing) {
       // Only a jump that starts from rest on the page we leave becomes a page
       // exchange; interrupts, swipe releases and selected-tab retaps keep the
       // captured pair (or fall back to the plain spring).
@@ -1624,7 +1743,9 @@ class _MotionPagerState extends State<MotionPager> {
       jumpFrom = jumpTo = null;
       warmed.addAll(List.generate(widget.children.length, (i) => i));
     }
-    if (old.selected != widget.selected && !dragging) anchor = old.selected;
+    if (old.selected != widget.selected && !dragging && !retracing) {
+      anchor = old.selected;
+    }
     prewarm(widget.selected);
   }
 
@@ -1784,6 +1905,12 @@ class _MotionPagerState extends State<MotionPager> {
                             } else {
                               distance = i - widget.progress.value;
                             }
+                            // Ease the trailing offset back to zero at the
+                            // edge so the last strip never snaps off screen.
+                            final depth = !reduced && i == anchor
+                                ? Motion.parallax *
+                                      (1 - distance.abs()).clamp(0.0, 1.0)
+                                : 0.0;
                             return Offstage(
                               offstage:
                                   distance.abs() > 1.01 ||
@@ -1805,9 +1932,7 @@ class _MotionPagerState extends State<MotionPager> {
                                                 ? -1
                                                 : 1) *
                                             width *
-                                            (!reduced && i == anchor
-                                                ? 1 - Motion.parallax
-                                                : 1),
+                                            (1 - depth),
                                         0,
                                       ),
                                       child: child!,

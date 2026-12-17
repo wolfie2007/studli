@@ -654,15 +654,17 @@ class ClassroomSyncService {
       }
     }
     await _checkActive();
-    final phase = failures == 0 && plan.changedSnapshots.isEmpty
+    final outcome = await repository.courseOutcomes(course.course.id);
+    if (outcome.failures > failures) failures = outcome.failures;
+    final phase = failures == 0 && outcome.updates == 0 && !outcome.pending
         ? ClassroomSyncPhase.upToDate
         : ClassroomSyncPhase.partialFailure;
     await repository.setCourseState(
       course.course.id,
       phase.name,
-      error: plan.changedSnapshots.isEmpty
+      error: outcome.updates == 0
           ? null
-          : '${plan.changedSnapshots.length} files changed in Classroom. Downloaded snapshots and annotations are preserved.',
+          : '${outcome.updates} files changed in Classroom. Downloaded snapshots and annotations are preserved.',
     );
     store.changed();
     final result = SyncProgress(

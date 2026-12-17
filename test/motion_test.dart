@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:study_library/ui/design.dart';
+import 'package:study_library/ui/tea_cup.dart';
 
 class _PagerFixture extends StatefulWidget {
   final bool reduced;
@@ -112,6 +113,124 @@ class _PagerFixtureState extends State<_PagerFixture>
 }
 
 void main() {
+  testWidgets('cup pauses offstage and stays idle in Lite mode', (
+    tester,
+  ) async {
+    Widget cup({bool active = true, bool lite = false}) => MaterialApp(
+      home: MotionScope(
+        lite: lite,
+        child: TickerMode(
+          enabled: active,
+          child: const Center(child: TeaCup()),
+        ),
+      ),
+    );
+    await tester.pumpWidget(cup());
+    await tester.pump(const Duration(milliseconds: 32));
+    expect(tester.binding.transientCallbackCount, greaterThan(0));
+    await tester.pumpWidget(cup(active: false));
+    await tester.pump();
+    expect(tester.binding.transientCallbackCount, 0);
+    await tester.pumpWidget(cup(lite: true));
+    await tester.pump();
+    expect(tester.binding.transientCallbackCount, 0);
+    await tester.pumpWidget(cup());
+    await tester.pump();
+    expect(tester.binding.transientCallbackCount, greaterThan(0));
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
+  testWidgets(
+    'a tap between frames still compresses without delaying activation',
+    (tester) async {
+      var taps = 0;
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Center(
+            child: PressScale(
+              child: GestureDetector(
+                onTap: () => taps++,
+                child: const Text('Quick tap'),
+              ),
+            ),
+          ),
+        ),
+      );
+      double scale() => tester
+          .widget<Transform>(
+            find
+                .descendant(
+                  of: find.byType(PressScale),
+                  matching: find.byType(Transform),
+                )
+                .first,
+          )
+          .transform
+          .storage[0];
+      await tester.tap(find.text('Quick tap'));
+      expect(taps, 1);
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 36));
+      expect(scale(), lessThan(.997));
+      await tester.pumpAndSettle();
+      expect(scale(), 1);
+    },
+  );
+
+  testWidgets('reversing a long jump keeps both pages in place', (
+    tester,
+  ) async {
+    final key = GlobalKey<_PagerFixtureState>();
+    await tester.pumpWidget(_PagerFixture(key: key));
+    key.currentState!.select(3);
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 65));
+    final start = tester.getTopLeft(find.text('root 0'));
+    final end = tester.getTopLeft(find.text('root 3'));
+    key.currentState!.select(0);
+    await tester.pump();
+    expect(tester.getTopLeft(find.text('root 0')), start);
+    expect(tester.getTopLeft(find.text('root 3')), end);
+    expect(find.text('root 1'), findsNothing);
+    expect(find.text('root 2'), findsNothing);
+    await tester.pumpAndSettle();
+    expect(key.currentState!.progress.value, 0);
+  });
+
+  testWidgets(
+    'chrome reverses continuously and reduced motion stops the spring',
+    (tester) async {
+      Widget chrome(bool visible, {bool reduced = false}) => MediaQuery(
+        data: MediaQueryData(disableAnimations: reduced),
+        child: Center(
+          child: ReaderChrome(
+            visible: visible,
+            direction: -1,
+            child: const SizedBox(
+              key: ValueKey('toolbar'),
+              width: 200,
+              height: 80,
+            ),
+          ),
+        ),
+      );
+      double top() =>
+          tester.getTopLeft(find.byKey(const ValueKey('toolbar'))).dy;
+      await tester.pumpWidget(chrome(true));
+      final resting = top();
+      await tester.pumpWidget(chrome(false));
+      await tester.pump(const Duration(milliseconds: 60));
+      final midway = top();
+      expect(midway, inExclusiveRange(resting - 80, resting));
+      await tester.pumpWidget(chrome(true));
+      expect(top(), closeTo(midway, .01));
+      await tester.pumpWidget(chrome(true, reduced: true));
+      expect(top(), resting);
+      await tester.pumpWidget(chrome(false, reduced: true));
+      expect(top(), resting - 80);
+    },
+  );
+
   testWidgets('Undo reverses the row collapse from its current height', (
     tester,
   ) async {

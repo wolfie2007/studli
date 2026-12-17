@@ -1,3 +1,4 @@
+import 'package:flutter/foundation.dart';
 import 'package:workmanager/workmanager.dart';
 import '../../services/widget_sync.dart';
 import '../classroom_sync/classroom_scheduler.dart';
@@ -5,17 +6,30 @@ import '../../core/library_store.dart';
 import '../../core/platform_bridge.dart';
 import 'timetable_repository.dart';
 
-/// Pushes the current reminder plan to the native scheduler. Studli computes
-/// the upcoming class times here; the platform side only places alarms, so the
-/// background stays simple. Safe to call anywhere — hosts without the Android
-/// bridge (tests, desktop) fail silently.
+enum ReminderStatus { unknown, updating, scheduled, failed, refreshFailed }
+
+final _statuses = Expando<ValueNotifier<ReminderStatus>>();
+final _requests = Expando<Object>();
+ValueListenable<ReminderStatus> reminderStatus(LibraryStore store) =>
+    _statuses[store] ??= ValueNotifier(ReminderStatus.unknown);
+
 Future<void> syncTimetableReminders(LibraryStore store) async {
+  final status = _statuses[store] ??= ValueNotifier(ReminderStatus.unknown);
+  final request = Object();
+  _requests[store] = request;
+  status.value = ReminderStatus.updating;
+  var published = false;
   try {
     await refreshTimetableReminders(store);
+    published = true;
     await TimetableReminderScheduler.register();
+    if (_requests[store] == request) status.value = ReminderStatus.scheduled;
   } catch (_) {
-    // Foreground hosts without Android have no native scheduler. The worker
-    // calls the throwing entry point below so WorkManager can retry failures.
+    if (_requests[store] == request) {
+      status.value = published
+          ? ReminderStatus.refreshFailed
+          : ReminderStatus.failed;
+    }
   }
 }
 
@@ -41,7 +55,12 @@ Future<void> refreshTimetableReminders(
   bool refreshWidgets = false,
 }) async {
   await store.lock.synchronized(() async {
-    final repository = TimetableRepository(store);
+    // A foreground/background engine can retain older in-memory preferences.
+    // Read the plan's settings under the same ownership as its publication.
+    final settings = Map<String, Object?>.unmodifiable(
+      await store.value('settings') as Map? ?? {},
+    );
+    final repository = TimetableRepository(store, reminderSettings: settings);
     await PlatformBridge.timetableReminders(
       enabled: repository.remindersEnabled,
       leadMinutes: repository.leadMinutes,

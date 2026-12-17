@@ -127,6 +127,46 @@ void main() {
     expect(noteLineRange(text, 11, 11), (8, 13));
   });
 
+  test(
+    'multi-line formatting publishes one edit and keeps styled selections',
+    () {
+      final c = NoteTextController();
+      addTearDown(c.dispose);
+      final original = List.filled(200, 'abc').join('\n');
+      c.load(original, [
+        {'start': 0, 'end': 3, 'kind': 'bold'},
+        {'start': 4, 'end': 7, 'kind': 'underline'},
+      ]);
+      c.selection = TextSelection(baseOffset: original.length, extentOffset: 0);
+      var edits = 0;
+      c.addListener(() => edits++);
+      expect(c.toggleLinePrefix('1. '), isTrue);
+      expect(edits, 1);
+      expect(c.text, endsWith('200. abc'));
+      expect(c.selection.baseOffset, c.text.length);
+      expect(c.selection.extentOffset, 3);
+      expect(c.spans.first['start'], 3);
+      expect(c.spans.last['start'], 10);
+      expect(c.toggleLinePrefix('1. '), isTrue);
+      expect(edits, 2);
+      expect(c.text, original);
+      expect(c.spans.last['start'], 4);
+      expect(c.selection.extentOffset, 0);
+    },
+  );
+
+  test('checklist formatting keeps completed items and caret position', () {
+    final c = NoteTextController()..text = '\u2611 Done\nMore';
+    addTearDown(c.dispose);
+    c.selection = TextSelection(baseOffset: 0, extentOffset: c.text.length);
+    c.toggleLinePrefix('\u2610 ');
+    expect(c.text, '\u2611 Done\n\u2610 More');
+    expect(c.activePrefix, '\u2610 ');
+    c.selection = const TextSelection.collapsed(offset: 11);
+    c.toggleLinePrefix('1. ');
+    expect(c.selection.extentOffset, 12);
+  });
+
   test('controller styles, prefixes, active states and word ranges', () {
     final c = NoteTextController()..text = 'One\nTwo';
     c.selection = const TextSelection(baseOffset: 0, extentOffset: 7);
@@ -182,5 +222,60 @@ void main() {
     expect(c.text, 'One\ntwo');
     expect(c.spans, isEmpty);
     c.dispose();
+  });
+
+  test('clear reports a span-only mutation for a partial selection', () {
+    final c = NoteTextController();
+    addTearDown(c.dispose);
+    c.load('abcdef', [
+      {'start': 0, 'end': 6, 'kind': 'bold'},
+    ]);
+    c.selection = const TextSelection(baseOffset: 2, extentOffset: 4);
+    expect(c.clearSelection(), isTrue);
+    expect(c.text, 'abcdef');
+    expect(c.spans, [
+      {'start': 0, 'end': 2, 'kind': 'bold'},
+      {'start': 4, 'end': 6, 'kind': 'bold'},
+    ]);
+    expect(c.clearSelection(), isFalse);
+  });
+
+  test(
+    'collapsed clear removes paragraph styles and reports no-op accurately',
+    () {
+      final c = NoteTextController();
+      addTearDown(c.dispose);
+      c.load('Title\nBody', [
+        {'start': 0, 'end': 5, 'kind': 'heading'},
+        {'start': 6, 'end': 10, 'kind': 'underline'},
+      ]);
+      c.selection = const TextSelection.collapsed(offset: 2);
+      expect(c.clearSelection(), isTrue);
+      expect(c.spans, [
+        {'start': 6, 'end': 10, 'kind': 'underline'},
+      ]);
+      expect(c.clearSelection(), isFalse);
+    },
+  );
+
+  test('clear still removes prefixes when spans are absent', () {
+    final c = NoteTextController();
+    addTearDown(c.dispose);
+    c.load('1. One\n2. Two', const []);
+    c.selection = TextSelection(baseOffset: 0, extentOffset: c.text.length);
+    expect(c.clearSelection(), isTrue);
+    expect(c.text, 'One\nTwo');
+    expect(c.spans, isEmpty);
+    expect(c.clearSelection(), isFalse);
+  });
+
+  test('clear on an empty paragraph preserves a spanning style as a no-op', () {
+    final c = NoteTextController();
+    addTearDown(c.dispose);
+    const span = {'start': 0, 'end': 8, 'kind': 'bold'};
+    c.load('One\n\nTwo', [span]);
+    c.selection = const TextSelection.collapsed(offset: 4);
+    expect(c.clearSelection(), isFalse);
+    expect(c.spans, [span]);
   });
 }

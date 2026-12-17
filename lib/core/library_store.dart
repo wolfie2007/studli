@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'reader_preview.dart';
 import 'dart:convert';
 import 'dart:io';
 
@@ -81,6 +82,7 @@ Future<void> _createTimetableTables(DatabaseExecutor d) async {
 }
 
 class LibraryStore extends ChangeNotifier {
+  final readerPreview = ReaderPreview();
   final Directory root;
   final DatabaseFactory factory;
   late final StorageCoordinator lock = StorageCoordinator(
@@ -373,6 +375,7 @@ class LibraryStore extends ChangeNotifier {
 
   /// A store owns its connection; background shutdown never closes the UI's.
   Future<void> close() async {
+    readerPreview.clear();
     await lock.drain();
     try {
       await db.close();
@@ -402,6 +405,20 @@ class LibraryStore extends ChangeNotifier {
     return rows.isEmpty ? null : MaterialItem(rows.single);
   }
 
+  /// Search previews can be hundreds of pages apart. Use the composite
+  /// primary key to read just this group, in one database round trip.
+  Future<Map<int, String>> matchingPageTexts(String id, List<int> pages) async {
+    if (pages.isEmpty) return const {};
+    final placeholders = List.filled(pages.length, '?').join(',');
+    final rows = await db.query(
+      'pages',
+      columns: ['page', 'text'],
+      where: 'materialId=? AND page IN ($placeholders)',
+      whereArgs: [id, ...pages],
+    );
+    return {for (final row in rows) row['page'] as int: row['text'] as String};
+  }
+
   Future<List<DataRow>> pageTexts(String id, {int? limit, int? offset}) =>
       db.query(
         'pages',
@@ -412,6 +429,44 @@ class LibraryStore extends ChangeNotifier {
         limit: limit,
         offset: offset,
       );
+
+  Future<IndexProgress> indexProgress({required int limit}) async {
+    const filter = "deletedUntil IS NULL AND type != 'note'";
+    final batch = db.batch()
+      ..rawQuery('''
+        SELECT COUNT(*) AS total,
+          COUNT(CASE WHEN state IN ('complete','partial','unreadable') THEN 1 END) AS done,
+          COUNT(CASE WHEN state IN ('queued','indexing') THEN 1 END) AS pending
+        FROM materials WHERE $filter
+      ''')
+      ..query(
+        'materials',
+        columns: [
+          'id',
+          'subjectId',
+          'title',
+          'type',
+          'state',
+          'indexed',
+          'total',
+          'added',
+        ],
+        where: filter,
+        orderBy: 'added DESC, id',
+        limit: limit,
+      );
+    final results = await batch.commit();
+    final counts = (results.first as List).first as DataRow;
+    return (
+      total: counts['total'] as int,
+      done: counts['done'] as int,
+      pending: counts['pending'] as int,
+      files: (results.last as List)
+          .cast<DataRow>()
+          .map(MaterialItem.new)
+          .toList(),
+    );
+  }
 
   Future<List<DataRow>> storageTotals() => db.rawQuery(
     'SELECT type,COUNT(*) AS count,COALESCE(SUM(size),0) AS bytes FROM materials WHERE deletedUntil IS NULL GROUP BY type',
@@ -458,6 +513,7 @@ class LibraryStore extends ChangeNotifier {
         await retainGeneration(next);
         final old = db;
         db = connection;
+        readerPreview.clear();
         generation = next;
         _generationId = active;
         await old.close();
@@ -468,7 +524,13 @@ class LibraryStore extends ChangeNotifier {
       );
       profile = Map<String, Object?>.from(await value('profile') as Map? ?? {});
     });
-    notifyListeners();
+    // Other engines can commit library, timetable and item changes while this
+    // store is paused, including publishing an entirely new generation. Refresh
+    // every retained query/subscription, not just listeners for preferences.
+    changed(domain: StoreChangeDomain.generation);
+    for (final id in _itemNotifiers.keys.toList()) {
+      notifyItemChanged(id);
+    }
   }
 
   Future<void> putValue(
@@ -498,7 +560,10 @@ class LibraryStore extends ChangeNotifier {
     await db.delete('meta', where: 'key=?', whereArgs: [key]);
   });
 
-  Future<void> saveProfile(DataRow data) => lock.synchronized(() async {
+  Future<void> saveProfile(
+    DataRow data, {
+    List<String> starterSubjects = const [],
+  }) => lock.synchronized(() async {
     final name = (data['name'] as String? ?? '').trim();
     if (name.length > 60) {
       throw const FormatException('Name must be 60 characters or fewer.');
@@ -509,6 +574,28 @@ class LibraryStore extends ChangeNotifier {
       throw const FormatException('Your optional details are too long.');
     }
     profile = await db.transaction((tx) async {
+      if (starterSubjects.isNotEmpty) {
+        final names = (await tx.query(
+          'subjects',
+          columns: ['normalized'],
+        )).map((row) => row['normalized']).toSet();
+        var sort = Sqflite.firstIntValue(
+          await tx.rawQuery('SELECT COALESCE(MAX(sort),-1)+1 FROM subjects'),
+        )!;
+        for (final raw in starterSubjects) {
+          final title = requiredText(raw, 'Subject name', 120);
+          final normalized = normalize(title);
+          if (!names.add(normalized)) continue;
+          await tx.insert('subjects', {
+            'id': uuid.v4(),
+            'name': title,
+            'normalized': normalized,
+            'semester': '',
+            'cover': 'paper',
+            'sort': sort++,
+          });
+        }
+      }
       final rows = await tx.query(
         'meta',
         where: 'key=?',
@@ -696,6 +783,19 @@ class LibraryStore extends ChangeNotifier {
     return missing;
   }
 
+  Future<List<MaterialItem>> importedItems(Iterable<String> ids) async {
+    final keys = ids.toSet().toList();
+    if (keys.isEmpty) return const [];
+    final marks = List.filled(keys.length, '?').join(',');
+    final rows = await db.rawQuery(
+      'SELECT m.*, s.name AS subjectName FROM materials m '
+      'JOIN subjects s ON s.id=m.subjectId '
+      'WHERE m.deletedUntil IS NULL AND m.id IN ($marks) ORDER BY m.added DESC, m.id',
+      keys,
+    );
+    return rows.map(MaterialItem.new).toList();
+  }
+
   Future<MaterialItem?> item(String id) async {
     final rows = await db.rawQuery(
       'SELECT m.*,s.name AS subjectName,EXISTS(SELECT 1 FROM remote_items r WHERE r.localDocId=m.id AND r.newFlag=1) AS syncNew FROM materials m JOIN subjects s ON s.id=m.subjectId WHERE m.id=? AND m.deletedUntil IS NULL',
@@ -797,6 +897,7 @@ class LibraryStore extends ChangeNotifier {
 
   Future<String> saveNote({
     String? id,
+    String? newDraftId,
     required String subjectId,
     required String title,
     required String body,
@@ -851,11 +952,13 @@ class LibraryStore extends ChangeNotifier {
         await tx.update('materials', data, where: 'id=?', whereArgs: [id]);
       }
       await indexMetadata(tx, data);
-      await tx.delete(
-        'meta',
-        where: 'key=?',
-        whereArgs: ['draft:${id ?? 'new'}'],
-      );
+      if (id != null || newDraftId != null) {
+        await tx.delete(
+          'meta',
+          where: 'key=?',
+          whereArgs: [id != null ? 'draft:$id' : 'draft:new:$newDraftId'],
+        );
+      }
     });
     changed();
     return data['id'] as String;
@@ -1185,6 +1288,44 @@ class LibraryStore extends ChangeNotifier {
     return data['id'] as String;
   });
 
+  /// Check ownership inside the storage lock. A queued flush must never
+  /// write through a restore, relink or newer open of this material.
+  Future<void> saveReadingPage({
+    required String id,
+    required String? fileId,
+    required String generationPath,
+    required int opened,
+    required int page,
+  }) => lock.synchronized(() async {
+    if (generation.path != generationPath) return;
+    final count = await db.update(
+      'materials',
+      {'page': page},
+      where:
+          "id=? AND fileId ${fileId == null ? 'IS NULL' : '=?'} AND opened=? AND deletedUntil IS NULL AND page!=?",
+      whereArgs: [id, ?fileId, opened, page],
+    );
+    if (count > 0) notifyItemChanged(id);
+  });
+
+  Future<void> clearReaderResume(
+    String id,
+    String generationPath,
+    int opened,
+  ) => lock.synchronized(() async {
+    if (generation.path != generationPath || settings['resumeItem'] != id) {
+      return;
+    }
+    final rows = await db.query(
+      'materials',
+      columns: ['opened'],
+      where: 'id=?',
+      whereArgs: [id],
+    );
+    if (rows.isNotEmpty && rows.first['opened'] != opened) return;
+    settings = await SettingsRepository(db).update({'resumeItem': null});
+  });
+
   Future<void> updateItem(String id, DataRow changes) =>
       lock.synchronized(() async {
         final current = await item(id);
@@ -1233,6 +1374,7 @@ class LibraryStore extends ChangeNotifier {
         changed();
       });
   Future<MaterialItem> relink(String id, IncomingFile source) async {
+    readerPreview.clear();
     final original = await item(id);
     if (original == null) throw const FormatException('This item was removed.');
     await importFile(
@@ -1270,6 +1412,7 @@ class LibraryStore extends ChangeNotifier {
         1) {
       throw const FormatException('Choose one bulk action.');
     }
+    if (delete) readerPreview.clear();
     final now = DateTime.now().millisecondsSinceEpoch;
     await db.transaction((tx) async {
       if (subjectId != null) await checkSubject(tx, subjectId);
@@ -1313,6 +1456,7 @@ class LibraryStore extends ChangeNotifier {
     changed();
   });
   Future<void> deleteItem(String id) => lock.synchronized(() async {
+    readerPreview.clear();
     await db.transaction((tx) async {
       await tx.update(
         'materials',
@@ -1419,6 +1563,7 @@ class LibraryStore extends ChangeNotifier {
 
   Future<void> deleteSubject(String id, {String? moveTo}) => lock.synchronized(
     () async {
+      readerPreview.clear();
       if (moveTo == id) throw const FormatException('Choose another subject.');
       if (moveTo != null) await checkSubject(db, moveTo);
       final removed = await db.query(

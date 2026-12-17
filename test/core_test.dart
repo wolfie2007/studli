@@ -27,6 +27,71 @@ void main() {
     await store.db.close();
     await directory.delete(recursive: true);
   });
+  test('setup rolls back subjects when profile publication fails', () async {
+    await store.db.execute(
+      "CREATE TRIGGER reject_profile BEFORE INSERT ON meta WHEN NEW.key='profile' BEGIN SELECT RAISE(ABORT, 'full'); END",
+    );
+    Future<void> submit() => store.saveProfile(
+      {'name': 'Sam', 'complete': true},
+      starterSubjects: ['biology', 'Physics', 'PHYSICS'],
+    );
+    await expectLater(submit(), throwsA(isA<DatabaseException>()));
+    expect((await store.subjects()).map((s) => s.name), ['Biology']);
+    await store.db.execute('DROP TRIGGER reject_profile');
+    await submit();
+    await submit();
+    expect(
+      (await store.subjects()).map((s) => s.name),
+      unorderedEquals(['Biology', 'Physics']),
+    );
+    expect(store.profile['complete'], isTrue);
+  });
+
+  test(
+    'exact search requires every whole term and preserves broad mode',
+    () async {
+      for (final title in [
+        'Art history',
+        'Cart history',
+        'Article history',
+        'Art',
+      ]) {
+        await store.saveNote(subjectId: subject, title: title, body: '');
+      }
+      final engine = SearchEngine(store);
+      expect(
+        (await engine.search(
+          'art history',
+          exactOnly: true,
+        )).hits.single.item.title,
+        'Art history',
+      );
+      expect((await engine.search('art')).hits.length, 4);
+      await store.saveNote(
+        subjectId: subject,
+        title: 'Cart history',
+        body: 'Art',
+      );
+      final phrase = await engine.search('"art history"', exactOnly: true);
+      expect(phrase.hits.single.item.title, 'Art history');
+    },
+  );
+
+  test('favorite grouping stays stable across page boundaries', () async {
+    final other = await store.saveSubject('Algebra');
+    for (final (id, stamp) in [(subject, 3), (other, 1), (other, 2)]) {
+      final note = await store.saveNote(
+        subjectId: id,
+        title: 'Item $stamp',
+        body: '',
+      );
+      await store.updateItem(note, {'favorite': 1, 'favorited': stamp});
+    }
+    final first = await store.materials(favorites: true, limit: 2);
+    expect(first.map((m) => m.title), ['Item 2', 'Item 1']);
+    expect((await store.materials(favorites: true)).last.title, 'Item 3');
+  });
+
   test(
     'silent last-tab persistence avoids global rebuild notifications',
     () async {
@@ -105,10 +170,14 @@ void main() {
       AppFailure.from(const FormatException('Choose a subject.')).message,
       'Choose a subject.',
     );
-    expect(AppFailure.from(const FormatException('x')).kind, FailureKind.unknown);
+    expect(
+      AppFailure.from(const FormatException('x')).kind,
+      FailureKind.unknown,
+    );
     expect(AppFailure(FailureKind.password).message, contains('password'));
   });
-  test('note whitespace and formatting offsets survive persistence', () async {    final id = await store.saveNote(
+  test('note whitespace and formatting offsets survive persistence', () async {
+    final id = await store.saveNote(
       subjectId: subject,
       title: 'Indented revision',
       body: '  Safe state\n',
@@ -279,7 +348,19 @@ void main() {
     () async {
       final source = File('${directory.path}/sheet.png');
       await source.writeAsBytes([
-        0x89, 0x50, 0x4e, 0x47, 13, 10, 26, 10, 0, 0, 0, 0, 1,
+        0x89,
+        0x50,
+        0x4e,
+        0x47,
+        13,
+        10,
+        26,
+        10,
+        0,
+        0,
+        0,
+        0,
+        1,
       ]);
       final incoming = IncomingFile(
         path: source.path,
@@ -389,36 +470,45 @@ void main() {
       expect(await store.undoDelete(exact), isTrue);
     },
   );
-  test(
-    'typo matching still finds a word in a large vocabulary',
-    () async {
-      final id = await store.saveNote(
-        subjectId: subject,
-        title: 'Mitochondria',
-        body: 'Powerhouse of the cell.',
-      );
-      // A vocabulary wide enough to push the scan into its worker isolate.
-      final batch = store.db.batch();
-      for (var i = 0; i < 300; i++) {
-        batch.insert('tokens', {
-          'token': 'filler${i.toString().padLeft(4, '0')}x',
-          'materialId': id,
-          'page': 0,
-          'field': 'details',
-        }, conflictAlgorithm: ConflictAlgorithm.ignore);
-      }
-      await batch.commit(noResult: true);
-      final engine = SearchEngine(store);
-      final hits = await engine.search('mitochondrai');
-      expect(hits.hits.map((h) => h.item.id), contains(id));
-    },
-  );
+  test('typo matching still finds a word in a large vocabulary', () async {
+    final id = await store.saveNote(
+      subjectId: subject,
+      title: 'Mitochondria',
+      body: 'Powerhouse of the cell.',
+    );
+    // A vocabulary wide enough to push the scan into its worker isolate.
+    final batch = store.db.batch();
+    for (var i = 0; i < 300; i++) {
+      batch.insert('tokens', {
+        'token': 'filler${i.toString().padLeft(4, '0')}x',
+        'materialId': id,
+        'page': 0,
+        'field': 'details',
+      }, conflictAlgorithm: ConflictAlgorithm.ignore);
+    }
+    await batch.commit(noResult: true);
+    final engine = SearchEngine(store);
+    final hits = await engine.search('mitochondrai');
+    expect(hits.hits.map((h) => h.item.id), contains(id));
+  });
   test(
     'lists can load without touching the disk and still report missing files',
     () async {
       final incoming = File('${directory.path}/sheet.png');
       await incoming.writeAsBytes([
-        0x89, 0x50, 0x4e, 0x47, 13, 10, 26, 10, 0, 0, 0, 0, 1,
+        0x89,
+        0x50,
+        0x4e,
+        0x47,
+        13,
+        10,
+        26,
+        10,
+        0,
+        0,
+        0,
+        0,
+        1,
       ]);
       final id = (await store.importFile(
         IncomingFile(

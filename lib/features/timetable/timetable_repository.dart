@@ -27,21 +27,27 @@ class TimetableImportSummary {
 /// change notification, matching the classroom sync repository.
 class TimetableRepository {
   final LibraryStore store;
-  const TimetableRepository(this.store);
+  final Map<String, Object?>? _reminderSettings;
+  const TimetableRepository(
+    this.store, {
+    Map<String, Object?>? reminderSettings,
+  }) : _reminderSettings = reminderSettings;
+
+  Map<String, Object?> get _settings => _reminderSettings ?? store.settings;
 
   /// Reminder settings. Defaults are chosen so a freshly imported timetable
   /// starts reminding without further setup.
-  bool get remindersEnabled => store.settings[timetableRemindersKey] != false;
+  bool get remindersEnabled => _settings[timetableRemindersKey] != false;
   int get leadMinutes {
-    final value = store.settings[timetableLeadKey];
+    final value = _settings[timetableLeadKey];
     return value is int && timetableLeadChoices.contains(value)
         ? value
         : timetableDefaultLead;
   }
 
-  bool get startPing => store.settings[timetableStartPingKey] == true;
+  bool get startPing => _settings[timetableStartPingKey] == true;
   int? get pausedUntil {
-    final value = store.settings[timetablePausedUntilKey];
+    final value = _settings[timetablePausedUntilKey];
     return value is int ? value : null;
   }
 

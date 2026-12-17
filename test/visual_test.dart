@@ -221,7 +221,12 @@ void main() {
     tester.view.physicalSize = const Size(320, 640);
     tester.platformDispatcher.textScaleFactorTestValue = 2;
     await capture('library-small-large');
-    await tester.ensureVisible(find.text('Operating Systems').first);
+    // Keep the subject clear of the floating navigation at double text size.
+    await Scrollable.ensureVisible(
+      tester.element(find.text('Operating Systems').first),
+      alignment: 0.5,
+    );
+    await settle();
     await tester.tap(find.text('Operating Systems').first);
     await capture('subject-small-large');
     await tester.tap(find.byTooltip('Add material').first);

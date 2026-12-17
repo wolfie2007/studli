@@ -47,8 +47,15 @@ class _ImportPageState extends State<ImportPage> {
   int checked = 0, inspectTotal = 0;
   bool reviewing = true, stopInspect = false;
   Future<void>? inspecting, submission;
+  Future<List<MaterialItem>>? savedItems;
   void refresh() {
-    if (mounted) setState(() {});
+    if (!mounted || busy || !entries.any((e) => e.done)) return;
+    final next = widget.store.importedItems(
+      entries.map((e) => e.id).whereType<String>(),
+    );
+    setState(() {
+      savedItems = next;
+    });
   }
 
   @override
@@ -72,9 +79,13 @@ class _ImportPageState extends State<ImportPage> {
         final hash = (await sha256.bind(File(e.file.path).openRead()).first)
             .toString();
         // Reused later so the import pass does not hash the same file twice.
+        if (!mounted || stopInspect) return;
+        final duplicate = await widget.store.materialWithHash(hash);
+        if (!mounted || stopInspect) return;
         e.hash = hash;
-        e.duplicate = await widget.store.materialWithHash(hash);
+        e.duplicate = duplicate;
       } catch (_) {
+        if (!mounted || stopInspect) return;
         e.error = "This selection is unavailable. Choose it again.";
         e.selected = false;
       }
@@ -114,6 +125,7 @@ class _ImportPageState extends State<ImportPage> {
 
   Future<void> save() {
     if (busy || !mounted) return Future.value();
+    if (reviewing) cancelInspect();
     // Own the submission before preflight can yield to a second tap.
     setState(() {
       busy = true;
@@ -172,7 +184,7 @@ class _ImportPageState extends State<ImportPage> {
         if (!mounted || cancel) return;
         for (final e in selected) {
           if (!mounted || cancel) break;
-          setState(() => e.entry.error = null);
+          e.entry.error = null;
           try {
             final id = await widget.store.importFile(
               e.file,
@@ -195,7 +207,15 @@ class _ImportPageState extends State<ImportPage> {
           if (mounted) setState(() {});
         }
         if (lastSubject != null) {
-          await widget.store.setSetting('lastSubject', lastSubject);
+          try {
+            await widget.store.setSetting(
+              'lastSubject',
+              lastSubject,
+              notify: false,
+            );
+          } catch (_) {
+            // A preference write cannot undo already committed files.
+          }
         }
         if (mounted) widget.onSaved();
         if (mounted) {
@@ -210,7 +230,10 @@ class _ImportPageState extends State<ImportPage> {
       } catch (ex) {
         if (mounted) setState(() => error = readableError(ex));
       } finally {
-        if (mounted) setState(() => busy = false);
+        if (mounted) {
+          setState(() => busy = false);
+          refresh();
+        }
       }
     })();
   }
@@ -299,13 +322,7 @@ class _ImportPageState extends State<ImportPage> {
                         style: Theme.of(context).textTheme.bodyMedium,
                       ),
                       const SizedBox(height: 10),
-                      LinearProgressIndicator(
-                        value: inspectTotal == 0
-                            ? null
-                            : (checked / inspectTotal).clamp(0.0, 1.0),
-                        minHeight: 4,
-                        borderRadius: BorderRadius.circular(4),
-                      ),
+                      OperationProgress(done: checked, total: inspectTotal),
                       Align(
                         alignment: Alignment.centerLeft,
                         child: PressScale(
@@ -372,16 +389,18 @@ class _ImportPageState extends State<ImportPage> {
                     ],
                   ),
                 ),
-              if (entries.any((e) => e.done))
+              if (savedItems != null)
                 FutureBuilder<List<MaterialItem>>(
-                  future: widget.store.materials(
-                    limit: 100000,
-                    verifyFiles: false,
-                  ),
+                  future: savedItems,
                   builder: (context, s) {
-                    final saved = (s.data ?? [])
-                        .where((m) => entries.any((e) => e.id == m.id))
-                        .toList();
+                    if (s.hasError) {
+                      return TextButton(
+                        onPressed: refresh,
+                        child: const Text('Retry status'),
+                      );
+                    }
+                    if (!s.hasData) return const DelayedLoader();
+                    final saved = s.data!;
                     final done = saved
                         .where(
                           (m) => [
@@ -401,9 +420,7 @@ class _ImportPageState extends State<ImportPage> {
                             'Making text searchable · $done of ${saved.length}',
                           ),
                           const SizedBox(height: 10),
-                          LinearProgressIndicator(
-                            value: saved.isEmpty ? 0 : done / saved.length,
-                          ),
+                          OperationProgress(done: done, total: saved.length),
                           for (final m in saved)
                             PressScale(
                               child: ListTile(
@@ -494,39 +511,18 @@ class _ImportPageState extends State<ImportPage> {
                 ),
               const SizedBox(height: 24),
               if (busy) ...[
-                FilledButton(
-                  onPressed: null,
-                  child: AnimatedSwitcher(
-                    duration: Motion.base,
-                    child: SizedBox(
-                      key: const ValueKey('save-progress'),
-                      width: 24,
-                      height: 24,
-                      child: CircularProgressIndicator(
-                        value: saveTotal == 0 ? 0 : processed / saveTotal,
-                        semanticsLabel:
-                            '$processed of $saveTotal materials imported',
-                      ),
-                    ),
-                  ),
-                ),
+                OperationProgress(done: processed, total: saveTotal),
                 const SizedBox(height: 12),
-                TweenAnimationBuilder<double>(
-                  tween: Tween(end: saveTotal == 0 ? 0 : processed / saveTotal),
-                  duration: Motion.fast,
-                  curve: Curves.easeOutCubic,
-                  builder: (context, value, _) =>
-                      LinearProgressIndicator(value: value),
-                ),
-                const SizedBox(height: 12),
-                Text(
-                  'Saving ${processed + 1} of ${entries.where((e) => e.selected).length}. Verified materials become available immediately.',
-                ),
+                Text('$processed of $saveTotal processed'),
                 PressScale(
                   child: TextButton(
-                    onPressed: () => setState(() => cancel = true),
+                    onPressed: cancel || processed >= saveTotal
+                        ? null
+                        : () => setState(() => cancel = true),
                     child: Text(
-                      cancel ? 'Stopping after this file…' : 'Cancel remaining',
+                      cancel
+                          ? 'Stopping after this file...'
+                          : 'Cancel remaining',
                     ),
                   ),
                 ),

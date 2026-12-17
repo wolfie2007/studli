@@ -16,12 +16,9 @@ Future<void> showExamSheet(
   final existing = examId != null ? await repo.examById(examId) : null;
   if (!context.mounted) return;
 
-  await showModalBottomSheet<void>(
-    context: context,
-    isScrollControlled: true,
-    backgroundColor: Colors.transparent,
-    builder: (ctx) =>
-        _ExamSheetContent(store: store, repo: repo, existing: existing),
+  await sheet<void>(
+    context,
+    _ExamSheetContent(store: store, repo: repo, existing: existing),
   );
 }
 
@@ -113,7 +110,9 @@ class _ExamSheetContentState extends State<_ExamSheetContent> {
     try {
       await widget.repo.saveExam(exam);
       WidgetSync.request();
-      if (mounted) Navigator.pop(context);
+      if (mounted && ModalRoute.isCurrentOf(context) == true) {
+        Navigator.pop(context);
+      }
     } catch (error) {
       if (mounted) {
         setState(() {
@@ -132,7 +131,9 @@ class _ExamSheetContentState extends State<_ExamSheetContent> {
         await widget.repo.deleteExam(widget.existing!.id);
         WidgetSync.request();
       }
-      if (mounted) Navigator.pop(context);
+      if (mounted && ModalRoute.isCurrentOf(context) == true) {
+        Navigator.pop(context);
+      }
     } catch (error) {
       if (mounted) {
         setState(() {
@@ -145,7 +146,6 @@ class _ExamSheetContentState extends State<_ExamSheetContent> {
 
   @override
   Widget build(BuildContext context) {
-    final padBottom = MediaQuery.viewInsetsOf(context).bottom;
     final scheme = Theme.of(context).colorScheme;
     return Container(
       decoration: BoxDecoration(
@@ -154,7 +154,7 @@ class _ExamSheetContentState extends State<_ExamSheetContent> {
             scheme.surface,
         borderRadius: const BorderRadius.vertical(top: Radius.circular(28)),
       ),
-      padding: EdgeInsets.fromLTRB(24, 20, 24, 24 + padBottom),
+      padding: const EdgeInsets.fromLTRB(24, 0, 24, 24),
       child: Column(
         mainAxisSize: MainAxisSize.min,
         crossAxisAlignment: CrossAxisAlignment.stretch,

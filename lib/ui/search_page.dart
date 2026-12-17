@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'package:flutter/foundation.dart' show listEquals;
 import 'package:flutter/material.dart';
 import '../core/library_store.dart';
 import '../core/models.dart';
@@ -37,9 +38,11 @@ class SearchPageState extends State<SearchPage> with WidgetsBindingObserver {
   late String? subjectId = widget.subject?.id, type = widget.initialType;
   bool favorites = false, loading = false, exact = false;
   bool refreshNeeded = false, openingReader = false;
-  bool clearingRecent = false;
+  int _historyVersion = 0;
   int days = 0, epoch = 0, limit = 30;
   IndexStatus indexStatus = const IndexStatus();
+  // Visible hits can outlive their input while the next query debounces.
+  String _resultQuery = '';
   SearchResults results = const SearchResults([]);
   String? error;
   List<String> recent = [];
@@ -153,11 +156,14 @@ class SearchPageState extends State<SearchPage> with WidgetsBindingObserver {
   }
 
   Future<void> loadRecent() async {
+    final version = _historyVersion;
     final value = await widget.store.value('queries');
     final status = await widget.store.indexStatus();
     if (mounted) {
       setState(() {
-        recent = (value as List? ?? []).cast<String>();
+        if (version == _historyVersion) {
+          recent = (value as List? ?? []).cast<String>();
+        }
         indexStatus = status;
       });
     }
@@ -177,23 +183,29 @@ class SearchPageState extends State<SearchPage> with WidgetsBindingObserver {
     });
   }
 
-  Future<void> remember() async {
-    final text = query.text.trim();
+  Future<void> remember([String? term]) async {
+    final text = (term ?? query.text).trim();
     if (text.isEmpty) return;
+    _historyVersion++;
     recent = [text, ...recent.where((q) => q != text)].take(20).toList();
-    await widget.store.putValue('queries', recent);
+    try {
+      await widget.store.putValue('queries', recent);
+    } catch (_) {
+      // History is optional. Keep the in-memory entry for this session.
+    }
   }
 
   Future<void> clearRecent() async {
-    if (clearingRecent) return;
-    setState(() => clearingRecent = true);
-    await Future<void>.delayed(const Duration(milliseconds: 180));
-    await widget.store.putValue('queries', []);
-    if (mounted) {
-      setState(() {
-        recent = [];
-        clearingRecent = false;
-      });
+    if (recent.isEmpty) return;
+    final previous = recent;
+    final version = ++_historyVersion;
+    setState(() => recent = []);
+    try {
+      await widget.store.putValue('queries', []);
+    } catch (error) {
+      if (!mounted) return;
+      if (version == _historyVersion) setState(() => recent = previous);
+      feedback(context, readableError(error));
     }
   }
 
@@ -227,10 +239,11 @@ class SearchPageState extends State<SearchPage> with WidgetsBindingObserver {
     }
     setState(() => loading = true);
     try {
+      final term = query.text;
       final found = await SearchEngine(widget.store).search(
-        query.text,
-        limit: limit,
-        typoTolerance: exact ? false : null,
+        term,
+        limit: 1000,
+        exactOnly: exact,
         isCanceled: () =>
             !mounted ||
             token != epoch ||
@@ -264,6 +277,7 @@ class SearchPageState extends State<SearchPage> with WidgetsBindingObserver {
       if (mounted && token == epoch) {
         setState(() {
           results = found;
+          _resultQuery = term;
           indexStatus = status;
           loading = false;
           error = null;
@@ -291,14 +305,13 @@ class SearchPageState extends State<SearchPage> with WidgetsBindingObserver {
     final hit = results.hits.where((h) => h.item.id == item.id).firstOrNull;
     final readerQuery =
         hit != null &&
-            !normalize(hit.snippet).contains(normalize(query.text)) &&
+            !normalize(hit.snippet).contains(normalize(_resultQuery)) &&
             hit.matchedWords.isNotEmpty
         ? hit.matchedWords.first
-        : query.text;
+        : _resultQuery;
     focus.unfocus();
     try {
-      await remember();
-      if (!mounted) return;
+      unawaited(remember(_resultQuery));
       await Navigator.push(
         context,
         MaterialPageRoute(
@@ -453,6 +466,10 @@ class SearchPageState extends State<SearchPage> with WidgetsBindingObserver {
 
   @override
   Widget build(BuildContext context) {
+    final hits = results.hits;
+    final count = error == null && query.text.trim().isNotEmpty
+        ? hits.length.clamp(0, limit)
+        : 0;
     final children = <Widget>[
       Padding(
         padding: const EdgeInsets.fromLTRB(22, 8, 22, 0),
@@ -461,12 +478,16 @@ class SearchPageState extends State<SearchPage> with WidgetsBindingObserver {
           focusNode: focus,
           onChanged: typed,
           onSubmitted: (_) {
-            remember();
+            unawaited(remember());
             run();
           },
           textInputAction: TextInputAction.search,
           decoration: InputDecoration(
-            hintText: 'Search your library',
+            hintText:
+                MediaQuery.textScalerOf(context).scale(16) > 20 &&
+                    MediaQuery.sizeOf(context).width < 390
+                ? 'Search'
+                : 'Search your library',
             // shrink-wrapped: the 48 slot must not stretch the 20px glyph, and
             // an unwrapped Center would grow to the field's full width and
             // squeeze the input down to zero.
@@ -482,7 +503,7 @@ class SearchPageState extends State<SearchPage> with WidgetsBindingObserver {
             suffixIcon: ValueListenableBuilder<TextEditingValue>(
               valueListenable: query,
               builder: (context, value, _) => AnimatedSwitcher(
-                duration: const Duration(milliseconds: 180),
+                duration: Motion.time(context, Motion.scrim),
                 transitionBuilder: (child, animation) => FadeTransition(
                   opacity: animation,
                   child: ScaleTransition(scale: animation, child: child),
@@ -558,32 +579,46 @@ class SearchPageState extends State<SearchPage> with WidgetsBindingObserver {
                 : 'Last $days days'}',
           ),
         ),
-      if (results.hits.any((h) => h.expanded != null))
+      if (query.text.trim().isNotEmpty)
         Padding(
           padding: const EdgeInsets.symmetric(horizontal: 24),
           child: Wrap(
             crossAxisAlignment: WrapCrossAlignment.center,
             children: [
-              Text(
-                'Also matching ${results.hits.firstWhere((h) => h.expanded != null).expanded}',
-              ),
+              if (!exact && results.hits.any((h) => h.expanded != null))
+                Text(
+                  'Also matching ${results.hits.firstWhere((h) => h.expanded != null).expanded}',
+                ),
               PressScale(
                 child: TextButton(
                   onPressed: () {
-                    setState(() => exact = true);
+                    debounce?.cancel();
+                    setState(() {
+                      exact = !exact;
+                      limit = 30;
+                    });
                     run();
                   },
-                  child: const Text('Use exact query'),
+                  child: Text(
+                    exact ? 'Use broader matches' : 'Use exact query',
+                  ),
                 ),
               ),
             ],
           ),
         ),
-      if (loading)
-        const Padding(
-          padding: EdgeInsets.symmetric(horizontal: 22, vertical: 8),
-          child: LinearProgressIndicator(minHeight: 2),
-        ),
+      // Keep the result under the finger while a replacement query runs.
+      SizedBox(
+        height: 2,
+        child: loading
+            ? const Padding(
+                padding: EdgeInsets.symmetric(horizontal: 22),
+                child: DelayedLoader(
+                  child: LinearProgressIndicator(minHeight: 2),
+                ),
+              )
+            : null,
+      ),
       if (error != null)
         EmptyState.failed(
           title: 'Search could not finish.',
@@ -596,54 +631,57 @@ class SearchPageState extends State<SearchPage> with WidgetsBindingObserver {
           ),
         )
       else if (query.text.trim().isEmpty) ...[
-        if (recent.isNotEmpty)
-          AnimatedSize(
-            duration: Motion.time(context, const Duration(milliseconds: 180)),
-            curve: Curves.easeInOutCubic,
-            alignment: Alignment.topCenter,
-            child: clearingRecent
-                ? const SizedBox(width: double.infinity)
-                : Column(
-                    children: [
-                      SectionLabel(
-                        'Recent searches',
-                        action: PressScale(
-                          child: TextButton(
-                            onPressed: clearRecent,
-                            child: const Text('Clear'),
-                          ),
+        AnimatedSize(
+          duration: Motion.time(context, const Duration(milliseconds: 180)),
+          curve: Curves.easeInOutCubic,
+          alignment: Alignment.topCenter,
+          child: recent.isEmpty
+              ? const EmptyState.notYet(
+                  title: 'Search your library.',
+                  body: 'Find a title, a note, or words inside a PDF.',
+                  icon: Sketch.search,
+                )
+              : Column(
+                  children: [
+                    SectionLabel(
+                      'Recent searches',
+                      action: PressScale(
+                        child: TextButton(
+                          onPressed: clearRecent,
+                          child: const Text('Clear'),
                         ),
                       ),
-                      for (final text in recent.take(5))
-                        PressScale(
-                          child: ListTile(
-                            contentPadding: const EdgeInsets.symmetric(
-                              horizontal: 22,
-                            ),
-                            leading: const SketchIcon(Sketch.search, size: 20),
-                            title: Text(text),
-                            onTap: () {
-                              query.text = text;
-                              setState(() {});
-                              run();
-                            },
+                    ),
+                    for (final text in recent.take(5))
+                      PressScale(
+                        child: ListTile(
+                          contentPadding: const EdgeInsets.symmetric(
+                            horizontal: 22,
                           ),
+                          leading: const SketchIcon(Sketch.search, size: 20),
+                          title: Text(text),
+                          onTap: () {
+                            query.text = text;
+                            setState(() {});
+                            run();
+                          },
                         ),
-                    ],
-                  ),
-          )
-        else
-          const EmptyState.notYet(
-            title: 'Search your library.',
-            body: 'Find a title, a note, or words inside a PDF.',
-            icon: Sketch.search,
-          ),
+                      ),
+                  ],
+                ),
+        ),
       ] else ...[
         Padding(
           padding: const EdgeInsets.fromLTRB(22, 18, 22, 12),
-          child: Text(
-            '${results.hits.length}${results.hits.length == limit ? '+' : ''} ${results.hits.length == 1 ? 'material' : 'materials'} found',
-            style: Theme.of(context).textTheme.bodyMedium,
+          child: Visibility(
+            visible: !loading || hits.isNotEmpty,
+            maintainSize: true,
+            maintainAnimation: true,
+            maintainState: true,
+            child: Text(
+              '${results.hits.length} ${results.hits.length == 1 ? 'material' : 'materials'} found',
+              style: Theme.of(context).textTheme.bodyMedium,
+            ),
           ),
         ),
         if (results.limited)
@@ -710,49 +748,16 @@ class SearchPageState extends State<SearchPage> with WidgetsBindingObserver {
               run();
             },
           ),
-        if (results.hits.isNotEmpty)
-          FadeIn(
-            duration: Motion.instant,
-            child: Column(
-              children: [
-                for (var i = 0; i < results.hits.length; i++)
-                  SearchResultCard(
-                    store: widget.store,
-                    query: query.text,
-                    key: ValueKey(results.hits[i].item.id),
-                    item: results.hits[i].item,
-                    hit: results.hits[i],
-                    onOpen: () => open(
-                      results.hits[i].item,
-                      page: results.hits[i].pages.firstOrNull,
-                    ),
-                    onPage: (page) => open(results.hits[i].item, page: page),
-                    onFavorite: () => toggleFavoriteWithUndo(
-                      context,
-                      widget.store,
-                      results.hits[i].item,
-                    ),
-                    onMore: () => materialActions(
-                      context,
-                      widget.store,
-                      widget.indexer,
-                      results.hits[i].item,
-                    ),
-                  ),
-              ],
-            ),
-          ),
-        if (results.hits.length == limit)
-          PressScale(
-            child: TextButton(
-              onPressed: () {
-                limit += 30;
-                run();
-              },
-              child: const Text('Show more results'),
-            ),
-          ),
       ],
+    ];
+    final footer = <Widget>[
+      if (count > 0 && count < hits.length)
+        PressScale(
+          child: TextButton(
+            onPressed: loading ? null : () => setState(() => limit += 30),
+            child: const Text('Show more results'),
+          ),
+        ),
       SizedBox(
         height: listBottomPadding(
           context,
@@ -764,8 +769,26 @@ class SearchPageState extends State<SearchPage> with WidgetsBindingObserver {
       controller: widget.scrollController,
       keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
       key: const PageStorageKey('search'),
-      itemCount: children.length,
-      itemBuilder: (context, i) => children[i],
+      itemCount: children.length + count + footer.length,
+      itemBuilder: (_, i) {
+        if (i < children.length) return children[i];
+        final index = i - children.length;
+        if (index >= count) return footer[index - count];
+        final hit = hits[index];
+        return SearchResultCard(
+          store: widget.store,
+          query: _resultQuery,
+          key: ValueKey(hit.item.id),
+          item: hit.item,
+          hit: hit,
+          onOpen: () => open(hit.item, page: hit.pages.firstOrNull),
+          onPage: (page) => open(hit.item, page: page),
+          onFavorite: () =>
+              toggleFavoriteWithUndo(context, widget.store, hit.item),
+          onMore: () =>
+              materialActions(context, widget.store, widget.indexer, hit.item),
+        );
+      },
     );
     return widget.childRoute
         ? Scaffold(
@@ -804,25 +827,88 @@ class TypeFilters extends StatelessWidget {
       child: LayoutBuilder(
         builder: (context, constraints) {
           final itemWidth = constraints.maxWidth / items.length;
+          final measure = TextPainter(
+            text: TextSpan(
+              text: 'Images',
+              style: TextStyle(
+                fontSize: 14,
+                fontWeight: FontWeight.w700,
+                fontFamily: theme.textTheme.bodyMedium?.fontFamily,
+              ),
+            ),
+            textScaler: MediaQuery.textScalerOf(context),
+            textDirection: Directionality.of(context),
+          )..layout();
+          final needed = measure.width + 10;
+          measure.dispose();
+          if (needed > itemWidth) {
+            final width = needed <= constraints.maxWidth / 2
+                ? constraints.maxWidth / 2
+                : constraints.maxWidth;
+            return Wrap(
+              children: [
+                for (final entry in items)
+                  SizedBox(
+                    width: width,
+                    child: Semantics(
+                      selected: value == entry.$1,
+                      child: TextButton(
+                        style: TextButton.styleFrom(
+                          minimumSize: const Size(0, 48),
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 4,
+                            vertical: 8,
+                          ),
+                          foregroundColor: value == entry.$1
+                              ? scheme.onSurface
+                              : scheme.onSurfaceVariant,
+                          backgroundColor: value == entry.$1
+                              ? scheme.surfaceContainerHighest
+                              : null,
+                        ),
+                        onPressed: () {
+                          FocusManager.instance.primaryFocus?.unfocus();
+                          onChanged(entry.$1);
+                        },
+                        child: Text(entry.$2),
+                      ),
+                    ),
+                  ),
+              ],
+            );
+          }
           return Stack(
             children: [
-              AnimatedPositioned(
-                duration: Motion.time(
-                  context,
-                  const Duration(milliseconds: 240),
-                ),
-                curve: Curves.easeOutCubic,
-                left: selectedIndex * itemWidth,
+              PositionedDirectional(
+                start: 0,
                 bottom: 0,
                 width: itemWidth,
                 height: 2.5,
-                child: Center(
-                  child: Container(
-                    width: itemWidth * 0.65,
-                    height: 2.5,
-                    decoration: BoxDecoration(
-                      color: scheme.onSurface,
-                      borderRadius: BorderRadius.circular(2),
+                child: SpringValue(
+                  target: selectedIndex.toDouble(),
+                  builder: (context, position, velocity, child) {
+                    final direction =
+                        Directionality.of(context) == TextDirection.rtl
+                        ? -1
+                        : 1;
+                    final stretch = (velocity.abs() * .018).clamp(0.0, .38);
+                    return FractionalTranslation(
+                      translation: Offset(direction * position, 0),
+                      child: Transform.scale(
+                        scaleX: 1 + stretch,
+                        scaleY: 1 - stretch * .25,
+                        child: child,
+                      ),
+                    );
+                  },
+                  child: Center(
+                    child: Container(
+                      width: itemWidth * .65,
+                      height: 2.5,
+                      decoration: BoxDecoration(
+                        color: scheme.onSurface,
+                        borderRadius: BorderRadius.circular(2),
+                      ),
                     ),
                   ),
                 ),
@@ -945,8 +1031,10 @@ class SearchResultCard extends StatefulWidget {
 }
 
 class _SearchResultCardState extends State<SearchResultCard> {
-  bool expanded = false;
-  Future<List<Map<String, Object?>>>? stored;
+  static const _batch = 4;
+  int? extraStart;
+  Future<Map<int, String>>? stored;
+  late List<int> visiblePages;
 
   /// The star flips the moment it is tapped. The refreshed search results
   /// arrive a beat later and would otherwise make it look unresponsive.
@@ -964,7 +1052,11 @@ class _SearchResultCardState extends State<SearchResultCard> {
   void didUpdateWidget(SearchResultCard old) {
     super.didUpdateWidget(old);
     if (old.item.id != widget.item.id ||
-        old.hit?.pages.length != widget.hit?.pages.length) {
+        old.item.indexed != widget.item.indexed ||
+        old.item.fileId != widget.item.fileId ||
+        old.query != widget.query ||
+        !listEquals(old.hit?.pages, widget.hit?.pages)) {
+      extraStart = null;
       resolvePages();
     }
     if (old.item.id != widget.item.id ||
@@ -973,15 +1065,35 @@ class _SearchResultCardState extends State<SearchResultCard> {
     }
   }
 
-  /// Page text is only read when the hit really has matching pages; a
-  /// title-only hit paints its stored snippet and never touches the database.
-  /// Resolved once per hit so rebuilds (filters, expansion, indexing) cannot
-  /// re-query the same pages.
   void resolvePages() {
-    final hit = widget.hit;
-    stored = hit == null || hit.pages.isEmpty
+    final pages = widget.hit?.pages ?? const <int>[];
+    visiblePages = [
+      ...pages.take(2),
+      if (extraStart != null) ...pages.skip(extraStart!).take(_batch),
+    ];
+    // The engine already supplied the first matching page's snippet.
+    stored = visiblePages.length <= 1
         ? null
-        : widget.store.pageTexts(widget.item.id);
+        : _loadSnippets(visiblePages.sublist(1));
+  }
+
+  Future<Map<int, String>> _loadSnippets(List<int> pages) async {
+    final hit = widget.hit!;
+    final terms = hit.matchedWords.isEmpty
+        ? words(widget.query).toList()
+        : hit.matchedWords;
+    final texts = await widget.store.matchingPageTexts(widget.item.id, pages);
+    // Release the full page strings and keep only the displayed excerpts.
+    return texts.map(
+      (page, text) => MapEntry(page, snippetAround(text, terms)),
+    );
+  }
+
+  void showExtra(int? start) {
+    setState(() {
+      extraStart = start;
+      resolvePages();
+    });
   }
 
   void go(int? page) {
@@ -1039,11 +1151,9 @@ class _SearchResultCardState extends State<SearchResultCard> {
       ? 'Image'
       : 'Note';
 
-  Widget rows(BuildContext context, List<Map<String, Object?>>? data) {
+  Widget rows(BuildContext context, Map<int, String>? data) {
     final hit = widget.hit!;
-    final pages = hit.pages.isEmpty
-        ? const <int>[0]
-        : hit.pages.take(expanded ? 900 : 2).toList();
+    final pages = hit.pages.isEmpty ? const <int>[0] : visiblePages;
     return Column(
       children: [
         for (final page in pages)
@@ -1077,21 +1187,11 @@ class _SearchResultCardState extends State<SearchResultCard> {
                       ),
                       const SizedBox(width: 11),
                       Expanded(
-                        child: snippet(
-                          page == 0
-                              ? hit.snippet
-                              : snippetAround(
-                                  data
-                                              ?.where((r) => r['page'] == page)
-                                              .firstOrNull?['text']
-                                          as String? ??
-                                      hit.snippet,
-                                  [
-                                    ...words(widget.query),
-                                    if (hit.expanded != null) hit.expanded!,
-                                  ],
-                                ),
-                        ),
+                        child: page == 0 || page == hit.pages.first
+                            ? snippet(hit.snippet)
+                            : data?[page] != null
+                            ? snippet(data![page]!)
+                            : const SizedBox(height: 24),
                       ),
                       const SizedBox(width: 10),
                       const SketchIcon(Sketch.arrow, size: 20),
@@ -1177,20 +1277,49 @@ class _SearchResultCardState extends State<SearchResultCard> {
           if (stored == null)
             rows(context, null)
           else
-            FutureBuilder<List<Map<String, Object?>>>(
+            FutureBuilder<Map<int, String>>(
               future: stored,
-              builder: (context, snapshot) => rows(context, snapshot.data),
+              builder: (context, snapshot) => AnimatedSize(
+                alignment: Alignment.topCenter,
+                duration: Motion.time(context, Motion.fast),
+                curve: Motion.easeOut,
+                child: rows(context, snapshot.data),
+              ),
             ),
           if (hit.pages.length > 2)
-            PressScale(
-              child: TextButton(
-                onPressed: () => setState(() => expanded = !expanded),
-                child: Text(
-                  expanded
-                      ? 'Hide extra matches'
-                      : 'View ${countLabel(hit.pages.length - 2, 'more matching page')}',
+            Wrap(
+              crossAxisAlignment: WrapCrossAlignment.center,
+              children: [
+                PressScale(
+                  child: TextButton(
+                    onPressed: () => showExtra(extraStart == null ? 2 : null),
+                    child: Text(
+                      extraStart != null
+                          ? 'Hide extra matches'
+                          : 'View ${countLabel(hit.pages.length - 2, 'more matching page')}',
+                    ),
+                  ),
                 ),
-              ),
+                if (extraStart != null && hit.pages.length > 2 + _batch) ...[
+                  IconButton(
+                    tooltip: 'Previous matches',
+                    onPressed: extraStart! <= 2
+                        ? null
+                        : () => showExtra(extraStart! - _batch),
+                    icon: const Icon(Icons.chevron_left),
+                  ),
+                  Text(
+                    '${extraStart! + 1}–${(extraStart! + _batch).clamp(0, hit.pages.length)} / ${hit.pages.length}',
+                  ),
+                  IconButton(
+                    tooltip: 'Next matches',
+                    onPressed: extraStart! + _batch >= hit.pages.length
+                        ? null
+                        : () => showExtra(extraStart! + _batch),
+                    icon: const Icon(Icons.chevron_right),
+                  ),
+                ],
+              ],
             ),
         ],
       ),

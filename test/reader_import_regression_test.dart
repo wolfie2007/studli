@@ -28,6 +28,8 @@ class ImportStore extends LibraryStore {
   int commits = 0;
   final notifiers = <String, ObservedNotifier>{};
   @override
+  void notifyItemChanged(String id) => notifiers[id]?.emit();
+  @override
   ObservedNotifier itemNotifier(String id) =>
       notifiers.putIfAbsent(id, ObservedNotifier.new);
   @override
@@ -55,6 +57,7 @@ class ImportStore extends LibraryStore {
 }
 
 class ObservedNotifier extends ChangeNotifier {
+  void emit() => notifyListeners();
   bool get listening => hasListeners;
 }
 
@@ -101,6 +104,47 @@ void main() {
     await store.close();
     await directory.delete(recursive: true);
   });
+
+  test(
+    'page writes skip stale sessions, replacements and unchanged pages',
+    () async {
+      final id = await store.saveNote(
+        subjectId: subject,
+        title: 'Reading',
+        body: 'Text',
+      );
+      await store.db.update(
+        'materials',
+        {'opened': 12, 'type': 'pdf'},
+        where: 'id=?',
+        whereArgs: [id],
+      );
+      var changes = 0;
+      store.itemNotifier(id).addListener(() => changes++);
+      Future<void> write({int opened = 12, String? file, String? generation}) =>
+          store.saveReadingPage(
+            id: id,
+            opened: opened,
+            fileId: file,
+            generationPath: generation ?? store.generation.path,
+            page: 4,
+          );
+      await write(opened: 11);
+      await write(file: 'replaced');
+      await write(generation: 'old');
+      expect((await store.item(id))!.page, 1);
+      await write();
+      await write();
+      expect((await store.item(id))!.page, 4);
+      expect(changes, 1);
+      await store.setSettings({'resumeItem': id});
+      await store.clearReaderResume(id, store.generation.path, 11);
+      expect(store.settings['resumeItem'], id);
+      await store.clearReaderResume(id, store.generation.path, 12);
+      expect(store.settings['resumeItem'], isNull);
+      expect((await store.importedItems([id, id, 'unknown'])).single.id, id);
+    },
+  );
 
   testWidgets('one import owns delayed preflight and snapshots fields', (
     tester,

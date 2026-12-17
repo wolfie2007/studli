@@ -6,6 +6,7 @@ import 'package:flutter/services.dart';
 
 import '../core/library_store.dart';
 import '../core/models.dart';
+import '../core/note_drafts.dart';
 import '../core/platform_bridge.dart';
 import 'design.dart';
 import 'motion_image_viewer.dart';
@@ -14,6 +15,55 @@ import 'note_toolbar.dart';
 import 'subject_forms.dart';
 
 export 'note_text_controller.dart';
+
+Future<void> resumeNoteDraft(BuildContext context, LibraryStore store) async {
+  try {
+    final drafts = await store.newDrafts();
+    final subjects = {for (final s in await store.subjects()) s.id: s.name};
+    if (!context.mounted || drafts.isEmpty) return;
+    final localizations = MaterialLocalizations.of(context);
+    final selected = await sheet<NewNoteDraft>(
+      context,
+      Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          sheetHeader(context, 'Drafts'),
+          for (final draft in drafts)
+            if (draft.unavailable)
+              const ListTile(enabled: false, title: Text('Draft unreadable'))
+            else
+              ListTile(
+                contentPadding: const EdgeInsets.symmetric(horizontal: 24),
+                title: Text(
+                  draft.title.isEmpty ? 'Untitled note' : draft.title,
+                  maxLines: 2,
+                  overflow: TextOverflow.ellipsis,
+                ),
+                subtitle: Text(
+                  [
+                    subjects[draft.subjectId] ?? 'No subject',
+                    if (draft.modified case final time?)
+                      localizations.formatShortDate(time),
+                  ].join(' · '),
+                ),
+                trailing: const SketchIcon(Sketch.arrow, size: 20),
+                onTap: () => Navigator.pop(context, draft),
+              ),
+          const SizedBox(height: 24),
+        ],
+      ),
+    );
+    if (!context.mounted || selected == null) return;
+    await Navigator.push(
+      context,
+      MaterialPageRoute(
+        builder: (_) => NoteEditorPage(store: store, newDraftId: selected.id),
+      ),
+    );
+  } catch (e) {
+    if (context.mounted) feedback(context, readableError(e));
+  }
+}
 
 class _NoteSnapshot {
   final String text;
@@ -26,12 +76,14 @@ class NoteEditorPage extends StatefulWidget {
   final LibraryStore store;
   final String? subjectId;
   final MaterialItem? item;
+  final String? newDraftId;
   const NoteEditorPage({
     super.key,
     required this.store,
     this.subjectId,
     this.item,
-  });
+    this.newDraftId,
+  }) : assert(item == null || newDraftId == null);
   @override
   State<NoteEditorPage> createState() => _NoteEditorPageState();
 }
@@ -57,13 +109,24 @@ class _NoteEditorPageState extends State<NoteEditorPage>
   bool loaded = false;
   bool draftRestored = false;
   bool _leaving = false;
+  bool _closing = false;
+  bool _loadFailed = false;
   bool _applyingFormat = false;
   String? subject, error;
   String _lastCountedText = '';
   Timer? _draftTimer, _wordTimer;
   late Future<List<Subject>> subjectsFuture = widget.store.subjects();
 
-  String get draftKey => 'draft:${widget.item?.id ?? 'new'}';
+  late final String? _newDraftId = widget.item == null
+      ? widget.newDraftId ?? uuid.v4()
+      : null;
+  late final String draftKey = widget.item == null
+      ? 'draft:new:$_newDraftId'
+      : 'draft:${widget.item!.id}';
+  String _previousTitle = '', _previousBody = '';
+  int _revision = 0, _persisted = 0;
+  bool _finalizing = false;
+  static const _draftError = 'Draft could not be saved. Try again.';
   String get document =>
       jsonEncode({'spans': body.spans, 'attachments': attachments});
   bool get hasContent =>
@@ -131,8 +194,24 @@ class _NoteEditorPageState extends State<NoteEditorPage>
           .toList();
 
   Future<void> load() async {
+    if (_loadFailed) setState(() => _loadFailed = false);
+    try {
+      await _loadDraft();
+    } catch (_) {
+      if (mounted) setState(() => _loadFailed = true);
+    }
+  }
+
+  Future<void> _loadDraft() async {
     final draft = await widget.store.value(draftKey) as Map?;
     if (!mounted) return;
+    if (widget.newDraftId != null && draft == null) {
+      throw const FormatException('This draft is unavailable.');
+    }
+    final encoded = draft?['document'] as String?;
+    if (encoded != null && encoded.isNotEmpty && jsonDecode(encoded) is! Map) {
+      throw const FormatException('Invalid draft document.');
+    }
     final doc = _document(
       draft?['document'] as String? ?? widget.item?.document ?? '{}',
     );
@@ -141,13 +220,22 @@ class _NoteEditorPageState extends State<NoteEditorPage>
       draft?['body'] as String? ?? widget.item?.body ?? '',
       _spansFrom(doc),
     );
-    attachments.addAll(_attachmentsFrom(doc));
+    attachments
+      ..clear()
+      ..addAll(_attachmentsFrom(doc));
     subject =
         draft?['subjectId'] as String? ??
         widget.item?.subjectId ??
         widget.subjectId;
-    title.addListener(edited);
-    body.addListener(edited);
+    if (draft != null && subject != null) {
+      final subjects = await subjectsFuture;
+      if (!mounted) return;
+      if (!subjects.any((s) => s.id == subject)) subject = null;
+    }
+    _previousTitle = title.text;
+    _previousBody = body.text;
+    title.addListener(_textChanged);
+    body.addListener(_textChanged);
     _lastCountedText = body.text;
     _wordCountNotifier.value = words(body.text).length;
     setState(() {
@@ -172,8 +260,18 @@ class _NoteEditorPageState extends State<NoteEditorPage>
     });
   }
 
+  void _textChanged() {
+    // Controller notifications also include selection and composing ranges.
+    // Track the text even during undo/load so the next caret move stays inert.
+    if (_previousTitle == title.text && _previousBody == body.text) return;
+    _previousTitle = title.text;
+    _previousBody = body.text;
+    edited();
+  }
+
   void edited({bool clearHistory = true}) {
     if (!mounted || _applyingFormat) return;
+    _revision++;
     final hadHistory = _undo.isNotEmpty || _redo.isNotEmpty;
     if (clearHistory) {
       _undo.clear();
@@ -184,38 +282,54 @@ class _NoteEditorPageState extends State<NoteEditorPage>
       dirty = true;
       changed = true;
     }
-    if (error != null) {
+    if (error != null && error != _draftError) {
       error = null;
       changed = true;
     }
     if (changed) setState(() {});
     _scheduleWordCount();
     _draftTimer?.cancel();
-    _draftTimer = Timer(const Duration(milliseconds: 350), persistDraft);
+    _draftTimer = Timer(const Duration(milliseconds: 350), _autosave);
   }
 
   Future<void> persistDraft() async {
+    _draftTimer?.cancel();
+    if (_persisted == _revision) return;
+    final revision = _revision;
     if (!hasContent) {
       await widget.store.removeValue(draftKey);
-      return;
+    } else {
+      await widget.store.putValue(draftKey, {
+        'title': title.text,
+        'body': body.text,
+        'subjectId': subject,
+        'document': document,
+        'modified': DateTime.now().millisecondsSinceEpoch,
+      });
     }
-    await widget.store.putValue(draftKey, {
-      'title': title.text,
-      'body': body.text,
-      'subjectId': subject,
-      'document': document,
-    });
+    _persisted = revision;
   }
 
-  void _persistQuietly() {
-    unawaited(persistDraft().catchError((_) {}));
+  Future<void> _autosave() async {
+    if (_finalizing) return;
+    final revision = _revision;
+    try {
+      await persistDraft();
+      if (mounted && revision == _revision && error == _draftError) {
+        setState(() => error = null);
+      }
+    } catch (_) {
+      if (mounted && !_finalizing && revision == _revision) {
+        setState(() => error = _draftError);
+      }
+    }
   }
 
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
     if (state != AppLifecycleState.resumed && dirty) {
       _draftTimer?.cancel();
-      _persistQuietly();
+      unawaited(_autosave());
     }
   }
 
@@ -223,7 +337,7 @@ class _NoteEditorPageState extends State<NoteEditorPage>
   void dispose() {
     if (dirty) {
       _draftTimer?.cancel();
-      _persistQuietly();
+      unawaited(_autosave());
     }
     WidgetsBinding.instance.removeObserver(this);
     widget.store.subjectsNotifier.removeListener(subjectsChanged);
@@ -305,14 +419,22 @@ class _NoteEditorPageState extends State<NoteEditorPage>
         showFormatBar = true;
       });
     }
+    // FocusNode queues the request if the checklist is still switching to
+    // its editor. Never replay the old selection after a prefix edit.
+    bodyFocus.requestFocus();
+    _revealCaret();
+  }
+
+  bool _revealPending = false;
+  void _revealCaret() {
+    if (_revealPending) return;
+    _revealPending = true;
     WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (!mounted) return;
-      bodyFocus.requestFocus();
-      if (at != null) {
-        body.selection = TextSelection.collapsed(
-          offset: at.clamp(0, body.text.length),
-        );
-      }
+      _revealPending = false;
+      if (!mounted || !bodyFocus.hasFocus || !body.selection.isValid) return;
+      final editor = bodyFocus.context
+          ?.findAncestorStateOfType<EditableTextState>();
+      editor?.bringIntoView(body.selection.extent);
     });
   }
 
@@ -321,10 +443,7 @@ class _NoteEditorPageState extends State<NoteEditorPage>
     _showEditor(caret: offset);
   }
 
-  void openStyle() {
-    _showEditor();
-    if (!showFormatBar) setState(() => showFormatBar = true);
-  }
+  void openStyle() => _showEditor();
 
   void _applyKind(String kind) {
     if (busy) return;
@@ -392,23 +511,33 @@ class _NoteEditorPageState extends State<NoteEditorPage>
       title: forSave ? 'Save to subject' : 'Choose subject',
     );
     if (chosen == null || !mounted) return false;
-    setState(() => subject = chosen);
-    edited(clearHistory: false);
+    if (chosen != subject) {
+      setState(() => subject = chosen);
+      edited(clearHistory: false);
+    }
     return true;
   }
 
   Future<void> back() => leave();
 
   Future<void> leave() async {
-    if (busy) return;
+    if (busy || _leaving) return;
+    _closing = true;
+    setState(() => busy = true);
     _draftTimer?.cancel();
     _wordTimer?.cancel();
     if (dirty) {
       try {
         await persistDraft();
         dirty = false;
-      } catch (e) {
-        if (mounted) setState(() => error = readableError(e));
+      } catch (_) {
+        _closing = false;
+        if (mounted) {
+          setState(() {
+            busy = false;
+            error = _draftError;
+          });
+        }
         return;
       }
     }
@@ -419,24 +548,26 @@ class _NoteEditorPageState extends State<NoteEditorPage>
     try {
       await widget.store.setSetting('resumeItem', null);
     } catch (_) {}
-    if (!mounted) return;
+    if (!mounted || _leaving) return;
     setState(() => _leaving = true);
     Navigator.pop(context);
   }
 
   Future<void> save() async {
-    if (busy) return;
+    if (busy || _leaving) return;
     if (!hasContent) {
       setState(() => error = 'Add a title, some words, or an image.');
       return;
     }
     if (subject == null && !await _chooseSubject(forSave: true)) return;
-    if (!mounted) return;
+    if (!mounted || busy || _leaving) return;
     _draftTimer?.cancel();
+    _finalizing = true;
     setState(() => busy = true);
     try {
       await widget.store.saveNote(
         id: widget.item?.id,
+        newDraftId: _newDraftId,
         subjectId: subject!,
         title: title.text.trim().isEmpty ? 'Untitled note' : title.text.trim(),
         body: body.text,
@@ -444,27 +575,28 @@ class _NoteEditorPageState extends State<NoteEditorPage>
         details: widget.item?.details ?? '',
       );
       dirty = false;
-      try {
-        await widget.store.removeValue(draftKey);
-      } catch (_) {}
       await _finish();
     } catch (e) {
+      _finalizing = false;
+      if (mounted && dirty) unawaited(_autosave());
       if (mounted) setState(() => error = readableError(e));
     } finally {
       if (mounted) setState(() => busy = false);
     }
   }
 
-  void _resetClean({required bool wasNew}) {
+  void _resetClean(MaterialItem? saved) {
     _applyingFormat = true;
     _undo.clear();
     _redo.clear();
-    if (wasNew) {
-      title.text = '';
-      body.load('', const []);
-      attachments.clear();
-      subject = widget.subjectId;
-    }
+    title.text = saved?.title ?? '';
+    final doc = _document(saved?.document);
+    body.load(saved?.body ?? '', _spansFrom(doc));
+    attachments
+      ..clear()
+      ..addAll(_attachmentsFrom(doc));
+    subject = saved?.subjectId ?? widget.subjectId;
+    _persisted = ++_revision;
     _applyingFormat = false;
     _attachmentItemCache.clear();
     _lastCountedText = body.text;
@@ -509,35 +641,23 @@ class _NoteEditorPageState extends State<NoteEditorPage>
       ),
     );
     if (confirmed != true || !mounted) return;
+    setState(() => busy = true);
+    _finalizing = true;
     _draftTimer?.cancel();
-    await widget.store.removeValue(draftKey);
-    if (!mounted) return;
-    if (widget.item != null) {
-      final item = await widget.store.item(widget.item!.id);
-      if (!mounted) return;
-      if (item != null) {
-        setState(() {
-          _applyingFormat = true;
-          title.text = item.title;
-          final doc = _document(item.document);
-          body.load(item.body, _spansFrom(doc));
-          attachments
-            ..clear()
-            ..addAll(_attachmentsFrom(doc));
-          subject = item.subjectId;
-          _applyingFormat = false;
-          _attachmentItemCache.clear();
-          _lastCountedText = body.text;
-          _wordCountNotifier.value = words(body.text).length;
-          dirty = false;
-          draftRestored = false;
-          error = null;
-          editingChecklist = false;
-          showFormatBar = false;
-        });
+    try {
+      final saved = widget.item == null
+          ? null
+          : await widget.store.item(widget.item!.id);
+      if (widget.item != null && saved == null) {
+        throw const FormatException('The saved note is unavailable.');
       }
-    } else {
-      setState(() => _resetClean(wasNew: true));
+      await widget.store.removeValue(draftKey);
+      if (mounted) setState(() => _resetClean(saved));
+    } catch (e) {
+      if (mounted) setState(() => error = readableError(e));
+    } finally {
+      _finalizing = false;
+      if (mounted) setState(() => busy = false);
     }
   }
 
@@ -619,7 +739,7 @@ class _NoteEditorPageState extends State<NoteEditorPage>
             });
             added++;
             edited();
-            await persistDraft();
+            await _autosave();
           }
         } catch (error) {
           failures.add('${f.name}: ${readableError(error)}');
@@ -636,11 +756,7 @@ class _NoteEditorPageState extends State<NoteEditorPage>
       } else if (added > 0) {
         feedback(context, added == 1 ? 'Image added.' : '$added images added.');
       }
-      if (added > 0) {
-        edited();
-        await persistDraft();
-        _scrollToAttachments();
-      }
+      if (added > 0) _scrollToAttachments();
     } catch (e) {
       if (mounted) feedback(context, readableError(e));
     } finally {
@@ -671,14 +787,14 @@ class _NoteEditorPageState extends State<NoteEditorPage>
       dirty = true;
     });
     edited();
-    _persistQuietly();
+    unawaited(_autosave());
     feedback(
       context,
       'Image removed.',
       action: SnackBarAction(
         label: 'Undo',
         onPressed: () {
-          if (!mounted) return;
+          if (!mounted || busy || _leaving) return;
           setState(() {
             attachments.insert(
               index.clamp(0, attachments.length),
@@ -687,7 +803,7 @@ class _NoteEditorPageState extends State<NoteEditorPage>
             dirty = true;
           });
           edited();
-          _persistQuietly();
+          unawaited(_autosave());
         },
       ),
     );
@@ -987,9 +1103,11 @@ class _NoteEditorPageState extends State<NoteEditorPage>
 
   void _toggleChecklistAt(int start, bool checked) {
     if (busy) return;
-    body.value = body.value.copyWith(
-      text: body.text.replaceRange(start, start + 1, checked ? '☐' : '☑'),
-    );
+    setState(() {
+      body.value = body.value.copyWith(
+        text: body.text.replaceRange(start, start + 1, checked ? '☐' : '☑'),
+      );
+    });
   }
 
   Widget checklistBody() {
@@ -1099,13 +1217,10 @@ class _NoteEditorPageState extends State<NoteEditorPage>
             children: [
               const SketchIcon(Sketch.book, size: 20),
               const SizedBox(width: 8),
-              ConstrainedBox(
-                constraints: BoxConstraints(
-                  maxWidth: MediaQuery.sizeOf(context).width * .46,
-                ),
+              Flexible(
                 child: Text(
                   label,
-                  maxLines: 1,
+                  maxLines: 2,
                   overflow: TextOverflow.ellipsis,
                 ),
               ),
@@ -1165,6 +1280,11 @@ class _NoteEditorPageState extends State<NoteEditorPage>
             style: TextStyle(color: Theme.of(context).colorScheme.error),
           ),
         ),
+        if (error == _draftError)
+          TextButton(
+            onPressed: busy ? null : _autosave,
+            child: const Text('Retry'),
+          ),
       ],
     ),
   );
@@ -1192,10 +1312,11 @@ class _NoteEditorPageState extends State<NoteEditorPage>
   );
 
   Widget buildBody(BuildContext context) {
+    if (typing || editingChecklist) return _bodyEditor();
     final hasChecks = body.text
         .split('\n')
         .any((line) => line.startsWith('☐ ') || line.startsWith('☑ '));
-    if (hasChecks && !typing && !editingChecklist) return checklistBody();
+    if (hasChecks) return checklistBody();
     return _bodyEditor();
   }
 
@@ -1242,6 +1363,7 @@ class _NoteEditorPageState extends State<NoteEditorPage>
     canPop: _leaving || (!dirty && !busy),
     onPopInvokedWithResult: (didPop, _) {
       if (didPop) {
+        if (_leaving) return;
         unawaited(
           widget.store.setSetting('resumeItem', null).catchError((_) {}),
         );
@@ -1277,7 +1399,14 @@ class _NoteEditorPageState extends State<NoteEditorPage>
           ),
         ],
       ),
-      body: !loaded
+      body: _loadFailed
+          ? Center(
+              child: TextButton(
+                onPressed: load,
+                child: const Text('Retry opening note'),
+              ),
+            )
+          : !loaded
           ? const Center(
               child: DelayedLoader(child: CircularProgressIndicator()),
             )
@@ -1287,7 +1416,7 @@ class _NoteEditorPageState extends State<NoteEditorPage>
                 child: ListView(
                   padding: const EdgeInsets.fromLTRB(24, 20, 24, 24),
                   children: [
-                    if (busy)
+                    if (busy && !_closing)
                       const Padding(
                         padding: EdgeInsets.only(bottom: 12),
                         child: LinearProgressIndicator(minHeight: 2),
@@ -1355,65 +1484,33 @@ class _NoteEditorPageState extends State<NoteEditorPage>
                 ),
               ),
             ),
-      bottomNavigationBar: Padding(
-        padding: EdgeInsets.only(
-          bottom: MediaQuery.viewInsetsOf(context).bottom,
-        ),
-        child: SafeArea(
-          child: AnimatedContainer(
-            duration: Motion.time(context, Motion.fast),
-            curve: Motion.easeOut,
-            padding: EdgeInsets.symmetric(
-              horizontal: MediaQuery.viewInsetsOf(context).bottom > 0 ? 10 : 20,
-              vertical: 8,
-            ),
-            child: Center(
-              heightFactor: 1,
-              child: ConstrainedBox(
-                constraints: const BoxConstraints(maxWidth: 620),
-                child: StudliFrost(
-                  radius: 30,
-                  child: AnimatedSize(
-                    duration: Motion.time(context, Motion.fast),
-                    curve: Motion.easeOut,
-                    child: Padding(
-                      padding: const EdgeInsets.symmetric(
-                        horizontal: 8,
-                        vertical: 4,
-                      ),
-                      child: showFormatBar
-                          ? NoteFormatBar(
-                              controller: body,
-                              busy: busy,
-                              canUndo: _undo.isNotEmpty,
-                              canRedo: _redo.isNotEmpty,
-                              onBack: () =>
-                                  setState(() => showFormatBar = false),
-                              onBold: () => _applyKind('bold'),
-                              onUnderline: () => _applyKind('underline'),
-                              onHeading: _applyHeading,
-                              onBody: _applyBody,
-                              onBullets: () => _applyPrefix('• '),
-                              onNumbers: () => _applyPrefix('1. '),
-                              onChecklist: () => _applyPrefix('☐ '),
-                              onClear: _clearFormatting,
-                              onUndo: _undoFormat,
-                              onRedo: _redoFormat,
-                            )
-                          : NoteToolDock(
-                              busy: busy,
-                              onStyle: openStyle,
-                              onHighlight: toggleHighlight,
-                              onChecklist: addChecklist,
-                              onImages: attach,
-                            ),
-                    ),
-                  ),
-                ),
+      bottomNavigationBar: NoteDockSurface(
+        onSettled: _revealCaret,
+        child: showFormatBar
+            ? NoteFormatBar(
+                controller: body,
+                busy: busy,
+                canUndo: _undo.isNotEmpty,
+                canRedo: _redo.isNotEmpty,
+                onBack: () => setState(() => showFormatBar = false),
+                onBold: () => _applyKind('bold'),
+                onUnderline: () => _applyKind('underline'),
+                onHeading: _applyHeading,
+                onBody: _applyBody,
+                onBullets: () => _applyPrefix('• '),
+                onNumbers: () => _applyPrefix('1. '),
+                onChecklist: () => _applyPrefix('☐ '),
+                onClear: _clearFormatting,
+                onUndo: _undoFormat,
+                onRedo: _redoFormat,
+              )
+            : NoteToolDock(
+                busy: busy,
+                onStyle: openStyle,
+                onHighlight: toggleHighlight,
+                onChecklist: addChecklist,
+                onImages: attach,
               ),
-            ),
-          ),
-        ),
       ),
     ),
   );

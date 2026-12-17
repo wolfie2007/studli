@@ -31,7 +31,7 @@ class MaterialQueries {
     }
     if (favorites) where.add('m.favorite=1');
     final order = favorites
-        ? 'm.favorited DESC'
+        ? 's.normalized,s.id,m.favorited DESC'
         : switch (sort) {
             'title' => 'm.title COLLATE NOCASE',
             'opened' => 'm.opened DESC',

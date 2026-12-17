@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:path/path.dart' as p;
 import '../core/library_store.dart';
+import '../core/note_drafts.dart';
 import '../core/models.dart';
 import '../core/app_failure.dart';
 import '../core/backup_service.dart';
@@ -27,6 +28,9 @@ class _CreateBackupPageState extends State<CreateBackupPage> {
   String? passphraseError;
   String progressPhase = 'Preparing backup…';
   File? backup;
+  late final materialCount = widget.store.count();
+  Future<int>? backupLength;
+  bool metadataWarning = false;
   AppFailure? error;
   Map<String, dynamic> receipt = {};
   Future<void> discardBackup() async {
@@ -81,15 +85,21 @@ class _CreateBackupPageState extends State<CreateBackupPage> {
         p.basename(backup!.path),
       );
       if (ok) {
-        receipt = await PlatformBridge.saveReceipt();
-        await widget.store.setSetting(
-          'lastBackupLocation',
-          receipt['location'],
-        );
-        await widget.store.setSetting(
-          'lastBackupAt',
-          DateTime.now().toIso8601String().substring(0, 10),
-        );
+        // The platform has committed the file. A receipt or preference
+        // failure must not invite a second export or delete the share copy.
+        try {
+          receipt = await PlatformBridge.saveReceipt();
+        } catch (_) {
+          metadataWarning = true;
+        }
+        try {
+          await widget.store.setSettings({
+            'lastBackupLocation': receipt['location'],
+            'lastBackupAt': DateTime.now().toIso8601String().substring(0, 10),
+          });
+        } catch (_) {
+          metadataWarning = true;
+        }
         try {
           await PlatformBridge.reminder(
             widget.store.settings['reminder'] as String? ?? 'off',
@@ -158,7 +168,14 @@ class _CreateBackupPageState extends State<CreateBackupPage> {
               ),
               const SizedBox(height: 24),
               if (saved) ...[
-                const Align(alignment: Alignment.centerLeft, child: _WaxSeal()),
+                const Align(
+                  alignment: Alignment.centerLeft,
+                  child: FadeIn(child: _WaxSeal()),
+                ),
+                if (metadataWarning)
+                  const Text(
+                    'Backup saved, but some save details are unavailable.',
+                  ),
                 const SizedBox(height: 12),
                 Text(
                   receipt['name'] as String? ?? p.basename(backup!.path),
@@ -169,12 +186,12 @@ class _CreateBackupPageState extends State<CreateBackupPage> {
                   'Saved and verified · ${receipt['location'] ?? 'Your chosen location'}',
                 ),
                 FutureBuilder<int>(
-                  future: backup!.length(),
+                  future: backupLength ??= backup!.length(),
                   builder: (context, s) => PressScale(
                     child: ListTile(
                       contentPadding: EdgeInsets.zero,
                       title: const Text('Backup size'),
-                      trailing: Text(formatBytes(s.data ?? 0)),
+                      trailing: Text(s.hasData ? formatBytes(s.data!) : '...'),
                     ),
                   ),
                 ),
@@ -200,12 +217,12 @@ class _CreateBackupPageState extends State<CreateBackupPage> {
                 ),
                 const SizedBox(height: 20),
                 FutureBuilder<int>(
-                  future: widget.store.count(),
+                  future: materialCount,
                   builder: (context, s) => PressScale(
                     child: ListTile(
                       contentPadding: EdgeInsets.zero,
                       title: const Text('Materials to include'),
-                      trailing: Text('${s.data ?? 0}'),
+                      trailing: Text(s.data?.toString() ?? '...'),
                     ),
                   ),
                 ),
@@ -313,7 +330,7 @@ class _CreateBackupPageState extends State<CreateBackupPage> {
                     mainAxisSize: MainAxisSize.min,
                     children: [
                       if (busy) ...[
-                        const LinearProgressIndicator(),
+                        const DelayedLoader(),
                         const SizedBox(height: 14),
                       ],
                       PressScale(
@@ -504,7 +521,10 @@ class _RestoreBackupPageState extends State<RestoreBackupPage> {
   final passphrase = TextEditingController();
   AppFailure? error;
   Map<String, int>? result;
-  int existing = 0, progress = 0;
+  int existing = 0;
+  final progress = ValueNotifier((done: 0, total: 0));
+  bool confirming = false;
+  bool restoring = false;
   bool cancel = false;
   @override
   void initState() {
@@ -515,7 +535,9 @@ class _RestoreBackupPageState extends State<RestoreBackupPage> {
   @override
   void dispose() {
     passphrase.dispose();
-    preview?.dispose();
+    cancel = true;
+    progress.dispose();
+    if (!restoring) preview?.dispose();
     PlatformBridge.clearIncoming([widget.source.path]).catchError((_) {});
     super.dispose();
   }
@@ -534,16 +556,7 @@ class _RestoreBackupPageState extends State<RestoreBackupPage> {
         }
         return;
       }
-      final found = await BackupService(widget.store).inspect(widget.source);
-      final count = await widget.store.count();
-      if (mounted) {
-        setState(() {
-          preview = found;
-          existing = count;
-        });
-      } else {
-        await found.dispose();
-      }
+      if (mounted) await readPreview();
     } catch (e) {
       if (mounted) setState(() => error = AppFailure.from(e));
     } finally {
@@ -559,18 +572,7 @@ class _RestoreBackupPageState extends State<RestoreBackupPage> {
       error = null;
     });
     try {
-      final found = await BackupService(
-        widget.store,
-      ).inspect(widget.source, passphrase: passphrase.text);
-      final count = await widget.store.count();
-      if (mounted) {
-        setState(() {
-          preview = found;
-          existing = count;
-        });
-      } else {
-        await found.dispose();
-      }
+      await readPreview(password: passphrase.text);
     } catch (e) {
       if (mounted) setState(() => error = AppFailure.from(e));
     } finally {
@@ -578,30 +580,82 @@ class _RestoreBackupPageState extends State<RestoreBackupPage> {
     }
   }
 
+  Future<void> readPreview({String? password}) async {
+    final found = await BackupService(
+      widget.store,
+    ).inspect(widget.source, passphrase: password);
+    try {
+      if (!mounted) return;
+      final count = await widget.store.count();
+      if (!mounted) return;
+      passphrase.clear();
+      setState(() {
+        preview = found;
+        existing = count;
+      });
+    } finally {
+      if (preview != found) await found.dispose();
+    }
+  }
+
   Future<void> restore() async {
-    if (replace && existing > 0) {
+    if (busy || confirming || preview == null || result != null) return;
+    confirming = true;
+    try {
+      await confirmAndRestore();
+    } finally {
+      confirming = false;
+    }
+  }
+
+  Future<void> confirmAndRestore() async {
+    String? confirmedDrafts;
+    if (replace) {
+      try {
+        confirmedDrafts = await widget.store.draftFingerprint();
+      } catch (e) {
+        if (mounted) setState(() => error = AppFailure.from(e));
+        return;
+      }
+      if (!mounted ||
+          busy ||
+          !replace ||
+          ModalRoute.isCurrentOf(context) == false) {
+        return;
+      }
+    }
+    if (replace && (existing > 0 || confirmedDrafts != null)) {
       final confirmed = await studliDialog<bool>(
         context: context,
         builder: (context) => AlertDialog(
           title: const Text('Replace your whole library?'),
+          scrollable: true,
           content: Text(
-            'This replaces all $existing current ${existing == 1 ? 'material' : 'materials'} with the backup. Your name and settings stay unless you choose the backup details. Google Classroom will be disconnected; reconnect after replacing your library.',
+            [
+              if (confirmedDrafts != null)
+                'Replacement deletes your drafts. Save them as notes first because backups exclude drafts.',
+              if (existing > 0)
+                'This replaces $existing ${existing == 1 ? 'material' : 'materials'}.',
+              if (useProfile) 'Your name and settings will also be replaced.',
+              'Google Classroom will be disconnected.',
+            ].join('\n\n'),
           ),
           actions: [
-            PressScale(
-              child: TextButton(
-                onPressed: () async {
-                  Navigator.pop(context, false);
-                  await Navigator.push(
-                    this.context,
-                    MaterialPageRoute(
-                      builder: (_) => CreateBackupPage(store: widget.store),
-                    ),
-                  );
-                },
-                child: const Text('Back up current library'),
+            if (confirmedDrafts == null)
+              PressScale(
+                child: TextButton(
+                  onPressed: () async {
+                    Navigator.pop(context, false);
+                    await Navigator.push(
+                      this.context,
+                      MaterialPageRoute(
+                        builder: (_) => CreateBackupPage(store: widget.store),
+                      ),
+                    );
+                  },
+                  child: const Text('Back up current library'),
+                ),
               ),
-            ),
             PressScale(
               child: TextButton(
                 onPressed: () => Navigator.pop(context, false),
@@ -617,24 +671,26 @@ class _RestoreBackupPageState extends State<RestoreBackupPage> {
           ],
         ),
       );
-      if (confirmed != true) return;
+      if (confirmed != true || !mounted || busy) return;
     }
     setState(() {
       busy = true;
       cancel = false;
-      progress = 0;
+      restoring = true;
+      progress.value = (done: 0, total: preview!.materials);
       error = null;
     });
     try {
       final restored = await BackupService(widget.store).restore(
         preview!,
         replace: replace,
+        confirmedDrafts: confirmedDrafts,
         useProfile: useProfile,
         importConflicts: importConflicts,
         keepDuplicates: keepDuplicates,
         isCanceled: () => cancel,
         onProgress: (done, total) {
-          if (mounted) setState(() => progress = done);
+          if (mounted) progress.value = (done: done, total: total);
         },
       );
       if (mounted) setState(() => result = restored);
@@ -642,7 +698,12 @@ class _RestoreBackupPageState extends State<RestoreBackupPage> {
     } catch (e) {
       if (mounted) setState(() => error = AppFailure.from(e));
     } finally {
-      if (mounted) setState(() => busy = false);
+      restoring = false;
+      if (mounted) {
+        setState(() => busy = false);
+      } else {
+        await preview?.dispose();
+      }
     }
   }
 
@@ -695,10 +756,6 @@ class _RestoreBackupPageState extends State<RestoreBackupPage> {
                 child: Text(busy ? 'Opening…' : 'Open backup'),
               ),
             ),
-            if (error != null) ...[
-              const SizedBox(height: 20),
-              FailureNotice(failure: error!),
-            ],
           ] else if (result != null) ...[
             const SuccessCheck(),
             const SizedBox(height: 20),
@@ -852,19 +909,27 @@ class _RestoreBackupPageState extends State<RestoreBackupPage> {
           ],
           if (busy) ...[
             const SizedBox(height: 24),
-            LinearProgressIndicator(
-              value: preview == null || preview!.materials == 0
-                  ? null
-                  : progress / preview!.materials,
-            ),
-            const SizedBox(height: 12),
-            const Text('Keep this app open until verification finishes.'),
-            PressScale(
-              child: TextButton(
-                onPressed: () => setState(() => cancel = true),
-                child: Text(cancel ? 'Canceling safely…' : 'Cancel restore'),
+            if (!restoring)
+              const DelayedLoader()
+            else ...[
+              ValueListenableBuilder(
+                valueListenable: progress,
+                builder: (context, value, _) =>
+                    OperationProgress(done: value.done, total: value.total),
               ),
-            ),
+              const SizedBox(height: 12),
+              const Text('Keep this app open until verification finishes.'),
+              PressScale(
+                child: TextButton(
+                  onPressed: cancel
+                      ? null
+                      : () => setState(() => cancel = true),
+                  child: Text(
+                    cancel ? 'Canceling safely...' : 'Cancel restore',
+                  ),
+                ),
+              ),
+            ],
           ],
           if (error != null) ...[
             const SizedBox(height: 24),

@@ -5,8 +5,10 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:sqflite_common_ffi/sqflite_ffi.dart';
 import 'package:study_library/core/indexer.dart';
 import 'package:study_library/core/library_store.dart';
+import 'package:study_library/core/models.dart' show SearchHit;
 import 'package:study_library/ui/design.dart';
 import 'package:study_library/ui/library_shell.dart';
+import 'package:study_library/ui/search_page.dart';
 
 void main() {
   sqfliteFfiInit();
@@ -44,6 +46,143 @@ void main() {
     indexer.close();
     await store.close();
     if (await directory.exists()) await directory.delete(recursive: true);
+  });
+
+  group('adaptive search', () {
+    testWidgets('large hits page additional snippets in bounded groups', (
+      tester,
+    ) async {
+      final item = await tester.runAsync(() async {
+        final subject = await store.saveSubject('Physics');
+        final id = await store.saveNote(
+          subjectId: subject,
+          title: 'Gravity',
+          body: 'Orbit',
+        );
+        for (final page in [4, 17, 55, 80, 150, 300, 901]) {
+          await store.db.insert('pages', {
+            'materialId': id,
+            'page': page,
+            'text': 'Orbit on page $page',
+          });
+        }
+        expect(await store.matchingPageTexts(id, [17, 901]), {
+          17: 'Orbit on page 17',
+          901: 'Orbit on page 901',
+        });
+        return store.item(id);
+      });
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: SingleChildScrollView(
+              child: SearchResultCard(
+                store: store,
+                item: item!,
+                query: 'Orbit',
+                hit: SearchHit(
+                  item: item,
+                  snippet: 'Orbit on page 4',
+                  source: 'content',
+                  pages: const [4, 17, 55, 80, 150, 300, 901],
+                ),
+                onOpen: () {},
+                onFavorite: () {},
+                onMore: () {},
+              ),
+            ),
+          ),
+        ),
+      );
+      await settle(tester);
+      expect(find.text('p. 17'), findsOneWidget);
+      expect(find.text('p. 55'), findsNothing);
+      await tester.tap(find.textContaining('more matching'));
+      await settle(tester);
+      expect(find.text('p. 300'), findsOneWidget);
+      expect(find.text('p. 901'), findsNothing);
+      final next = find.byTooltip('Next matches');
+      await tester.ensureVisible(next);
+      await tester.pump();
+      await tester.tap(next);
+      await settle(tester);
+      expect(find.text('p. 55'), findsNothing);
+      expect(find.text('p. 901'), findsOneWidget);
+      expect(
+        find.textContaining('Orbit on page 901', findRichText: true),
+        findsOneWidget,
+      );
+    });
+
+    testWidgets('double-size filters wrap and still select Images', (
+      tester,
+    ) async {
+      String? type;
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: libraryTheme(Brightness.light),
+          home: Scaffold(
+            body: MediaQuery(
+              data: const MediaQueryData(textScaler: TextScaler.linear(2)),
+              child: SizedBox(
+                width: 320,
+                child: TypeFilters(value: null, onChanged: (v) => type = v),
+              ),
+            ),
+          ),
+        ),
+      );
+      expect(
+        tester.getCenter(find.text('Images')).dy,
+        greaterThan(tester.getCenter(find.text('All')).dy),
+      );
+      await tester.tap(find.text('Images'));
+      expect(type, 'image');
+    });
+
+    testWidgets('show more reveals ranked hits without a second search', (
+      tester,
+    ) async {
+      await tester.runAsync(() async {
+        final subject = await store.saveSubject('Biology');
+        for (var i = 0; i < 31; i++) {
+          await store.saveNote(
+            subjectId: subject,
+            title: 'Cell revision $i',
+            body: 'Review',
+          );
+        }
+      });
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: SearchPage(store: store, indexer: indexer),
+          ),
+        ),
+      );
+      await settle(tester);
+      await tester.enterText(find.byType(TextField), 'cell');
+      await settle(tester);
+      final state = tester.state<SearchPageState>(find.byType(SearchPage));
+      expect(state.results.hits, hasLength(31));
+      expect(find.byType(SearchResultCard).evaluate().length, lessThan(30));
+      final epoch = state.epoch;
+      final more = find.text('Show more results');
+      await tester.scrollUntilVisible(
+        more,
+        400,
+        scrollable: find.byType(Scrollable).first,
+      );
+      await tester.tap(more);
+      await tester.pump();
+      expect(state.epoch, epoch);
+      expect(more, findsNothing);
+      expect(
+        find.byKey(ValueKey(state.results.hits.last.item.id)),
+        findsOneWidget,
+      );
+      await tester.pumpWidget(const SizedBox());
+    });
   });
 
   group('the favorites pane', () {

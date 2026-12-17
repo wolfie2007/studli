@@ -479,7 +479,10 @@ class _StudliNavState extends State<StudliNav>
     alive = _swell.step(dt, _swellTarget, Motion.gentle) || alive;
     alive = _pulse.step(dt, 0, Motion.gentle) || alive;
     _frame.value++;
-    if (!alive && !_drag) _ticker.stop();
+    if (!alive && !_drag) {
+      if (_pointer == null) _pressedCell = null;
+      _ticker.stop();
+    }
   }
 
   void _onDown(PointerDownEvent e) {
@@ -573,7 +576,7 @@ class _StudliNavState extends State<StudliNav>
       // The shell owns what a tab press means: a new tab switches, the current
       // tab pops its stack to the root and scrolls back to the top (M1).
       widget.onTap(index);
-      _pressedCell = null;
+      // Keep the same icon attached to the release spring until it rests.
       _wake();
       return;
     }
@@ -744,10 +747,7 @@ class _StudliNavState extends State<StudliNav>
                     repaint: _frame,
                   ),
                 ),
-                AnimatedBuilder(
-                  animation: _frame,
-                  builder: (context, _) => _icons(),
-                ),
+                _icons(),
               ],
             ),
           );
@@ -757,10 +757,6 @@ class _StudliNavState extends State<StudliNav>
   }
 
   Widget _icons() {
-    final pos = _pos.value;
-    final pulse = _pulse.value.clamp(0.0, .2);
-    final reduced = _reduced;
-    final sink = _press.value.clamp(0.0, 1.0);
     final scheme = Theme.of(context).colorScheme;
     return Padding(
       // Same inset as the lens cell grid, so each icon sits dead-centre in its
@@ -820,13 +816,7 @@ class _StudliNavState extends State<StudliNav>
                           // deep-link router, need to point at one tab without
                           // guessing at the semantics tree (NB2).
                           key: ValueKey('nav-$i'),
-                          child: _tabIcon(
-                            i,
-                            pos,
-                            pulse,
-                            reduced,
-                            i == _pressedCell ? sink : 0,
-                          ),
+                          child: _tabIcon(i),
                         ),
                       ),
                     ),
@@ -839,32 +829,32 @@ class _StudliNavState extends State<StudliNav>
     );
   }
 
-  Widget _tabIcon(
-    int i,
-    double pos,
-    double pulse,
-    bool reduced, [
-    double sink = 0,
-  ]) {
-    final f = (1 - (pos - i).abs()).clamp(0.0, 1.0);
-    return Transform.scale(
-      scale: reduced ? 1.0 : 1 + .06 * f + pulse * f - .07 * sink,
-      child: _NavBadge(
-        badge: i == 0 && (widget.searchBadge || widget.searchHasFailures),
-        error: widget.searchHasFailures,
-        child: Stack(
-          alignment: Alignment.center,
-          children: [
-            Opacity(
-              opacity: (1 - f / .55).clamp(0.0, 1.0),
-              child: AppIcon(_tabs[i].icon),
+  Widget _tabIcon(int i) {
+    // Keep focus, semantics, badge and vector icon widgets out of the tick.
+    final outline = AppIcon(_tabs[i].icon);
+    final filled = AppIcon(_tabs[i].active);
+    final reduced = _reduced;
+    return _NavBadge(
+      badge: i == 0 && (widget.searchBadge || widget.searchHasFailures),
+      error: widget.searchHasFailures,
+      child: AnimatedBuilder(
+        animation: _frame,
+        builder: (context, _) {
+          final f = (1 - (_pos.value - i).abs()).clamp(0.0, 1.0);
+          final sink = i == _pressedCell ? _press.value.clamp(0.0, 1.0) : 0.0;
+          final pulse = _pulse.value.clamp(0.0, .2);
+          final fill = Curves.easeInOut.transform(f);
+          return Transform.scale(
+            scale: reduced ? 1.0 : 1 + (.06 + pulse) * f - .07 * sink,
+            child: Stack(
+              alignment: Alignment.center,
+              children: [
+                Opacity(opacity: 1 - fill, child: outline),
+                Opacity(opacity: fill, child: filled),
+              ],
             ),
-            Opacity(
-              opacity: ((f - .3) / .6).clamp(0.0, 1.0),
-              child: AppIcon(_tabs[i].active),
-            ),
-          ],
-        ),
+          );
+        },
       ),
     );
   }

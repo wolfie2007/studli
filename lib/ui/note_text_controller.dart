@@ -140,85 +140,140 @@ class NoteTextController extends TextEditingController {
     final end = math.max(selection.start, selection.end);
     if (start < 0) return false;
     final (lineStart, lineEnd) = noteLineRange(text, start, end);
-    if (end > start) {
-      spans = clearNoteSpans(
-        spans,
-        start: start,
-        end: end,
-        textLength: text.length,
-      );
-    } else {
-      spans = clearNoteSpans(
-        spans,
-        start: lineStart,
-        end: lineEnd,
-        textLength: text.length,
-      );
-    }
-    notifyListeners();
-    return _stripPrefixes(lineStart, lineEnd);
+    final clearStart = end > start ? start : lineStart;
+    final clearEnd = end > start ? end : lineEnd;
+    final stylesChanged =
+        clearEnd > clearStart &&
+        spans.any(
+          (span) =>
+              (span['start'] as int) < clearEnd &&
+              (span['end'] as int) > clearStart,
+        );
+    spans = clearNoteSpans(
+      spans,
+      start: clearStart,
+      end: clearEnd,
+      textLength: text.length,
+    );
+    final prefixesChanged = _rewritePrefixes(lineStart, lineEnd, null);
+    if (stylesChanged && !prefixesChanged) notifyListeners();
+    return stylesChanged || prefixesChanged;
   }
 
-  bool isPrefixActive(String prefix) {
-    final start = selection.start < 0 ? 0 : selection.start;
-    final end = selection.start < 0 ? 0 : selection.end;
-    final (lineStart, lineEnd) = noteLineRange(text, start, end);
-    final lines = text.substring(lineStart, lineEnd).split('\n');
-    if (lines.isEmpty) return false;
-    return lines.every(
-      (line) => prefix == '1. '
-          ? RegExp(r'^\d+\. ').hasMatch(line)
-          : line.startsWith(prefix),
-    );
+  static final _prefix = RegExp(r'^(?:\u2022 |\u2610 |\u2611 |\d+\. )');
+  static final _number = RegExp(r'^(\d+)\. ');
+
+  static String? _kind(String line) {
+    if (_number.hasMatch(line)) return '1. ';
+    if (line.startsWith('\u2022 ')) return '\u2022 ';
+    if (line.startsWith('\u2610 ') || line.startsWith('\u2611 ')) {
+      return '\u2610 ';
+    }
+    return null;
   }
+
+  String? get activePrefix {
+    if (!selection.isValid) return null;
+    final (a, b) = noteLineRange(text, selection.start, selection.end);
+    final lines = text.substring(a, b).split('\n');
+    final first = _kind(lines.first);
+    return first != null && lines.skip(1).every((line) => _kind(line) == first)
+        ? first
+        : null;
+  }
+
+  bool isPrefixActive(String prefix) => activePrefix == prefix;
 
   bool toggleLinePrefix(String prefix) {
-    final start = selection.start < 0 ? text.length : selection.start;
-    final end = selection.start < 0 ? text.length : selection.end;
-    final (lineStart, lineEnd) = noteLineRange(text, start, end);
-    final lines = text.substring(lineStart, lineEnd).split('\n');
-    final remove = lines.every(
-      (line) => prefix == '1. '
-          ? RegExp(r'^\d+\. ').hasMatch(line)
-          : line.startsWith(prefix),
+    final (start, end) = noteLineRange(
+      text,
+      selection.isValid ? selection.start : text.length,
+      selection.isValid ? selection.end : text.length,
     );
-    var number = 1;
-    if (prefix == '1. ' && lineStart > 0) {
-      final before = text.substring(0, lineStart - 1).split('\n').last;
-      final match = RegExp(r'^(\d+)\. ').firstMatch(before);
-      if (match != null) number = int.parse(match.group(1)!) + 1;
-    }
+    return _rewritePrefixes(start, end, prefix);
+  }
 
-    final strip = RegExp(r'^(?:• |☐ |☑ |\d+\. )');
-    final replacements = <(int, String, String)>[];
-    var at = lineStart;
-    var changed = false;
+  /// Publish one edit, even for a selection spanning hundreds of lines.
+  /// Offsets refer to the original UTF-16 text until the final assignment.
+  bool _rewritePrefixes(int start, int end, String? prefix) {
+    final lines = text.substring(start, end).split('\n');
+    final remove =
+        prefix == null || lines.every((line) => _kind(line) == prefix);
+    var number = 1;
+    if (!remove && prefix == '1. ' && start > 0) {
+      final previousStart = start < 2
+          ? 0
+          : text.lastIndexOf('\n', start - 2) + 1;
+      final match = _number.firstMatch(
+        text.substring(previousStart, start - 1),
+      );
+      if (match != null) number = (int.tryParse(match[1]!) ?? 0) + 1;
+    }
+    final edits = <({int at, int oldEnd, int newStart, int newEnd})>[];
+    final out = StringBuffer();
+    var at = start;
     for (final line in lines) {
-      final clean = line.replaceFirst(strip, '');
-      final usable = line.trim().isNotEmpty || (lines.length == 1 && !remove);
-      final next = remove
-          ? clean
-          : usable
-          ? '${prefix == '1. ' ? '${number++}. ' : prefix}$clean'
-          : line;
-      if (next != line) changed = true;
-      replacements.add((at, line, next));
+      if (at != start) out.write('\n');
+      final old = _prefix.firstMatch(line)?.group(0) ?? '';
+      final marker = remove
+          ? ''
+          : (line.trim().isEmpty && lines.length > 1) ||
+                (prefix == '\u2610 ' && old == '\u2611 ')
+          ? old
+          : prefix == '1. '
+          ? '${number++}. '
+          : prefix;
+      if (marker != old) {
+        final newStart = start + out.length;
+        edits.add((
+          at: at,
+          oldEnd: at + old.length,
+          newStart: newStart,
+          newEnd: newStart + marker.length,
+        ));
+      }
+      out
+        ..write(marker)
+        ..write(line.substring(old.length));
       at += line.length + 1;
     }
-    if (!changed) return false;
+    if (edits.isEmpty) return false;
 
-    var delta = 0;
-    for (final (offset, line, replacement) in replacements.reversed) {
-      value = TextEditingValue(
-        text: text.replaceRange(offset, offset + line.length, replacement),
-        selection: TextSelection.collapsed(offset: offset + replacement.length),
-      );
-      delta += replacement.length - line.length;
+    int mapOffset(int offset, {bool trailing = false}) {
+      var lo = 0, hi = edits.length;
+      while (lo < hi) {
+        final mid = (lo + hi) ~/ 2;
+        if (edits[mid].at <= offset) {
+          lo = mid + 1;
+        } else {
+          hi = mid;
+        }
+      }
+      if (lo == 0) return offset;
+      final edit = edits[lo - 1];
+      if (trailing && offset == edit.at) return edit.newStart;
+      if (offset < edit.oldEnd) return trailing ? edit.newEnd : edit.newStart;
+      return offset + edit.newEnd - edit.oldEnd;
     }
-    selection = TextSelection.collapsed(
-      offset: (lineEnd + delta).clamp(0, text.length),
-    );
-    notifyListeners();
+
+    final next = text.replaceRange(start, end, out.toString());
+    final updated = <Map<String, dynamic>>[
+      for (final span in spans)
+        {
+          ...span,
+          'start': mapOffset(span['start'] as int),
+          'end': mapOffset(span['end'] as int, trailing: true),
+        },
+    ];
+    final nextSelection = selection.isValid
+        ? selection.copyWith(
+            baseOffset: mapOffset(selection.baseOffset),
+            extentOffset: mapOffset(selection.extentOffset),
+          )
+        : TextSelection.collapsed(offset: start + out.length);
+    previous = next;
+    spans = normalizeNoteSpans(updated, next.length);
+    value = TextEditingValue(text: next, selection: nextSelection);
     return true;
   }
 
@@ -334,27 +389,5 @@ class NoteTextController extends TextEditingController {
       backgroundColor: kinds.contains('highlight') ? highlightFill : null,
       color: kinds.contains('highlight') ? highlightInk : null,
     );
-  }
-
-  bool _stripPrefixes(int start, int end) {
-    final lines = text.substring(start, end).split('\n');
-    final strip = RegExp(r'^(?:• |☐ |☑ |\d+\. )');
-    var changed = false;
-    final replacements = <(int, String, String)>[];
-    var at = start;
-    for (final line in lines) {
-      final next = line.replaceFirst(strip, '');
-      if (next != line) changed = true;
-      replacements.add((at, line, next));
-      at += line.length + 1;
-    }
-    if (!changed) return false;
-    for (final (offset, line, replacement) in replacements.reversed) {
-      value = TextEditingValue(
-        text: text.replaceRange(offset, offset + line.length, replacement),
-        selection: TextSelection.collapsed(offset: offset + replacement.length),
-      );
-    }
-    return true;
   }
 }
